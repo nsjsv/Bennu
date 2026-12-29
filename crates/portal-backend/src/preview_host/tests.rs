@@ -19,6 +19,7 @@ use bennu_preview::preview_loading::classify_preview_path;
 use bennu_preview::preview_message::{ArticleLinkMessage, PreviewMessage};
 use futures::StreamExt;
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
+use tondo_ui::Selection;
 
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
@@ -410,15 +411,12 @@ fn daemon_with_rows<const COUNT: usize>(
 #[test]
 fn with_focus_loss_off_only_another_selection_closes_the_preview() {
     for on_file_switch in [true, false] {
-        let (mut daemon, picker, [first, second]) = daemon_with_rows(["a.txt", "b.txt"]);
-        let choose = |daemon: &mut PickerDaemon, path: &Path| {
-            let chosen = SessionMessage::EntriesChosen {
-                paths: vec![path.to_path_buf()],
-                cursor: Some(path.to_path_buf()),
-            };
+        let (mut daemon, picker, _) = daemon_with_rows(["a.txt", "b.txt"]);
+        let choose = |daemon: &mut PickerDaemon, row: usize| {
+            let chosen = SessionMessage::EntriesChosen(Selection::only(row));
             let _ = crate::update(daemon, Message::Session(picker, chosen));
         };
-        choose(&mut daemon, &first);
+        choose(&mut daemon, 0);
         let space = Message::PreviewSpacePressed {
             source: Some(picker),
         };
@@ -431,10 +429,10 @@ fn with_focus_loss_off_only_another_selection_closes_the_preview() {
 
         let _ = crate::update(&mut daemon, Message::WindowFocused(preview));
         let _ = crate::update(&mut daemon, Message::WindowUnfocused(preview));
-        choose(&mut daemon, &first);
+        choose(&mut daemon, 0);
         assert_eq!(daemon.preview.engine.preview_window, Some(preview));
 
-        choose(&mut daemon, &second);
+        choose(&mut daemon, 1);
         let still_open = daemon.preview.engine.preview_window.is_some();
         assert_eq!(still_open, !on_file_switch);
     }

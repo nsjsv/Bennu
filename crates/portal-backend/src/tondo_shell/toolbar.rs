@@ -4,15 +4,16 @@
 use bennu_localization::tr;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use bennu_ui_types::window;
 use tondo_ui::{
-    container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, space,
-    squeeze, suggestions, swap, text, text_input, tooltip, window_button, with_pointer, Align,
-    Corner, Edges, Element, PointerShape, Tone, WindowButton, WindowState,
+    container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, squeeze,
+    suggestions, swap, text, text_input, tooltip, window_button, with_pointer, Align, Corner,
+    Edges, Element, PointerShape, Tone, WindowButton, WindowState,
 };
 
 use super::PortalShell;
@@ -29,6 +30,7 @@ const SEARCHING_WIDTH: f32 = 240.0;
 const INSET: f32 = 12.0;
 /// 有名字的路径段最窄缩到多宽（和主窗口一样）。
 const CRUMB_FLOOR: f32 = 58.0;
+const CRUMB_PADDING: Edges = Edges::symmetric(6.0, 8.0);
 
 pub(super) fn toolbar(
     shell: &PortalShell,
@@ -144,39 +146,50 @@ fn address(
     suggestions(swap(path.key(false)), Vec::<String>::new()).into()
 }
 
-/// 地址栏平时的样子：一段段的路径，没有路径的写名字。
+/// 地址栏平时的样子：一段段的路径，没有路径的写名字。点空白处改成输入框。
 fn address_path(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
 ) -> Element<PortalShell> {
-    let started = move |shell: &mut PortalShell| {
-        shell.session_message(portal, SessionMessage::AddressEditingStarted);
+    let place = match session.breadcrumb_directory() {
+        Some(directory) => breadcrumbs(shell, portal, session, directory),
+        None => {
+            let title = match session.location() {
+                PickerLocation::Search(SearchSpec::Tag(tag)) => tag.name.clone(),
+                PickerLocation::Search(SearchSpec::SmartFolder(query)) => query.clone(),
+                PickerLocation::Trash => tr!("Trash"),
+                PickerLocation::Directory(_) | PickerLocation::Search(_) => String::new(),
+            };
+            container(text(title).elide_middle())
+                .padding(CRUMB_PADDING)
+                .into()
+        }
     };
-    let Some(directory) = session.breadcrumb_directory() else {
-        let title = match session.location() {
-            PickerLocation::Search(SearchSpec::Tag(tag)) => tag.name.clone(),
-            PickerLocation::Search(SearchSpec::SmartFolder(query)) => query.clone(),
-            PickerLocation::Trash => tr!("Trash"),
-            PickerLocation::Directory(_) | PickerLocation::Search(_) => String::new(),
-        };
-        return row![
-            text(title),
-            item(space(fill(), ADDRESS_HEIGHT)).on_press(started)
-        ]
-        .gap(8.0)
-        .align(Align::Center)
+    let place = container(place)
         .width(fill())
-        .into();
-    };
+        .height(ADDRESS_HEIGHT)
+        .align_y(Align::Center);
+    let place = gestures(place).on_press(move |shell: &mut PortalShell, _, _| {
+        shell.session_message(portal, SessionMessage::AddressEditingStarted);
+    });
+    // 点空白处是去改字，指针和输入框里一样。
+    with_pointer(PointerShape::Text, place).into()
+}
+
+fn breadcrumbs(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    directory: &Path,
+) -> Element<PortalShell> {
     let chevron = || {
         icon(shell.pictures.symbol(IconSymbol::ChevronRight))
             .size(14.0)
             .tone(Tone::Faint)
     };
     // 放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 `CRUMB_FLOOR`；缩到底还放不下
-    // 就横着滚（滚轮上下转也是），换了文件夹滑到最右，露出现在在的那一段。主目录画成小房子，不缩。点段和段之外的
-    // 空白处改成输入框。
+    // 就横着滚（滚轮上下转也是），换了文件夹滑到最右，露出现在在的那一段。主目录画成小房子，不缩。
     let crumb = |segment: BreadcrumbSegment| -> Element<PortalShell> {
         let label: Element<PortalShell> = match &segment.kind {
             BreadcrumbSegmentKind::Home => icon(shell.pictures.symbol(IconSymbol::House))
@@ -187,7 +200,7 @@ fn address_path(
             }
         };
         let label = container(label)
-            .padding(Edges::symmetric(6.0, 8.0))
+            .padding(CRUMB_PADDING)
             .corner(Corner::Control);
         let target = segment.target;
         item(label)
@@ -208,24 +221,23 @@ fn address_path(
             parts.push(chevron().into());
             floors.push(None);
         }
-        floors.push(match segment.kind {
-            BreadcrumbSegmentKind::Home => None,
-            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => Some(CRUMB_FLOOR),
-        });
-        parts.push(crumb(segment));
+        match segment.kind {
+            // 只有一个小房子，没有字：提示也是读屏软件念的名字。
+            BreadcrumbSegmentKind::Home => {
+                floors.push(None);
+                parts.push(tooltip(crumb(segment), tr!("Home")).into());
+            }
+            BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
+                floors.push(Some(CRUMB_FLOOR));
+                parts.push(crumb(segment));
+            }
+        }
     }
     let mut key = DefaultHasher::new();
     directory.hash(&mut key);
-    let crumbs = scroll_across(squeeze(parts, floors).gap(2.0)).end_on(key.finish());
-    let crumbs = container(crumbs)
-        .width(fill())
-        .height(ADDRESS_HEIGHT)
-        .align_y(Align::Center);
-    let crumbs = gestures(crumbs).on_press(move |shell: &mut PortalShell, _, _| {
-        shell.session_message(portal, SessionMessage::AddressEditingStarted);
-    });
-    // 点空白处是去改字，指针和输入框里一样。
-    with_pointer(PointerShape::Text, crumbs).into()
+    scroll_across(squeeze(parts, floors).gap(2.0))
+        .end_on(key.finish())
+        .into()
 }
 
 fn search(

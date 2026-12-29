@@ -52,9 +52,8 @@ impl PickerSession {
         }
         let base = tr!("New Folder");
         let taken = |candidate: &OsStr| {
-            self.scope_entries()
-                .iter()
-                .any(|entry| entry.name() == candidate)
+            let rows = &self.scope().rows;
+            rows.iter().any(|row| row.entry.name() == candidate)
         };
         let name = entry_name_candidates(OsStr::new(&base), EntryNameKind::Directory)
             .find(|candidate| !taken(candidate))

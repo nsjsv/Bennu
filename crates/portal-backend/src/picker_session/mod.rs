@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use bennu_localization::tr;
 use bennu_theme::address_bar::AddressEditingSession;
 use tokio::sync::oneshot;
+use tondo_ui::Selection;
 
 use file_core::entry::{DirectoryEntry, FileKind};
 
@@ -24,6 +25,7 @@ pub(crate) mod conversion;
 mod drop_in;
 mod effects;
 pub(crate) mod entry_attributes;
+mod entry_list;
 mod expansion;
 mod keyboard_nav;
 mod list_sort;
@@ -46,6 +48,7 @@ mod view_mode;
 
 /// 多栏栏几何常量再导出：view 层与 columns 子模块同源。
 pub(crate) use columns::VISIBLE_LANE_COUNT;
+use confirm::SaveHoldReason;
 
 /// 行几何唯一真值再导出：view 层行高/间距与各子模块同源（模块本身
 /// 保持私有，只放行这两个常量）。
@@ -57,17 +60,16 @@ pub(crate) use sidebar::{
 
 pub(crate) use address_editing::PathSuggestionDirection;
 use columns::ColumnsState;
-use confirm::SaveHoldReason;
 pub(crate) use effects::SessionEffect;
+use entry_list::EntryList;
 use expansion::ExpansionState;
 use keyboard_nav::KeyboardNavState;
 pub(crate) use messages::SessionMessage;
 pub(crate) use picker_location::{PickerLocation, SearchSpec};
 pub(crate) use view_mode::{PickerViewMode, ICON_GRID_EDGE};
 
-pub(crate) use expansion::PickerRow;
+pub(crate) use entry_list::PickerRow;
 pub(crate) use list_sort::{ListColumn, ListSort};
-use selection::EntrySelection;
 pub(crate) use selection::SelectionGesture;
 
 /// 上次关窗时记下的选择：视图、排序、隐藏文件、侧栏宽度、照片带不带拍摄地点、大图片缩不缩小。
@@ -104,21 +106,23 @@ pub(crate) struct PickerSession {
     listing: DirectoryListing,
     /// 已展开目录：路径 → 子内容。导航切换目录时整体清空。
     expansions: HashMap<PathBuf, ExpansionState>,
-    /// 扁平化可见行（根 + 展开子级），`refresh_rows` 是唯一重建点。
-    rows: Vec<PickerRow>,
-    /// 选中集与锚点，按路径记（见 selection 子模块）。
-    selection: EntrySelection,
+    /// 显示着的条目，列表、大图一串，多栏每栏一串（不会一串都没有）；`refresh_rows`、`refresh_list` 是唯一重建点。
+    lists: Vec<EntryList>,
+    /// 选中的、Shift 的起点、键盘光标（见 selection 子模块）。
+    selection: Selection,
     /// 按右键弹出的菜单对着谁，见 context_menu 子模块。
     pointed_menu: Option<context_menu::PointedMenu>,
     /// 正在改名的条目，见 context_menu 子模块。
     rename_draft: Option<context_menu::RenameDraft>,
-    /// 键盘光标（路径）与 type-ahead 缓冲，见子模块。
+    /// type-ahead 缓冲，见子模块。
     keyboard_nav: KeyboardNavState,
     name_input: String,
     /// 调用方 choices 选项（选中值由 ChoiceSelected 簿记，回信时按
     /// 顺序回传）；三种模式都可携带。
     choices: Vec<PickerChoice>,
-    /// 点了保存却先停下的：问要不要覆盖，或者说为什么存不进去。
+    /// SaveFile/SaveFiles 二次确认目标集：非空时确认按钮变为"覆盖"。
+    /// SaveFile 场景即长度 1；SaveFiles 只装冲突子集（确认后仍返回
+    /// 全部目标）。
     save_hold: Option<confirm::SaveHold>,
     /// 地址栏编辑会话（共享层模型）；None = 面包屑态。
     address_editing: Option<AddressEditingSession>,
@@ -201,8 +205,8 @@ impl PickerSession {
             location: PickerLocation::Directory(start_directory.clone()),
             listing: DirectoryListing::Pending,
             expansions: HashMap::new(),
-            rows: Vec::new(),
-            selection: EntrySelection::default(),
+            lists: vec![EntryList::default()],
+            selection: Selection::default(),
             pointed_menu: None,
             rename_draft: None,
             keyboard_nav: KeyboardNavState::default(),
@@ -252,18 +256,7 @@ impl PickerSession {
     }
 
     pub(crate) fn rows(&self) -> &[PickerRow] {
-        &self.rows
-    }
-
-    /// 选中的行号（测试断言用；运行时一律按路径）。
-    #[cfg(test)]
-    pub(crate) fn selection(&self) -> Vec<usize> {
-        self.rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| self.selection.contains(row.entry.path()))
-            .map(|(index, _)| index)
-            .collect()
+        &self.lists[0].rows
     }
 
     pub(crate) fn filters(&self) -> &[FilterRule] {
@@ -290,6 +283,7 @@ impl PickerSession {
         &self.name_input
     }
 
+    /// 等用户答应覆盖的。
     pub(crate) fn overwrite_targets(&self) -> &[PathBuf] {
         match self.save_hold.as_ref().map(|hold| &hold.reason) {
             Some(SaveHoldReason::Overwrites(taken)) => taken,
@@ -331,10 +325,9 @@ impl PickerSession {
             return false;
         }
         match &self.kind {
-            // 选文件夹时什么都没选 = 选当前所在的文件夹；回收站不是文件夹。
             PickerKind::OpenFile {
                 directory: true, ..
-            } => !self.selection.is_empty() || self.target_directory().is_some(),
+            } => !self.selection.is_empty() || self.folder_itself().is_some(),
             PickerKind::OpenFile { .. } => !self.selection.is_empty(),
             PickerKind::SaveFile { .. } => {
                 self.target_directory().is_some() && !self.name_input.trim().is_empty()
@@ -357,6 +350,7 @@ impl PickerSession {
     pub(crate) fn update(&mut self, message: SessionMessage) -> SessionEffect {
         let effect = self.take_in(message);
         self.drop_outdated_save_hold();
+        self.drop_outdated_conversion_failure();
         effect
     }
 
@@ -383,12 +377,12 @@ impl PickerSession {
                 self.open_in_containing_folder(path, kind)
             }
             SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
-            SessionMessage::EntriesChosen { paths, cursor } => {
-                self.choose_entries(paths, cursor);
+            SessionMessage::EntriesChosen(chosen) => {
+                self.choose(chosen);
                 SessionEffect::None
             }
-            SessionMessage::MenuTargeted { lane, paths } => {
-                self.pointed_menu = Some(context_menu::PointedMenu { lane, paths });
+            SessionMessage::MenuTargeted { lane, targets } => {
+                self.pointed_menu = Some(context_menu::PointedMenu { lane, targets });
                 SessionEffect::None
             }
             SessionMessage::MenuActionChosen(action) => self.menu_action_chosen(action),
@@ -489,11 +483,13 @@ impl PickerSession {
             }
             SessionMessage::NewFolderCreated { result } => self.new_folder_created(result),
             SessionMessage::HiddenFilesToggled => self.hidden_files_toggled(),
-            SessionMessage::ColumnEntriesChosen {
-                lane,
-                paths,
-                cursor,
-            } => self.columns_entries_chosen(lane, paths, cursor),
+            SessionMessage::ColumnEntriesChosen { lane, chosen } => {
+                self.columns_entries_chosen(lane, chosen);
+                SessionEffect::None
+            }
+            SessionMessage::ColumnChoiceSettled { lane, how } => {
+                self.columns_choice_settled(lane, how)
+            }
             SessionMessage::ColumnEntryDoubleClicked { lane, path } => {
                 self.columns_entry_double_clicked(lane, &path)
             }
@@ -614,10 +610,11 @@ impl PickerSession {
             self.refresh_rows();
             return;
         }
-        // 展开节点扫描：结果按路径回填；失败的展开自动收起。
+        // 展开节点扫描：结果按路径回填；失败的展开自动收起，多栏的那一栏写上原因。
         let PickerLocation::Directory(directory) = location else {
             return;
         };
+        let columns = self.view_mode() == PickerViewMode::Columns;
         if let Some(state) = self.expansions.get_mut(&directory) {
             let sort = self.list_sort;
             match outcome {
@@ -625,46 +622,73 @@ impl PickerSession {
                     sort.sort(&mut scan.entries);
                     state.listing = DirectoryListing::Ready(scan.entries);
                 }
+                Err(details) if columns => state.listing = DirectoryListing::Failed(details),
                 Err(_) => {
                     self.expansions.remove(&directory);
                 }
             }
-            self.refresh_rows();
+            match self.view_mode() {
+                // 别的栏没变，不跟着重建。
+                PickerViewMode::Columns => {
+                    let chain = self.columns.chain();
+                    if let Some(lane) = chain.iter().position(|shown| *shown == directory) {
+                        self.refresh_list(lane);
+                    }
+                }
+                PickerViewMode::List | PickerViewMode::Icons => self.refresh_rows(),
+            }
             self.columns_listing_arrived(&directory);
         }
         // 既非根也非展开目标（已收起/已导航）：丢弃迟到结果。
     }
 
-    /// 扁平化行列表的唯一重建点：根条目与展开子级在此统一过过滤规则，
-    /// 选中/悬停索引在行数变化后重新验证。
+    /// 显示着的全部重建一遍：读好了、展开、过滤、排序、换视图。
     fn refresh_rows(&mut self) {
-        // 光标所在的条目没了（删了、被过滤掉）时光标留在原来的位置上，先记下位置。
-        let cursor_row = self
-            .keyboard_nav
-            .cursor()
-            .and_then(|cursor| self.rows.iter().position(|row| row.entry.path() == cursor));
-        self.rows.clear();
-        if let DirectoryListing::Ready(entries) = &self.listing {
-            let allowed: Vec<DirectoryEntry> = entries
-                .iter()
-                .filter(|entry| self.is_allowed(entry))
-                .cloned()
-                .collect();
-            self.append_rows(&allowed, 0);
+        let count = match self.view_mode() {
+            PickerViewMode::Columns => self.columns.chain().len(),
+            PickerViewMode::List | PickerViewMode::Icons => 1,
+        };
+        self.lists.resize_with(count, EntryList::default);
+        for list in 0..count {
+            self.refresh_list(list);
         }
-        // 被收起、过滤掉、换了栏的条目不再算选中，确认不会返回看不见的东西。
-        self.retain_scope_state();
-        if self.view_mode() != PickerViewMode::Columns && self.keyboard_nav.cursor().is_none() {
-            let last_row = self.rows.len().checked_sub(1);
-            let landing = cursor_row
-                .zip(last_row)
-                .map(|(row, last_row)| self.rows[row.min(last_row)].entry.path().to_path_buf());
-            if let Some(landing) = landing {
-                self.keyboard_nav.place_cursor(&landing);
+    }
+
+    /// 第 `index` 串照现在读到的重建；选中、光标、菜单对着的跟着条目走，确认不会返回看不见的东西。
+    fn refresh_list(&mut self, index: usize) {
+        let mut rows = Vec::new();
+        let columns = self.view_mode() == PickerViewMode::Columns;
+        let source = match columns {
+            true => self.column_source(index),
+            false => &self.listing,
+        };
+        if let DirectoryListing::Ready(entries) = source {
+            rows.reserve(entries.len());
+            self.append_rows(&mut rows, entries, 0);
+        }
+        let mut fresh = EntryList {
+            rows,
+            ..EntryList::default()
+        };
+        fresh.unselectable = fresh.runs(|entry| !self.entry_selectable(entry));
+        fresh.photos = fresh.runs(|entry| conversion::photo_kind(entry).is_some());
+        fresh.converting = fresh.runs(|entry| self.conversion_target(entry).is_some());
+        if columns {
+            let opened = self.columns.chain().get(index + 1);
+            fresh.opened = opened.and_then(|opened| fresh.position(opened));
+        }
+        let stale = std::mem::replace(&mut self.lists[index], fresh);
+        let fresh = &self.lists[index];
+        if let Some(menu) = &mut self.pointed_menu {
+            if menu.lane.unwrap_or(0) == index {
+                menu.targets = fresh.followed(&stale, &menu.targets);
             }
         }
-        // 行集重建即重算可见区间：扫描回填/展开/过滤都在此触发缩略图
-        // 请求的积攒，main 层随后 drain 发起。
+        if index == self.scope_index() {
+            let followed = fresh.followed(&stale, &self.selection);
+            self.selection = followed.without(&fresh.unselectable);
+        }
+        // 行变了就重算看得见的那几项要的缩略图，main 层随后发起。
         self.schedule_visible_thumbnails();
     }
 
@@ -683,32 +707,21 @@ impl PickerSession {
         entries
     }
 
-    fn append_rows(&mut self, entries: &[DirectoryEntry], depth: usize) {
-        for entry in entries {
-            let has_expansion = self.expansions.contains_key(entry.path());
-            self.rows.push(PickerRow {
+    /// `entries` 里显示的那些，展开着的把里面的接在后面（多栏里展开的是右边的栏，不接）。
+    fn append_rows(&self, rows: &mut Vec<PickerRow>, entries: &[DirectoryEntry], depth: usize) {
+        let folds = self.view_mode() != PickerViewMode::Columns;
+        for entry in entries.iter().filter(|entry| self.is_allowed(entry)) {
+            let expansion = match folds {
+                true => self.expansions.get(entry.path()),
+                false => None,
+            };
+            rows.push(PickerRow {
                 entry: entry.clone(),
                 depth,
-                is_open: has_expansion,
+                is_open: expansion.is_some(),
             });
-            if !has_expansion {
-                continue;
-            }
-            let children =
-                self.expansions
-                    .get(entry.path())
-                    .and_then(|state| match &state.listing {
-                        DirectoryListing::Ready(children) => Some(
-                            children
-                                .iter()
-                                .filter(|child| self.is_allowed(child))
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                        ),
-                        DirectoryListing::Pending | DirectoryListing::Failed(_) => None,
-                    });
-            if let Some(children) = children {
-                self.append_rows(&children, depth + 1);
+            if let Some(DirectoryListing::Ready(children)) = expansion.map(|open| &open.listing) {
+                self.append_rows(rows, children, depth + 1);
             }
         }
     }
@@ -716,10 +729,8 @@ impl PickerSession {
     /// 目录行的展开开关：开着的收起，没开的展开；还在读时的重复点击不管。读文件夹通过
     /// `SessionEffect::ScanDirectory` 发出，由 `apply_scan` 按路径回填。
     fn toggle_expansion(&mut self, path: &Path) -> SessionEffect {
-        let is_directory = self.rows.iter().any(|row| {
-            row.entry.path() == path && row.entry.followed_kind() == FileKind::Directory
-        });
-        if !is_directory {
+        let row = self.lists[0].position(path);
+        if row.map(|row| self.lists[0].entry(row).followed_kind()) != Some(FileKind::Directory) {
             return SessionEffect::None;
         }
         let path = path.to_path_buf();
@@ -731,14 +742,10 @@ impl PickerSession {
             self.refresh_rows();
             return SessionEffect::None;
         }
-        self.expansions.insert(
-            path.clone(),
-            ExpansionState {
-                listing: DirectoryListing::Pending,
-            },
-        );
+        let (state, cancellation) = ExpansionState::reading();
+        self.expansions.insert(path.clone(), state);
         self.refresh_rows();
-        SessionEffect::ScanDirectory(path)
+        SessionEffect::ScanDirectory(path, cancellation)
     }
 }
 

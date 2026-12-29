@@ -2,10 +2,10 @@
 //! 拖进来的是文件夹就进到它里面（选文件夹窗口里是选中它）。保存窗拖进文件 = 进它的文件夹、名字框
 //! 填它的名字。
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use file_core::entry::FileKind;
+use tondo_ui::Selection;
 
 use super::navigation::PendingLanding;
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -57,20 +57,12 @@ impl PickerSession {
 
     /// 选中这些条目（还在列表里、能选的），光标落到第一个并滚进视野。
     pub(super) fn select_landed(&mut self, paths: &[PathBuf]) -> SessionEffect {
-        let present: Vec<PathBuf> = self
-            .scope_entries()
-            .into_iter()
-            .filter(|entry| paths.iter().any(|path| path == entry.path()))
-            .filter(|entry| self.entry_selectable(entry))
-            .map(|entry| entry.path().to_path_buf())
-            .collect();
-        let Some(first) = present.first().cloned() else {
-            return SessionEffect::None;
-        };
-        self.selection.set(
-            present.into_iter().collect::<HashSet<_>>(),
-            Some(first.clone()),
-        );
-        self.reveal_cursor_on(&first)
+        let scope = self.scope();
+        let landed = scope.runs_of(&paths.iter().map(|path| path.as_os_str()).collect());
+        let landed = Selection::new(landed, None, None).without(&scope.unselectable);
+        if let Some(first) = landed.iter().next() {
+            self.selection = landed.focused_on(first);
+        }
+        SessionEffect::None
     }
 }

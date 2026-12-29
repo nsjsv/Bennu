@@ -4,6 +4,8 @@
 
 use std::path::PathBuf;
 
+use tokio_util::sync::CancellationToken;
+
 use crate::picker_session::PickerLocation;
 use bennu_theme::address_bar::AddressSuggestionRequest;
 
@@ -14,8 +16,8 @@ pub(crate) enum SessionEffect {
     /// 要把面包屑滚到当前段。与列表展开的 `ScanDirectory` 拆开，是
     /// 为了让「滚尾」只挂在导航上——展开行不该强滚面包屑。
     NavigateLocation(PickerLocation),
-    /// 列表展开行扫描：结果按路径回填到展开节点，不触发面包屑滚尾。
-    ScanDirectory(PathBuf),
+    /// 读展开的一行、多栏新开的一栏：结果按路径回填，不触发面包屑滚尾；收起了令牌就取消。
+    ScanDirectory(PathBuf, CancellationToken),
     /// 重读这些位置（文件夹有变化、F5）：只扫描，不滚面包屑、不清列表。
     Rescan(Vec<PickerLocation>),
     /// 用户确认，携带选中路径。
@@ -81,6 +83,4 @@ pub(crate) enum SessionEffect {
     LoadPathSuggestions {
         request: AddressSuggestionRequest,
     },
-    /// 多栏打开新栏需要扫描。
-    ColumnScan(PathBuf),
 }

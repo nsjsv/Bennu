@@ -4,6 +4,7 @@
 //! 没有地点的副本（要转换的照片转换时就不带照片信息）；勾了「缩小大图片」时，长边超过
 //! [`SHRUNK_LONG_EDGE`] 的图片交出去的是缩小的副本。处理在 main 层跑，会话只记进度与结果。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_core::entry::{DirectoryEntry, FileKind};
@@ -64,6 +65,7 @@ pub(crate) enum ImageSize {
     Shrunk,
 }
 
+use super::entry_list::first_chosen_in;
 use super::{PickerSession, SessionEffect};
 use crate::picker_request::{FilePattern, PickerKind};
 
@@ -229,8 +231,7 @@ pub(crate) struct ConversionState {
     encoders: ConversionEncoderAvailability,
     /// 正在转：要交回的全部路径（按选中顺序）、已转完几个、要转几个。
     running: Option<RunningConversion>,
-    /// 上一次转换失败的原因（下一次确认或换选择前一直显示）。
-    failure: Option<String>,
+    failure: Option<ConversionFailure>,
     photo_location: PhotoLocation,
     image_size: ImageSize,
 }
@@ -243,6 +244,13 @@ impl ConversionState {
             ..Self::default()
         }
     }
+}
+
+/// 上一次没转成：说的是这几个文件照这样转不成，换了文件或者转法就不算数了。
+#[derive(Debug)]
+struct ConversionFailure {
+    tried: Vec<PendingPreparation>,
+    reason: String,
 }
 
 #[derive(Debug)]
@@ -306,19 +314,15 @@ impl PickerSession {
     }
 
     pub(crate) fn conversion_failure(&self) -> Option<&str> {
-        self.conversion.failure.as_deref()
+        let failure = self.conversion.failure.as_ref()?;
+        Some(&failure.reason)
     }
 
-    /// 选中的里面要先转换的有几个、转成什么（底栏提示用）。
-    pub(crate) fn pending_conversions(&self) -> Vec<ConversionTarget> {
-        if self.selection.is_empty() {
-            return Vec::new();
-        }
-        self.scope_entries()
-            .into_iter()
-            .filter(|entry| self.selection.contains(entry.path()))
-            .filter_map(|entry| self.conversion_target(entry))
-            .collect()
+    /// 选中的里面头一个要先转换的转成什么（底栏提示用）。
+    pub(crate) fn first_conversion(&self) -> Option<ConversionTarget> {
+        let scope = self.scope();
+        let first = first_chosen_in(&self.selection, &scope.converting)?;
+        self.conversion_target(scope.entry(first))
     }
 
     pub(crate) fn photo_location(&self) -> PhotoLocation {
@@ -345,10 +349,7 @@ impl PickerSession {
                 directory: false,
                 ..
             }
-        ) && self
-            .scope_entries()
-            .into_iter()
-            .any(|entry| self.selection.contains(entry.path()) && photo_kind(entry).is_some())
+        ) && first_chosen_in(&self.selection, &self.scope().photos).is_some()
     }
 
     /// 这个选中的文件交出去之前要做什么。
@@ -388,14 +389,29 @@ impl PickerSession {
             .unwrap_or(ConversionTarget::Image(ImageTargetFormat::Jpeg))
     }
 
+    /// 选中的里面要先处理的，按选中顺序。
+    fn preparations(&self) -> Vec<PendingPreparation> {
+        let scope = self.scope();
+        let chosen = self.selection.iter().map(|row| scope.entry(row));
+        chosen
+            .filter_map(|entry| Some((entry.path().to_path_buf(), self.preparation(entry)?)))
+            .collect()
+    }
+
+    pub(super) fn drop_outdated_conversion_failure(&mut self) {
+        if self
+            .conversion
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.tried != self.preparations())
+        {
+            self.conversion.failure = None;
+        }
+    }
+
     /// 确认时：选中的里面有要先处理的就先处理，否则返回 None 照常交回。
     pub(super) fn begin_conversion(&mut self, paths: &[PathBuf]) -> Option<SessionEffect> {
-        let requests: Vec<PendingPreparation> = self
-            .scope_entries()
-            .into_iter()
-            .filter(|entry| paths.iter().any(|path| path == entry.path()))
-            .filter_map(|entry| Some((entry.path().to_path_buf(), self.preparation(entry)?)))
-            .collect();
+        let requests = self.preparations();
         if requests.is_empty() {
             return None;
         }
@@ -421,21 +437,19 @@ impl PickerSession {
         };
         match outcome {
             ConversionOutcome::Converted(outputs) => {
+                let mut outputs: HashMap<PathBuf, PathBuf> = outputs.into_iter().collect();
                 let paths = running
                     .paths
                     .into_iter()
-                    .map(|path| {
-                        outputs
-                            .iter()
-                            .find(|(source, _)| *source == path)
-                            .map_or(path, |(_, output)| output.clone())
-                    })
+                    .map(|path| outputs.remove(&path).unwrap_or(path))
                     .collect();
                 self.reply_confirmed(paths)
             }
             ConversionOutcome::Cancelled => SessionEffect::None,
             ConversionOutcome::Failed(reason) => {
-                self.conversion.failure = Some(reason);
+                // 转的时候换了选中也要说一声没转成，所以记眼前的，不记当初交去转的。
+                let tried = self.preparations();
+                self.conversion.failure = Some(ConversionFailure { tried, reason });
                 SessionEffect::None
             }
         }
@@ -455,7 +469,7 @@ impl PickerSession {
 }
 
 /// 照片：能带拍摄地点、能缩小的像素图（矢量图都不是）。
-fn photo_kind(entry: &DirectoryEntry) -> Option<RasterSource> {
+pub(super) fn photo_kind(entry: &DirectoryEntry) -> Option<RasterSource> {
     match (entry.followed_kind(), entry.media_by_name()) {
         (FileKind::File, MediaByName::Image(ImageKind::Raster(kind))) => Some(kind),
         _ => None,

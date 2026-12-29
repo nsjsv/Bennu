@@ -98,13 +98,12 @@ pub(super) fn footer(
             .iter()
             .position(|rule| rule.name == active)
             .unwrap_or(0);
-        bar.push(
-            select(filters.iter().map(|rule| rule.name.clone()), chosen)
-                .on_select(move |shell: &mut PortalShell, rule| {
-                    shell.session_message(portal, SessionMessage::FilterSelected { rule });
-                })
-                .into(),
+        let pick = select(filters.iter().map(|rule| rule.name.clone()), chosen).on_select(
+            move |shell: &mut PortalShell, rule| {
+                shell.session_message(portal, SessionMessage::FilterSelected { rule });
+            },
         );
+        bar.push(container(pick).named(tr!("File types")).into());
     }
     bar.push(
         button(tr!("Cancel"))
@@ -210,7 +209,8 @@ fn choices(portal: window::Id, session: &PickerSession) -> Vec<Element<PortalShe
                 })
                 .into()
             };
-            row![text(choice.label.clone()), space(fill(), 0), control]
+            let control = container(control).named(choice.label.clone());
+            row![text(choice.label.as_str()), space(fill(), 0), control]
                 .gap(10.0)
                 .align(Align::Center)
                 .width(fill())
@@ -293,11 +293,8 @@ fn conversion_status(session: &PickerSession) -> Option<Element<PortalShell>> {
     if let Some(reason) = session.conversion_failure() {
         return Some(notice(text(reason.to_owned()).into()).key("没转成"));
     }
-    let first = session
-        .pending_conversions()
-        .first()?
-        .extension()
-        .to_ascii_uppercase();
+    let first = session.first_conversion()?;
+    let first = first.extension().to_ascii_uppercase();
     let first = text(tr!("Selected files will be converted to %1 first", first));
     Some(Element::from(first.tone(Tone::Muted)).key("要转换"))
 }

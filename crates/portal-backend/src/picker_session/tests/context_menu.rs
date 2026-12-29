@@ -51,6 +51,37 @@ fn the_menu_on_entries_offers_path_rename_and_trash() {
     ));
 }
 
+/// 列表要等重读才知道它没了、换了名字，这之间按回车不能把老的路径交给别的程序。
+#[test]
+fn what_was_just_trashed_or_renamed_is_not_handed_over() {
+    let kind = PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    };
+    let files = [("a.txt", FileKind::File), ("b.txt", FileKind::File)];
+
+    let (mut trashing, _receiver) = session(kind.clone());
+    seeded_listing(&mut trashing, &files);
+    trashing.update(trashing.entry_click(1, false, false));
+    assert!(trashing.can_confirm());
+    trashing.update(SessionMessage::MenuActionChosen(MenuAction::MoveToTrash));
+    assert!(!trashing.can_confirm());
+    assert!(trashing.cursor_entry().is_none(), "回车打开光标在的那个");
+
+    let (mut renaming, _receiver) = session(kind);
+    seeded_listing(&mut renaming, &files);
+    renaming.update(renaming.entry_click(1, false, false));
+    renaming.update(SessionMessage::MenuActionChosen(MenuAction::Rename));
+    renaming.update(SessionMessage::RenameNameChanged("c.txt".to_owned()));
+    renaming.update(SessionMessage::RenameSubmitted);
+    let renamed = renaming.row_path(1).with_file_name("c.txt");
+    renaming.update(SessionMessage::EntryRenamed {
+        result: Ok(renamed),
+    });
+    assert!(!renaming.can_confirm());
+    assert!(renaming.cursor_entry().is_none());
+}
+
 #[test]
 fn with_nothing_chosen_the_menu_toggles_hidden_files_and_copies_the_folder_path() {
     let (mut session, _receiver) = session(PickerKind::SaveFile { default_name: None });
@@ -163,7 +194,7 @@ fn a_right_click_leaves_the_choice_alone_and_the_menu_is_for_what_was_pressed() 
 
     session.update(SessionMessage::MenuTargeted {
         lane: None,
-        paths: vec![folder.clone()],
+        targets: Selection::only(0),
     });
     assert_eq!(
         actions(&session),
@@ -173,7 +204,7 @@ fn a_right_click_leaves_the_choice_alone_and_the_menu_is_for_what_was_pressed() 
             MenuAction::MoveToTrash
         ]
     );
-    assert_eq!(session.unselected_menu_target(None), Some(folder.as_path()));
+    assert_eq!(session.unselected_menu_target(None), Some(0));
     let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(
         &effect,
@@ -187,14 +218,14 @@ fn a_right_click_leaves_the_choice_alone_and_the_menu_is_for_what_was_pressed() 
     // 按在选中的一个上：不另围圈。
     session.update(SessionMessage::MenuTargeted {
         lane: None,
-        paths: vec![chosen.clone()],
+        targets: Selection::only(1),
     });
     assert_eq!(session.unselected_menu_target(None), None);
 
     // 按在空白处：是文件夹本身的菜单，选着东西也一样。
     session.update(SessionMessage::MenuTargeted {
         lane: None,
-        paths: Vec::new(),
+        targets: Selection::default(),
     });
     assert_eq!(
         actions(&session),

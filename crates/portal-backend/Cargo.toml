@@ -46,6 +46,7 @@ url.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+tondo-ui = { path = "../tondo-ui", features = ["test-support"] }
 image.workspace = true
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 tempfile.workspace = true

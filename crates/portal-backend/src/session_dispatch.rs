@@ -96,11 +96,11 @@ pub(crate) fn apply_session_message(
         SessionEffect::NavigateLocation(location) => {
             root_listing_task(&mut daemon.listing_cancels, window_id, location)
         }
-        // 展开一行：读那个文件夹。
-        SessionEffect::ScanDirectory(directory) => scan_location_task(
+        // 展开一行、多栏开一栏：读那个文件夹。
+        SessionEffect::ScanDirectory(directory, cancellation) => scan_location_task(
             window_id,
             PickerLocation::Directory(directory),
-            CancellationToken::new(),
+            cancellation,
         ),
         // 重读（文件夹有变化、F5）：列表不清、面包屑不动。
         SessionEffect::Rescan(locations) => {
@@ -114,12 +114,6 @@ pub(crate) fn apply_session_message(
             }
             Task::batch(tasks)
         }
-        // 多栏打开新栏：读那个文件夹（栏条自己滑到最右）。
-        SessionEffect::ColumnScan(directory) => scan_location_task(
-            window_id,
-            PickerLocation::Directory(directory),
-            CancellationToken::new(),
-        ),
         SessionEffect::StabilizeAddressInput { request } => {
             stabilize_address_input_task(window_id, request)
         }

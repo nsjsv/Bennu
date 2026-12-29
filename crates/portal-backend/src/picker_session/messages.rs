@@ -2,7 +2,7 @@
 //! 分布在各子模块，本文件只定义消息形状。
 
 use bennu_theme::address_bar::AddressSuggestionRequest;
-use tondo_ui::ScrollMotion;
+use tondo_ui::{ScrollMotion, Selection, Settled};
 
 use super::thumbnails::{CachedThumbnail, ThumbnailLoadFailed, ThumbnailRequest};
 use super::{
@@ -17,15 +17,12 @@ pub(crate) enum SessionMessage {
     EntryDoubleClicked {
         path: PathBuf,
     },
-    /// 列表自己认完的选中（点、Ctrl 点、Shift 点、框选都在控件里算好了）：选中这些，`cursor` 是刚点的那一项。
-    EntriesChosen {
-        paths: Vec<PathBuf>,
-        cursor: Option<PathBuf>,
-    },
+    /// 列表自己认完的选中（点、Ctrl 点、Shift 点、框选都在控件里算好了）。
+    EntriesChosen(Selection),
     /// 按了右键：菜单对着这些（空白处是空的），`lane` 是分栏里的哪一栏。选中的不动。
     MenuTargeted {
         lane: Option<usize>,
-        paths: Vec<PathBuf>,
+        targets: Selection,
     },
     MenuActionChosen(super::context_menu::MenuAction),
     /// 点了一项（那一项先做）、在外面点了一下、按了 Esc。
@@ -247,11 +244,15 @@ pub(crate) enum SessionMessage {
         id: desktop_linux::NetworkConnectionId,
         mount_path: Result<std::path::PathBuf, String>,
     },
-    /// 一栏的列表自己认完的选中（同 `EntriesChosen`）：只选了刚点的那一个文件夹时在右边打开它。
+    /// 一栏的列表自己认完的选中（同 `EntriesChosen`）：只标出来，不动右边的栏。
     ColumnEntriesChosen {
         lane: usize,
-        paths: Vec<PathBuf>,
-        cursor: Option<PathBuf>,
+        chosen: Selection,
+    },
+    /// 那一栏的选中定下来了（点了一下松开、方向键挪到）：照它开右边的栏、收右边的栏。
+    ColumnChoiceSettled {
+        lane: usize,
+        how: Settled,
     },
     /// 多栏条目双击/Enter 激活。
     ColumnEntryDoubleClicked {

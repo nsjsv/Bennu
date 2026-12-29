@@ -35,13 +35,13 @@ impl PickerSession {
         SessionEffect::Rescan(vec![PickerLocation::Directory(directory)])
     }
 
-    /// F5：正在看的位置和展开的文件夹全部重读。
+    /// F5：正在看的位置和展开的文件夹全部重读，上次没读成的也再读一次。
     pub(super) fn refresh_pressed(&mut self) -> SessionEffect {
         let mut locations = vec![self.location.clone()];
         locations.extend(
             self.expansions
                 .iter()
-                .filter(|(_, state)| matches!(state.listing, DirectoryListing::Ready(_)))
+                .filter(|(_, state)| !matches!(state.listing, DirectoryListing::Pending))
                 .map(|(directory, _)| PickerLocation::Directory(directory.clone())),
         );
         SessionEffect::Rescan(locations)

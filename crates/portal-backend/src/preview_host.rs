@@ -7,7 +7,7 @@
 //! 焦点跟踪、请求窗登记、会话级偏好重读与引擎不处理消息的回退路由
 //! （内容回流在 [`content`] 子模块）。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::task::{PortalTask, Task};
 use bennu_ui_types::window;
@@ -371,7 +371,7 @@ pub(crate) fn selected_behind_preview(daemon: &PickerDaemon) -> Option<PathBuf> 
     let engine = &daemon.preview.engine;
     engine.preview_window?;
     let picker = daemon.windows.get(&engine.owner_window?)?;
-    picker.preview_target_path().map(Path::to_path_buf)
+    Some(picker.preview_target_entry()?.path().to_path_buf())
 }
 
 /// 选中的从 `selected_before` 换成了别的，预览窗口照设置关掉。看这一条消息前后变没变，不看「选中的是不是预览的」：

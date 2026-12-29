@@ -180,7 +180,7 @@ fn failure_backoff_blocks_rescheduling_until_expiry() {
 fn preview_requests_only_read_the_cache_and_a_miss_is_not_a_failure() {
     let mut session = image_session(&["photo.png"]);
     let request = ThumbnailRequest::new(
-        session.rows[0].entry.path(),
+        session.rows()[0].entry.path(),
         ThumbnailSourceMetadata {
             len: 1,
             modified: None,

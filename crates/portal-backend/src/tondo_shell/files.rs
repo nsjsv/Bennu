@@ -3,7 +3,6 @@
 //! 正中几行灰字。
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
 
 use bennu_localization::tr;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
@@ -28,7 +27,7 @@ const ROW_HEIGHT: f32 = 34.0;
 /// 搜到正文的搜索结果一行多高：名字一行、摘要一行（和主窗口一样）。
 const TWO_LINE_HEIGHT: f32 = 52.0;
 /// 读得这么久还没读完才说在读（和预览的「加载中」一样）。
-const WAITING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+pub(super) const WAITING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 const ROW_ICON: f32 = 20.0;
 /// 大图一格：照主窗口的算法（图标占格边的六成，左右各留 14，下面留出三行名字，说明字号的行高 17），格边是门户大图
 /// 那一档。
@@ -130,70 +129,25 @@ fn session_of(shell: &PortalShell, portal: window::Id) -> Option<&PickerSession>
     shell.daemon.windows.get(&portal)
 }
 
-/// 会话的选中、键盘光标换成列表认的样子：连着的选中并成一段。
-fn shown_selection(session: &PickerSession) -> Selection {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    for (index, row) in session.rows().iter().enumerate() {
-        if !session.entry_selected(row.entry.path()) {
-            continue;
-        }
-        match ranges.last_mut() {
-            Some(last) if last.end == index => last.end = index + 1,
-            _ => ranges.push(index..index + 1),
-        }
-    }
-    let cursor = session.cursor_path().and_then(|cursor| {
-        session
-            .rows()
-            .iter()
-            .position(|row| row.entry.path() == cursor)
-    });
-    Selection::new(ranges, cursor, cursor)
-}
-
 /// 右键菜单对着、又没选中的那一行。
 fn menu_ring(session: &PickerSession) -> Selection {
-    let rows = session.rows();
     session
         .unselected_menu_target(None)
-        .and_then(|target| rows.iter().position(|row| row.entry.path() == target))
         .map_or_else(Selection::default, Selection::only)
 }
 
-/// 列表认完的选中交给会话：按行换成路径。
+/// 列表认完的选中交给会话。
 fn chosen(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
-    picked(portal, |paths, cursor| SessionMessage::EntriesChosen {
-        paths,
-        cursor,
-    })
+    move |shell: &mut PortalShell, chosen| {
+        shell.session_message(portal, SessionMessage::EntriesChosen(chosen));
+    }
 }
 
 /// 右键菜单对着的那几个交给会话。
 fn menu_target(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
-    picked(portal, |paths, _| SessionMessage::MenuTargeted {
-        lane: None,
-        paths,
-    })
-}
-
-/// 列表认完的那几行换成路径（和刚点的那一个），包进 `message` 交给会话。
-fn picked(
-    portal: window::Id,
-    message: fn(Vec<PathBuf>, Option<PathBuf>) -> SessionMessage,
-) -> impl Fn(&mut PortalShell, Selection) + 'static {
-    move |shell: &mut PortalShell, selection: Selection| {
-        let Some(session) = session_of(shell, portal) else {
-            return;
-        };
-        let path = |index: usize| {
-            session
-                .rows()
-                .get(index)
-                .map(|row| row.entry.path().to_path_buf())
-        };
-        let paths: Vec<PathBuf> = selection.iter().filter_map(path).collect();
-        let cursor = selection.cursor().and_then(path);
-        shell.session_message(portal, message(paths, cursor));
+    move |shell: &mut PortalShell, targets| {
+        let lane = None;
+        shell.session_message(portal, SessionMessage::MenuTargeted { lane, targets });
     }
 }
 
@@ -235,12 +189,11 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
             let Some(session) = session_of(shell, portal) else {
                 return tondo_ui::space(0, 0).into();
             };
-            let row = &session.rows()[index];
-            cell(shell, portal, session, &row.entry, columns[column])
+            cell(shell, portal, session, index, columns[column])
         },
     )
     .striped()
-    .selection(shown_selection(session))
+    .selection(session.chosen().clone())
     .on_select(chosen(portal))
     .menu_on(menu_ring(session))
     .on_menu_target(menu_target(portal))
@@ -300,8 +253,9 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
 }
 
 /// 名字的颜色：选中的垫着淡底，用那上面看得清的；选不了的（选文件夹时的文件）淡下去。
-fn name_tone(session: &PickerSession, entry: &DirectoryEntry) -> Tone {
-    match session.entry_selected(entry.path()) {
+fn name_tone(session: &PickerSession, row: usize) -> Tone {
+    let entry = &session.rows()[row].entry;
+    match session.chosen().contains(row) {
         true => Tone::OnAccentSoft,
         false if session.entry_dimmed(entry) => Tone::Faint,
         false => Tone::Text,
@@ -313,9 +267,14 @@ fn cell(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
-    entry: &DirectoryEntry,
+    row_index: usize,
     column: ListColumn,
 ) -> Element<PortalShell> {
+    let entry = &session.rows()[row_index].entry;
+    let quiet = match session.chosen().contains(row_index) {
+        true => Tone::OnAccentSoft,
+        false => Tone::Muted,
+    };
     let metadata = entry.metadata();
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     let value = |value: String| {
@@ -323,17 +282,14 @@ fn cell(
             (),
             entry.path(),
             EntryPart::Column(column as usize),
-            text(value).tone(match session.entry_selected(entry.path()) {
-                true => Tone::OnAccentSoft,
-                false => Tone::Muted,
-            }),
+            text(value).tone(quiet),
         )
     };
     match column {
         ListColumn::Name => {
             let part = |part, content| entry_part((), entry.path(), part, content);
-            let tone = name_tone(session, entry);
-            let name = super::editing::entry_name(shell, portal, session, entry, tone);
+            let tone = name_tone(session, row_index);
+            let name = super::editing::entry_name(shell, portal, session, entry, tone, quiet);
             let mut parts = vec![
                 part(EntryPart::Icon, entry_icon(shell, session, entry, ROW_ICON)),
                 part(EntryPart::Name, name),
@@ -385,7 +341,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 .align(Align::Center)
                 .width(Length::Hug)
                 .size(TextSize::Caption)
-                .tone(name_tone(session, entry));
+                .tone(name_tone(session, index));
             let name =
                 super::editing::renamable(shell, portal, session, entry, Align::Center, name);
             column![
@@ -401,7 +357,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
             .into()
         },
     )
-    .selection(shown_selection(session))
+    .selection(session.chosen().clone())
     .on_select(chosen(portal))
     .menu_on(menu_ring(session))
     .on_menu_target(menu_target(portal))

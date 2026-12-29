@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use bennu_localization::tr;
 use bennu_theme::address_bar::typed_path;
 
+use super::scan::DirectoryListing;
 use super::{PickerLocation, PickerSession, SessionEffect};
 use crate::dbus_file_chooser::{PickerResolution, ResolutionPayload};
 use crate::picker_request::{FilePattern, FilterRule, PickerKind};
@@ -76,6 +77,14 @@ fn already_there(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 impl PickerSession {
+    /// 选文件夹时什么都没选 = 选当前所在的（多栏 = 焦点栏）。回收站不是文件夹；读不了的（地址打错了）不能选。
+    pub(super) fn folder_itself(&self) -> Option<&Path> {
+        match self.column_source(self.scope_index()) {
+            DirectoryListing::Failed(_) => None,
+            DirectoryListing::Pending | DirectoryListing::Ready(_) => self.target_directory(),
+        }
+    }
+
     pub(crate) fn confirm(&mut self) -> SessionEffect {
         if self.conversion_running() {
             return SessionEffect::None;
@@ -90,9 +99,10 @@ impl PickerSession {
         match &self.kind {
             PickerKind::OpenFile { directory, .. } => {
                 let mut paths = self.selected_paths();
-                // 选文件夹时什么都没选 = 选当前所在的文件夹（多栏 = 焦点栏）；回收站不是文件夹。
                 if paths.is_empty() && *directory {
-                    paths.extend(self.target_directory().map(Path::to_path_buf));
+                    // 还没读出来的可能根本不存在。
+                    let folder = self.folder_itself().filter(|folder| folder.is_dir());
+                    paths.extend(folder.map(Path::to_path_buf));
                 }
                 if paths.is_empty() {
                     return SessionEffect::None;

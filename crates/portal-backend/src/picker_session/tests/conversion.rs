@@ -135,6 +135,29 @@ fn a_failed_conversion_stays_open_and_shows_why() {
     assert!(session.can_confirm(), "可以再试");
 }
 
+/// 说的是那几个文件照那样转不成：换了文件、换了转法，说的就不是眼前这次了；别的事收不掉它。
+#[test]
+fn a_failed_conversion_is_only_about_what_was_tried() {
+    let failed = || SessionMessage::ConversionFinished {
+        outcome: ConversionOutcome::Failed("broken".to_string()),
+    };
+    let (mut session, _receiver) = picker_with_filter(true, FilePattern::Glob("*.jpg".into()));
+    session.update(session.entry_click(1, false, false));
+    session.update(SessionMessage::ConfirmPressed);
+    session.update(failed());
+    session.update(SessionMessage::ConversionProgressed { finished: 0 });
+    assert_eq!(session.conversion_failure(), Some("broken"));
+    session.update(session.entry_click(0, false, false));
+    assert_eq!(session.conversion_failure(), None, "换了文件");
+
+    session.update(SessionMessage::ImageSizeChosen(ImageSize::Shrunk));
+    session.update(SessionMessage::ConfirmPressed);
+    session.update(failed());
+    assert_eq!(session.conversion_failure(), Some("broken"));
+    session.update(SessionMessage::ImageSizeChosen(ImageSize::Original));
+    assert_eq!(session.conversion_failure(), None, "不缩小了");
+}
+
 #[test]
 fn cancel_during_a_conversion_stops_it_and_keeps_the_window() {
     let (mut session, mut receiver) = picker_with_filter(false, FilePattern::Glob("*.jpg".into()));

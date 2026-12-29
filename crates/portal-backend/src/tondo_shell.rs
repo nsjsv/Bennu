@@ -624,6 +624,9 @@ impl App for PortalShell {
 }
 
 #[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bennu_preview::preview::VideoPreviewPlayback;

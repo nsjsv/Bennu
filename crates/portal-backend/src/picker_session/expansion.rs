@@ -1,18 +1,24 @@
-//! 目录原地展开：展开后摊平的行，和每个展开着的目录读到的内容。
+//! 目录原地展开、多栏开着的栏：每个目录读到的内容。
 
-use file_core::entry::DirectoryEntry;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::DirectoryListing;
-
-/// 摊平后的可见行：根条目与展开着的子级按深度排列。
-pub(crate) struct PickerRow {
-    pub(crate) entry: DirectoryEntry,
-    pub(crate) depth: usize,
-    /// 这个目录展开着（内容可能还在读）。
-    pub(crate) is_open: bool,
-}
 
 /// 一个展开着的目录的内容；收起就拿掉。
 pub(crate) struct ExpansionState {
     pub(crate) listing: DirectoryListing,
+    /// 拿掉时还没读完的不读了：按着方向键走过一串文件夹，只有停下的那个要读完。
+    _reading: DropGuard,
+}
+
+impl ExpansionState {
+    /// 刚展开、还没读到的，和读它时要看的令牌。
+    pub(super) fn reading() -> (Self, CancellationToken) {
+        let cancellation = CancellationToken::new();
+        let state = Self {
+            listing: DirectoryListing::Pending,
+            _reading: cancellation.clone().drop_guard(),
+        };
+        (state, cancellation)
+    }
 }

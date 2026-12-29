@@ -1,4 +1,4 @@
-//! 按路径记的选中：行怎么变，选中的都还是用户点的那个；键盘扩选、选文件夹、双击确认。
+//! 选中：行怎么变，选中的都还是用户点的那个；键盘扩选、选文件夹、双击确认。
 
 use super::{seeded_listing, session};
 use crate::dbus_file_chooser::PickerResolution;
@@ -7,6 +7,7 @@ use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
 use crate::picker_session::{PickerLocation, SelectionGesture, SessionMessage};
 use file_core::entry::{DirectoryEntry, EntryMetadata, FileKind};
 use std::path::Path;
+use tondo_ui::Selection;
 
 fn shift_down(delta: isize) -> SessionMessage {
     SessionMessage::ListCursorMoved {
@@ -93,6 +94,29 @@ fn shift_range_skips_entries_that_cannot_be_chosen() {
     session.update(session.entry_click(1, false, false));
     session.update(session.entry_click(3, false, true));
     assert_eq!(session.selection(), vec![1, 3]);
+}
+
+/// 地址可以打错：去的地方不存在时，不管读没读完，都不能当成选好了交出去。
+#[test]
+fn a_folder_that_is_not_there_is_not_the_chosen_one() {
+    let (mut session, mut receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: true,
+    });
+    session.update(SessionMessage::AddressEditingStarted);
+    session.update(SessionMessage::AddressEditChanged("/没有这个".to_owned()));
+    session.update(SessionMessage::AddressEditingSubmitted);
+    session.update(SessionMessage::ConfirmPressed);
+    assert!(receiver.try_recv().is_err(), "还没读出来");
+
+    let missing = PickerLocation::Directory("/没有这个".into());
+    session.apply_scan(DirectoryScanResult {
+        location: missing,
+        outcome: Err("没有".to_owned()),
+    });
+    assert!(!session.can_confirm());
+    session.update(SessionMessage::ConfirmPressed);
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -240,11 +264,8 @@ fn a_selection_chosen_by_the_list_keeps_only_what_this_picker_can_select() {
         directory: false,
     });
     seeded_listing(&mut many, &names);
-    let paths: Vec<_> = (0..3).map(|row| many.row_path(row)).collect();
-    many.update(SessionMessage::EntriesChosen {
-        paths: paths.clone(),
-        cursor: Some(paths[2].clone()),
-    });
+    let all_up_to = |last| Selection::default().all(3).focused_on(last);
+    many.update(SessionMessage::EntriesChosen(all_up_to(2)));
     assert_eq!(many.selection(), &[1, 2]);
 
     let (mut one, _receiver) = session(PickerKind::OpenFile {
@@ -252,21 +273,96 @@ fn a_selection_chosen_by_the_list_keeps_only_what_this_picker_can_select() {
         directory: false,
     });
     seeded_listing(&mut one, &names);
-    let paths: Vec<_> = (0..3).map(|row| one.row_path(row)).collect();
-    one.update(SessionMessage::EntriesChosen {
-        paths: paths.clone(),
-        cursor: Some(paths[1].clone()),
-    });
+    one.update(SessionMessage::EntriesChosen(all_up_to(1)));
     assert_eq!(one.selection(), &[1]);
 
     let (mut save, _receiver) = session(PickerKind::SaveFile {
         default_name: Some("new.txt".into()),
     });
     seeded_listing(&mut save, &names);
-    let paths: Vec<_> = (0..3).map(|row| save.row_path(row)).collect();
-    save.update(SessionMessage::EntriesChosen {
-        paths: vec![paths[2].clone()],
-        cursor: Some(paths[2].clone()),
-    });
+    save.update(SessionMessage::EntriesChosen(Selection::only(2)));
     assert_eq!(save.name_input(), "b.txt");
+}
+
+/// 行随便怎么变（重读时多了少了、排序、展开、显示隐藏文件、换视图），选中的还是用户选的那几个：没了的去掉，不会漂到别的条目上。
+#[test]
+fn whatever_happens_to_the_rows_the_same_files_stay_chosen() {
+    use crate::picker_session::{ListColumn, PickerSession, PickerViewMode};
+    let mut seed = 20261228_u64;
+    let mut below = move |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % limit as u64) as usize
+    };
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: true,
+        directory: false,
+    });
+    let root = session.current_directory().unwrap().to_path_buf();
+    let listed = |directory: &Path, skipped: usize| DirectoryScanResult {
+        location: PickerLocation::Directory(directory.to_path_buf()),
+        outcome: Ok(DirectoryScanOutcome {
+            entries: (0..24)
+                .filter(|index| !(index * 7 + skipped).is_multiple_of(5))
+                .map(|index| {
+                    let (kind, name) = match index % 6 {
+                        0 => (FileKind::Directory, format!("folder {index}")),
+                        1 => (FileKind::File, format!(".hidden {index}")),
+                        _ => (FileKind::File, format!("file {}", index * 31 % 24)),
+                    };
+                    let hidden = name.starts_with('.');
+                    DirectoryEntry::new(
+                        directory.join(name),
+                        kind,
+                        EntryMetadata::default(),
+                        hidden,
+                    )
+                })
+                .collect(),
+            ..Default::default()
+        }),
+    };
+    let cursor = |session: &PickerSession| session.cursor_path().map(Path::to_path_buf);
+    session.update(SessionMessage::ScanReady(Box::new(listed(&root, 0))));
+    let mut kept = 0;
+    for step in 0..4000 {
+        let count = session.rows().len();
+        if below(3) == 0 && count > 0 {
+            let (from, to) = (below(count), below(count));
+            let span = from.min(to)..from.max(to) + 1;
+            let chosen = Selection::new(vec![span], Some(from), Some(to));
+            session.update(SessionMessage::EntriesChosen(chosen));
+        }
+        let (before, cursor_before) = (session.selected_paths(), cursor(&session));
+        let folder = root.join(format!("folder {}", below(4) * 6));
+        session.update(match below(6) {
+            0 => SessionMessage::ScanReady(Box::new(listed(&root, below(5)))),
+            1 => SessionMessage::ScanReady(Box::new(listed(&folder, below(5)))),
+            2 => SessionMessage::SortColumnClicked {
+                column: ListColumn::Name,
+            },
+            3 => SessionMessage::HiddenFilesToggled,
+            4 => SessionMessage::EntryExpandToggled { path: folder },
+            _ => SessionMessage::ViewModeSelected {
+                mode: [PickerViewMode::List, PickerViewMode::Icons][below(2)],
+            },
+        });
+        let shown: Vec<_> = session.rows().iter().map(|row| row.entry.path()).collect();
+        let after = session.selected_paths();
+        let expected: Vec<_> = shown
+            .iter()
+            .filter(|path| before.iter().any(|chosen| chosen == *path))
+            .collect();
+        assert_eq!(
+            after.iter().map(|path| path.as_path()).collect::<Vec<_>>(),
+            expected.into_iter().copied().collect::<Vec<_>>(),
+            "第 {step} 步"
+        );
+        kept += after.len();
+        if let Some(was) = cursor_before.filter(|was| shown.contains(&was.as_path())) {
+            assert_eq!(cursor(&session), Some(was), "第 {step} 步");
+        }
+    }
+    assert!(kept > 4000, "多半时候都选着东西：{kept}");
 }

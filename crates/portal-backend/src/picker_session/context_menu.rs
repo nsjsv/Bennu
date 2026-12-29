@@ -12,6 +12,7 @@ use bennu_localization::tr;
 use bennu_preview::formatting::invalid_entry_name_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::validate_entry_name;
+use tondo_ui::Selection;
 
 use super::navigation::PendingLanding;
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -42,8 +43,8 @@ pub(crate) struct MenuItem {
 pub(super) struct PointedMenu {
     /// 分栏里的哪一栏；列表和大图没有。
     pub(super) lane: Option<usize>,
-    /// 空的是按在空白处。
-    pub(super) paths: Vec<PathBuf>,
+    /// 那一串里的哪几行；空的是按在空白处。
+    pub(super) targets: Selection,
 }
 
 /// 正在改名的条目。
@@ -64,18 +65,20 @@ impl PickerSession {
 
     /// 菜单此刻对着的条目；空的是对着文件夹本身。按菜单键弹出的没有按到谁：对着选中的，一个都没选时对着光标在的
     /// 那一项（选不了的也有光标）。
-    fn menu_paths(&self) -> Vec<PathBuf> {
+    fn menu_targets(&self) -> Selection {
         if let Some(pointed) = &self.pointed_menu {
-            return pointed.paths.clone();
+            return pointed.targets.clone();
         }
-        let selected = self.selected_paths();
-        if !selected.is_empty() {
-            return selected;
+        match self.selection.cursor() {
+            Some(cursor) if self.selection.is_empty() => Selection::only(cursor),
+            Some(_) | None => self.selection.clone(),
         }
-        self.cursor_path()
-            .map(Path::to_path_buf)
-            .into_iter()
-            .collect()
+    }
+
+    fn menu_paths(&self) -> Vec<PathBuf> {
+        let pointed = self.pointed_menu.as_ref();
+        let list = pointed.map_or(self.scope_index(), |pointed| pointed.lane.unwrap_or(0));
+        self.lists[list].paths(&self.menu_targets())
     }
 
     /// 空白处的菜单对着哪个文件夹：分栏里是按到的那一栏。
@@ -87,12 +90,12 @@ impl PickerSession {
     }
 
     /// 菜单对着的那一个，它没有选中：画的时候围一圈边。
-    pub(crate) fn unselected_menu_target(&self, lane: Option<usize>) -> Option<&Path> {
+    pub(crate) fn unselected_menu_target(&self, lane: Option<usize>) -> Option<usize> {
         let pointed = self.pointed_menu.as_ref()?;
-        match &pointed.paths[..] {
-            [path] if pointed.lane == lane && !self.selection.contains(path) => Some(path),
-            _ => None,
-        }
+        let row = pointed.targets.iter().next()?;
+        let in_scope = lane.unwrap_or(0) == self.scope_index();
+        let lit = in_scope && self.selection.contains(row);
+        (pointed.lane == lane && pointed.targets.len() == 1 && !lit).then_some(row)
     }
 
     /// 改名框画在那一行里。
@@ -102,7 +105,7 @@ impl PickerSession {
     }
 
     pub(crate) fn menu_items(&self) -> Vec<MenuItem> {
-        let paths = self.menu_paths();
+        let targets = self.menu_targets().len();
         let item = |action, label, icon, section| MenuItem {
             action,
             label,
@@ -112,7 +115,7 @@ impl PickerSession {
         };
         let in_trash = *self.location() == PickerLocation::Trash;
         let mut items = Vec::new();
-        if paths.is_empty() {
+        if targets == 0 {
             if self.can_create_folder() {
                 items.push(item(
                     MenuAction::NewFolder,
@@ -145,7 +148,7 @@ impl PickerSession {
                 ));
             }
         } else {
-            if self.location().search().is_some() && paths.len() == 1 {
+            if self.location().search().is_some() && targets == 1 {
                 items.push(item(
                     MenuAction::OpenContainingFolder,
                     tr!("Open Containing Folder"),
@@ -160,7 +163,7 @@ impl PickerSession {
                 1,
             ));
             if !in_trash {
-                if paths.len() == 1 {
+                if targets == 1 {
                     items.push(item(
                         MenuAction::Rename,
                         tr!("Rename"),
@@ -212,7 +215,10 @@ impl PickerSession {
                 });
                 SessionEffect::FocusRenameInput
             }
-            MenuAction::MoveToTrash => SessionEffect::TrashEntries(paths),
+            MenuAction::MoveToTrash => {
+                self.let_go_of(&paths);
+                SessionEffect::TrashEntries(paths)
+            }
             MenuAction::OpenContainingFolder => {
                 let Some(path) = paths.into_iter().next() else {
                     return SessionEffect::None;
@@ -273,7 +279,9 @@ impl PickerSession {
     pub(super) fn entry_renamed(&mut self, result: Result<PathBuf, String>) -> SessionEffect {
         match result {
             Ok(renamed) => {
-                self.rename_draft = None;
+                if let Some(draft) = self.rename_draft.take() {
+                    self.let_go_of(&[draft.path]);
+                }
                 self.reread_after_change(vec![renamed])
             }
             Err(problem) => {

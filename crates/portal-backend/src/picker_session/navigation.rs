@@ -13,6 +13,9 @@ pub(crate) enum PendingLanding {
     Select(Vec<PathBuf>),
 }
 
+use tondo_ui::Selection;
+
+use super::entry_list::EntryList;
 use super::{DirectoryListing, PickerLocation, PickerSession, PickerViewMode, SessionEffect};
 
 impl PickerSession {
@@ -22,10 +25,11 @@ impl PickerSession {
         self.location = location;
         self.listing = DirectoryListing::Pending;
         self.expansions.clear();
-        self.rows.clear();
-        self.selection.clear();
+        self.lists = vec![EntryList::default()];
+        self.selection = Selection::default();
+        self.pointed_menu = None;
         self.rename_draft = None;
-        // 键盘光标与 type-ahead 缓冲随目录作废。
+        // type-ahead 缓冲随目录作废。
         self.keyboard_nav.reset();
         // 多栏视图：导航即重置栏链为新目录一栏（面包屑/侧边栏/后退
         // 前进/地址栏导航统一经此处收口，prd R9）。

@@ -132,55 +132,11 @@ impl SessionThumbnailState {
         edge: u32,
         now: Instant,
     ) {
-        self.enqueue_visible_range(
-            rows.len(),
-            |index| rows.get(index).map(|row| &row.entry),
-            first,
-            last,
-            edge,
-            now,
-        );
-    }
-
-    /// 多栏变体：直接对栏内过滤条目入队（避免逐帧克隆整栏）。
-    pub(super) fn enqueue_visible_lane_entries(
-        &mut self,
-        entries: &[DirectoryEntry],
-        first: usize,
-        last: usize,
-        edge: u32,
-        now: Instant,
-    ) {
-        self.enqueue_visible_range(
-            entries.len(),
-            |index| entries.get(index),
-            first,
-            last,
-            edge,
-            now,
-        );
-    }
-
-    /// 可见区间入队的共享实现：条目经闭包按索引取（两种行模型共用
-    /// 同一套缓存目录源拒绝/档位去重/backoff 规则）。
-    fn enqueue_visible_range<'a>(
-        &'a mut self,
-        count: usize,
-        entry_at: impl Fn(usize) -> Option<&'a DirectoryEntry>,
-        first: usize,
-        last: usize,
-        edge: u32,
-        now: Instant,
-    ) {
         // 顺手清理过期 backoff：到期即可重试，不让表无界增长。
         self.failed_until.retain(|_, until| *until > now);
-        let last = last.min(count.saturating_sub(1));
-        for index in first..=last {
-            let Some(entry) = entry_at(index) else {
-                continue;
-            };
+        for row in rows.iter().take(last + 1).skip(first) {
             // 哪些条目有缩略图与主程序同一条规则（图片、视频、设了封面的文件夹）。
-            let Some(request) = ThumbnailRequest::for_entry(entry, edge) else {
+            let Some(request) = ThumbnailRequest::for_entry(&row.entry, edge) else {
                 continue;
             };
             if !self.can_cache(&request.source) {
@@ -315,15 +271,13 @@ impl PickerSession {
         let mut visible = Vec::new();
         if self.view_mode() == PickerViewMode::Columns {
             for lane in 0..self.columns_chain().len() {
-                let Some((first, last)) = self.shown.lane(lane, self.column_entry_count(lane))
-                else {
+                let rows = &self.lists[lane].rows;
+                let Some((first, last)) = self.shown.lane(lane, rows.len()) else {
                     continue;
                 };
-                let entries: Vec<DirectoryEntry> =
-                    self.column_entries_iter(lane).cloned().collect();
-                visible.extend(entries.iter().skip(first).take(last + 1 - first).cloned());
-                self.thumbnails.enqueue_visible_lane_entries(
-                    &entries,
+                visible.extend(rows[first..=last].iter().map(|row| row.entry.clone()));
+                self.thumbnails.enqueue_visible_entries(
+                    rows,
                     first,
                     last,
                     LIST_THUMBNAIL_EDGE,
@@ -333,11 +287,11 @@ impl PickerSession {
             self.attribute_reads.want(visible);
             return;
         }
-        let Some((first, last)) = self.shown.list(self.rows.len()) else {
+        let edge = self.thumbnail_edge_for_view();
+        let rows = &self.lists[0].rows;
+        let Some((first, last)) = self.shown.list(rows.len()) else {
             return;
         };
-        let edge = self.thumbnail_edge_for_view();
-        let rows: &[PickerRow] = &self.rows;
         self.thumbnails
             .enqueue_visible_entries(rows, first, last, edge, Instant::now());
         visible.extend(rows[first..=last].iter().map(|row| row.entry.clone()));
@@ -392,10 +346,9 @@ impl PickerSession {
     /// 按路径查目录条目元数据（预览宿主构造缩略图请求用；行序扫描与
     /// 主软件 entry_for_path 同为线性查找）。
     pub(crate) fn directory_entry_for_path(&self, path: &Path) -> Option<&DirectoryEntry> {
-        self.rows
+        self.lists
             .iter()
-            .find(|row| row.entry.path() == path)
-            .map(|row| &row.entry)
+            .find_map(|list| Some(list.entry(list.position(path)?)))
     }
 
     /// 缩略图磁盘缓存目录（main 层发起加载时使用；与主软件共享）。

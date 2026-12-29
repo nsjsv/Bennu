@@ -94,6 +94,8 @@ impl PickerSession {
             return SessionEffect::None;
         }
         if self.view_mode() == PickerViewMode::Columns {
+            // 选中记的是焦点栏里的行号：那一栏搬到头一串，重建时才搬得对。
+            self.lists.swap(0, self.columns.focused());
             let focused = self.columns.focused_directory().to_path_buf();
             if self.current_directory() != Some(focused.as_path()) {
                 // 焦点栏扫描内容上移为根列表（还在扫时保持 Pending，回信按新目录回填）。
@@ -107,6 +109,7 @@ impl PickerSession {
         }
         self.expansions.clear();
         self.chosen_view_mode = mode;
+        self.pointed_menu = None;
         self.keyboard_nav.reset();
         if shown_mode == PickerViewMode::Columns {
             return self.begin_columns_chain();
@@ -123,25 +126,14 @@ impl PickerSession {
         };
         self.columns.reset(root);
         self.refresh_rows();
-        let selected = self.selected_paths();
-        if let [only] = selected.as_slice() {
-            let opens_child = self
-                .column_entries_iter(0)
-                .any(|entry| entry.path() == only && entry.followed_kind() == FileKind::Directory);
-            if opens_child {
-                return self.columns_open_child(0, only.clone());
-            }
+        let only = self.selection.iter().next();
+        let folder = only
+            .filter(|_| self.selection.len() == 1)
+            .filter(|row| self.scope().entry(*row).followed_kind() == FileKind::Directory);
+        match folder {
+            Some(row) => self.columns_open_child(0, row),
+            None => SessionEffect::None,
         }
-        SessionEffect::None
-    }
-
-    /// 翻页步长（条目数）：列表与大图按主滚动区一屏，多栏按焦点栏一屏；视口还没量到时按固定条数。
-    pub(super) fn page_step_entries_or_fallback(&self) -> isize {
-        match self.view_mode() {
-            PickerViewMode::Columns => self.columns_page_rows(),
-            PickerViewMode::List | PickerViewMode::Icons => super::keyboard_nav::PAGE_FALLBACK_ROWS,
-        }
-        .max(1)
     }
 
     /// 大图网格列数：视口宽（探针缓存）不足时按窗口默认宽估算。

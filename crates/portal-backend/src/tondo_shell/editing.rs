@@ -73,6 +73,7 @@ pub(super) fn renamable(
     let request_path = session.request_path().to_owned();
     let focus = shell.field_focus(&request_path, PortalField::Rename, &draft.name);
     let mut input = folded_input(draft.name.as_str(), RENAME_WIDTH)
+        .placeholder(tr!("New name"))
         .on_focus(move |shell: &mut PortalShell, focused| {
             shell.field_focused(&request_path, PortalField::Rename, focused);
         })
@@ -92,13 +93,14 @@ pub(super) fn renamable(
 }
 
 /// 列表、分栏里条目的名字：放不下时中间省略（扩展名留着）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
-/// 灰的摘要（`bennu_tondo::search_marks`，主窗口同一套）。
+/// 灰的（`quiet`）摘要（`bennu_tondo::search_marks`，主窗口同一套）。
 pub(super) fn entry_name(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     entry: &DirectoryEntry,
     tone: Tone,
+    quiet: Tone,
 ) -> Element<PortalShell> {
     let label = entry.name().to_string_lossy();
     let found = session.search_match(entry.path());
@@ -119,10 +121,6 @@ pub(super) fn entry_name(
         return title;
     };
     let (shown, highlights) = led(snippet, &found.snippet_highlights);
-    let quiet = match session.entry_selected(entry.path()) {
-        true => Tone::OnAccentSoft,
-        false => Tone::Muted,
-    };
     let snippet = rich_text(snippet_spans(&shown, &highlights, quiet))
         .size(TextSize::Caption)
         .tone(quiet);

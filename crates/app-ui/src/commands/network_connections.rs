@@ -1,4 +1,5 @@
 use crate::task::Task;
+use bennu_sidebar::network_mount_error_text;
 use desktop_linux::{
     clear_network_connection_credentials, load_network_mounts,
     lookup_network_connection_credentials, mount_network_connection_with_credentials,
@@ -6,17 +7,16 @@ use desktop_linux::{
     NetworkMountCredentials,
 };
 
+use crate::app::network_address::NetworkAddressFailure;
 use crate::model::Message;
-use crate::network_connections::{
-    NetworkConnectionCredentialFallback, NetworkConnectionMessage, NetworkConnectionMountCompletion,
-};
+use crate::network_connections::{NetworkConnectionMessage, NetworkConnectionMountCompletion};
 
 pub(crate) fn network_mount_states_command(connections: Vec<NetworkConnection>) -> Task<Message> {
     Task::perform(
         async move {
             load_network_mounts(connections)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| network_mount_error_text(&error))
         },
         |outcome| Message::NetworkConnection(NetworkConnectionMessage::MountStatesLoaded(outcome)),
     )
@@ -32,7 +32,7 @@ pub(crate) fn network_connection_mount_command(
         async move {
             mount_network_connection_with_credentials(connection, credentials)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(NetworkAddressFailure::from)
         },
         move |outcome| {
             Message::NetworkConnection(NetworkConnectionMessage::MountFinished(
@@ -47,7 +47,6 @@ pub(crate) fn network_connection_mount_command(
 pub(crate) fn network_connection_credentials_lookup_command(
     connection: NetworkConnection,
     completion: NetworkConnectionMountCompletion,
-    fallback: NetworkConnectionCredentialFallback,
 ) -> Task<Message> {
     let expected_connection = connection.clone();
     Task::perform(
@@ -60,7 +59,6 @@ pub(crate) fn network_connection_credentials_lookup_command(
             Message::NetworkConnection(NetworkConnectionMessage::StoredCredentialsLoaded(
                 expected_connection.clone(),
                 completion,
-                fallback,
                 outcome,
             ))
         },
@@ -112,7 +110,7 @@ pub(crate) fn network_connection_unmount_command(connection: NetworkConnection) 
         async move {
             unmount_network_connection(connection)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| network_mount_error_text(&error))
         },
         move |outcome| {
             Message::NetworkConnection(NetworkConnectionMessage::UnmountFinished(
@@ -131,7 +129,7 @@ pub(crate) fn network_location_unmount_command(
         async move {
             desktop_linux::unmount_network_location(location)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| network_mount_error_text(&error))
         },
         |outcome| {
             Message::NetworkConnection(NetworkConnectionMessage::UnsavedDisconnected(outcome))
@@ -145,10 +143,8 @@ pub(crate) fn network_address_mount_command(
     target: desktop_linux::NetworkTarget,
     answers: desktop_linux::MountAnswers,
 ) -> Task<Message> {
-    use crate::app::network_address::{
-        NetworkAddressFailure, NetworkAddressMessage, NetworkArrival,
-    };
-    use desktop_linux::{NetworkMountError, NetworkTarget};
+    use crate::app::network_address::{NetworkAddressMessage, NetworkArrival};
+    use desktop_linux::NetworkTarget;
     Task::perform(
         async move {
             match target {
@@ -163,15 +159,7 @@ pub(crate) fn network_address_mount_command(
                         .map(|()| NetworkArrival::Neighborhood(place))
                 }
             }
-            .map_err(|error| match error {
-                NetworkMountError::LoginRequired { prompt, .. } => {
-                    NetworkAddressFailure::Login(prompt)
-                }
-                NetworkMountError::QuestionAsked { question, .. } => {
-                    NetworkAddressFailure::Question(question)
-                }
-                error => NetworkAddressFailure::Failed(error.to_string()),
-            })
+            .map_err(NetworkAddressFailure::from)
         },
         move |outcome| Message::NetworkAddress(NetworkAddressMessage::Mounted(attempt, outcome)),
     )

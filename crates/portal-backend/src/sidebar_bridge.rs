@@ -87,7 +87,7 @@ pub(crate) fn mount_connection_task(
             desktop_linux::mount_network_connection_with_credentials(connection, credentials)
                 .await
                 .map(|mounted| mounted.mount_path)
-                .map_err(|error| error.to_string())
+                .map_err(|error| bennu_sidebar::network_mount_error_text(&error))
         },
         move |mount_path| {
             Message::Session(

@@ -7,24 +7,39 @@
 
 use std::path::PathBuf;
 
-use bennu_sidebar::Passphrase;
-use desktop_linux::{
-    LoginPrompt, MountAnswers, MountLogin, MountQuestion, NetworkNeighborhood, NetworkTarget,
-    PassphraseRetention, QuestionAnswer,
-};
 use crate::task::Task;
+use bennu_sidebar::{network_mount_error_text, Passphrase};
+use desktop_linux::{
+    LoginPrompt, MountAnswers, MountLogin, MountQuestion, MountedNetworkConnection,
+    NetworkConnection, NetworkMountCredentials, NetworkMountError, NetworkNeighborhood,
+    NetworkTarget, PassphraseRetention, QuestionAnswer,
+};
 
 use super::network_neighborhood::neighborhood_label;
 use super::FileBrowser;
 use crate::commands::network_address_mount_command;
 use crate::model::{Message, NavigationMode};
+use crate::network_connections::NetworkConnectionMountCompletion;
 
-/// 挂载没成功的三种结局：要登录、问了问题、别的失败。
+/// 挂载没成功的几种结局：要登录、问了问题、登录被拒了、别的失败。
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkAddressFailure {
     Login(LoginPrompt),
     Question(MountQuestion),
+    Refused(String),
     Failed(String),
+}
+
+impl From<NetworkMountError> for NetworkAddressFailure {
+    fn from(error: NetworkMountError) -> Self {
+        let text = network_mount_error_text(&error);
+        match error {
+            NetworkMountError::LoginRequired { prompt, .. } => Self::Login(prompt),
+            NetworkMountError::QuestionAsked { question, .. } => Self::Question(question),
+            NetworkMountError::AuthenticationFailed { .. } => Self::Refused(text),
+            _ => Self::Failed(text),
+        }
+    }
 }
 
 /// 连上之后去哪儿。
@@ -97,7 +112,9 @@ pub(crate) enum NetworkAddressStep {
 pub(crate) struct NetworkAddressOpen {
     pub(crate) target: NetworkTarget,
     pub(crate) step: NetworkAddressStep,
-    answers: MountAnswers,
+    pub(super) answers: MountAnswers,
+    /// 替侧栏里存下的这个连接问的：问完连成什么样都交回给它。
+    saved: Option<NetworkConnection>,
     /// 第几次挂载：关掉框、又打了别的地址之后，迟到的结果对不上号就不管。
     attempt: u64,
 }
@@ -127,9 +144,29 @@ impl FileBrowser {
             target: target.clone(),
             step: NetworkAddressStep::Connecting,
             answers: MountAnswers::default(),
+            saved: None,
             attempt,
         });
         network_address_mount_command(attempt, target, MountAnswers::default())
+    }
+
+    /// 连存下的连接时服务器问了问题：问用户，答了带着原来的登录接着连。
+    pub(super) fn ask_for_network_connection(
+        &mut self,
+        connection: NetworkConnection,
+        credentials: Option<NetworkMountCredentials>,
+        question: MountQuestion,
+    ) {
+        self.network_address = Some(NetworkAddressOpen {
+            target: NetworkTarget::Location(connection.location()),
+            step: NetworkAddressStep::Question(question),
+            answers: MountAnswers {
+                login: credentials.map(MountLogin::from),
+                question: None,
+            },
+            saved: Some(connection),
+            attempt: self.network_address_attempts,
+        });
     }
 
     pub(super) fn handle_network_address_message(
@@ -208,6 +245,21 @@ impl FileBrowser {
         else {
             return Task::none();
         };
+        if let Some(connection) = open.saved.take() {
+            self.network_address = None;
+            let result = result.map(|arrival| match arrival {
+                NetworkArrival::Folder(mount_path) => MountedNetworkConnection {
+                    connection: connection.clone(),
+                    mount_path,
+                },
+                NetworkArrival::Neighborhood(_) => unreachable!("存下的连接都是文件夹"),
+            });
+            return self.accept_network_connection_mounted(
+                connection,
+                NetworkConnectionMountCompletion::NavigateToMount,
+                result,
+            );
+        }
         match result {
             Ok(NetworkArrival::Folder(path)) => {
                 self.network_address = None;
@@ -236,7 +288,7 @@ impl FileBrowser {
                 open.step = NetworkAddressStep::Question(question);
                 Task::none()
             }
-            Err(NetworkAddressFailure::Failed(error)) => {
+            Err(NetworkAddressFailure::Refused(error) | NetworkAddressFailure::Failed(error)) => {
                 self.network_address = None;
                 self.show_global_error(tr!("Could not connect network location: %1", error));
                 Task::none()

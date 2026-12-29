@@ -97,6 +97,41 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "The user name or password was not accepted.",
         "用户名或密码不对。",
     ),
+    (
+        "It needs a user name and password.",
+        "它要用户名和密码。",
+    ),
+    (
+        "GVfs is not running. Install gvfs, then start Bennu again.",
+        "GVfs 没在运行。装上 gvfs，再重开 Bennu。",
+    ),
+    ("%1 may not be installed (%2)", "%1 可能没装（%2）"),
+    (
+        "It is connected, but has no folder here. gvfsd-fuse may not be running.",
+        "连上了，但本机没有对应的文件夹。gvfsd-fuse 可能没在运行。",
+    ),
+    (
+        "The address has to start with something like smb:// or sftp://",
+        "地址要以 smb://、sftp:// 这样的开头",
+    ),
+    (
+        "%1:// is not a network location that can be opened",
+        "%1:// 不是能打开的网络位置",
+    ),
+    ("This is not an address for %1", "这不是 %1 的地址"),
+    ("The address has no computer name", "地址里没写电脑名"),
+    (
+        "Add the name of the shared folder: smb://computer/share",
+        "还要写上共享文件夹的名字：smb://电脑名/共享名",
+    ),
+    (
+        "Enter the password in its own field, not in the address",
+        "密码填在密码框里，不要写进地址",
+    ),
+    (
+        "Connected, but could not save the network password: %1",
+        "连上了，但密码没能存下来：%1",
+    ),
     ("Add Network Connection", "添加网络连接"),
     ("Edit Network Connection", "编辑网络连接"),
     ("Connect Network Location", "连接网络位置"),

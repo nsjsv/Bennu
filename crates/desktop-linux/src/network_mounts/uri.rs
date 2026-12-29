@@ -1,4 +1,4 @@
-use super::NetworkMountError;
+use super::{InvalidNetworkAddress, NetworkMountError};
 use crate::gvfs_paths::percent_decode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +101,7 @@ pub(super) fn parse_network_uri(uri: &str) -> Result<NetworkUriParts, NetworkMou
         .split_once("://")
         .ok_or_else(|| NetworkMountError::InvalidUri {
             uri: uri.to_owned(),
-            message: "missing scheme".to_owned(),
+            reason: InvalidNetworkAddress::NoScheme,
         })?;
     let scheme = scheme.to_ascii_lowercase();
     let (authority, path) = rest

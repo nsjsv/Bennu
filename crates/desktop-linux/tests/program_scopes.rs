@@ -3,9 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use desktop_linux::{open_paths_with, ApplicationLaunch, TerminalChoice};
@@ -13,35 +11,8 @@ use tokio::sync::mpsc;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-struct PrivateBus {
-    daemon: Child,
-    address: String,
-}
-
-impl PrivateBus {
-    fn start() -> Self {
-        let mut daemon = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start a private dbus-daemon");
-        let mut address = String::new();
-        BufReader::new(daemon.stdout.take().expect("piped stdout"))
-            .read_line(&mut address)
-            .expect("read the bus address");
-        Self {
-            daemon,
-            address: address.trim().to_owned(),
-        }
-    }
-}
-
-impl Drop for PrivateBus {
-    fn drop(&mut self) {
-        self.daemon.kill().expect("stop the private dbus-daemon");
-        self.daemon.wait().expect("reap the private dbus-daemon");
-    }
-}
+mod private_bus;
+use private_bus::PrivateBus;
 
 type Properties = Vec<(String, OwnedValue)>;
 

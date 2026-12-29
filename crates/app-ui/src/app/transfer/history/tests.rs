@@ -1,6 +1,6 @@
 //! 传输记录：哪些情况记几条、上限、读入合并、清空、点开。
 
-use local_send::{FileFailure, FileReport, ReceiveEvent, ReceivedFile};
+use local_send::{FileFailure, FileReport, ReceiveEvent, ReceivedFile, TransferFailure};
 
 use super::*;
 use crate::app::transfer::tests::{report, sample_device, start_sending};
@@ -44,7 +44,7 @@ fn an_accepted_send_records_each_file_and_canceled_ones_as_canceled() {
         1,
         vec![FileFailure {
             file_name: "照片/b.jpg".to_owned(),
-            reason: "HTTP 500".to_owned(),
+            reason: TransferFailure::Silent,
         }],
     );
     sent.files.push(FileReport {
@@ -62,7 +62,10 @@ fn an_accepted_send_records_each_file_and_canceled_ones_as_canceled() {
         summary(&browser),
         [
             sent("sent-0.txt", HistoryResult::Done),
-            sent("照片/b.jpg", HistoryResult::Failed("HTTP 500".to_owned())),
+            sent(
+                "照片/b.jpg",
+                HistoryResult::Failed(tr!("The other device stopped responding"))
+            ),
             sent("照片/c.jpg", HistoryResult::Canceled),
         ]
     );
@@ -181,7 +184,14 @@ fn a_receive_records_each_file_with_where_it_landed() {
             ReceiveEvent::RequestAccepted {
                 session_id: "s".to_owned(),
                 device: sample_device("phone"),
-                files: Vec::new(),
+                files: vec![local_send::FileMetadata {
+                    id: "0".to_owned(),
+                    file_name: "a.jpg".to_owned(),
+                    size: 5,
+                    file_type: None,
+                    sha256: None,
+                    preview: None,
+                }],
             },
         )),
     );
@@ -190,6 +200,7 @@ fn a_receive_records_each_file_with_where_it_landed() {
         size: 5,
         outcome,
     };
+    let disk_full = TransferFailure::LocalFile("No space left".to_owned());
 
     drop(
         browser.handle_transfer_message(TransferMessage::ReceiveEvent(
@@ -198,7 +209,7 @@ fn a_receive_records_each_file_with_where_it_landed() {
                 report: ReceiveReport {
                     files: vec![
                         file("a.jpg", ReceivedOutcome::Saved("/dl/a (1).jpg".into())),
-                        file("b.jpg", ReceivedOutcome::Failed("write failed".to_owned())),
+                        file("b.jpg", ReceivedOutcome::Failed(disk_full)),
                         file("c.jpg", ReceivedOutcome::Canceled),
                     ],
                 },
@@ -218,7 +229,7 @@ fn a_receive_records_each_file_with_where_it_landed() {
         summary(&browser),
         [
             received("a.jpg", HistoryResult::Done),
-            received("b.jpg", HistoryResult::Failed("write failed".to_owned())),
+            received("b.jpg", HistoryResult::Failed("No space left".to_owned())),
             received("c.jpg", HistoryResult::Canceled),
         ]
     );

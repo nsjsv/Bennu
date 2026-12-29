@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::failure::{FileFailure, TransferFailure};
+
 /// 准备好的一批文件。读不了的不会让整批失败，记在 `unreadable` 里随结果报给用户。
 #[derive(Debug)]
 pub struct PreparedFiles {
@@ -24,7 +26,7 @@ impl PreparedFiles {
             files: Vec::new(),
             unreadable: vec![FileFailure {
                 file_name: String::new(),
-                reason,
+                reason: TransferFailure::LocalFile(reason),
             }],
         }
     }
@@ -38,13 +40,6 @@ pub(crate) struct PreparedFile {
     /// 算校验时实际读到的字节数（与声明的 sha256 对应）。
     pub(crate) size: u64,
     pub(crate) sha256: String,
-}
-
-/// 一个没发出去的文件：名字同发给对方的名字，原因是英文（日志与界面都显示它）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileFailure {
-    pub file_name: String,
-    pub reason: String,
 }
 
 /// 校验进度（按字节）。
@@ -102,7 +97,7 @@ fn prepare_blocking(
         else {
             found.unreadable.push(FileFailure {
                 file_name: item.display().to_string(),
-                reason: "not a file or folder".to_owned(),
+                reason: TransferFailure::NotAFile,
             });
             continue;
         };
@@ -118,11 +113,11 @@ fn prepare_blocking(
             }),
             Ok(_) => found.unreadable.push(FileFailure {
                 file_name: name,
-                reason: "not a regular file".to_owned(),
+                reason: TransferFailure::NotAFile,
             }),
             Err(error) => found.unreadable.push(FileFailure {
                 file_name: name,
-                reason: error.to_string(),
+                reason: error.into(),
             }),
         }
     }
@@ -158,7 +153,7 @@ fn prepare_blocking(
             }),
             Err(error) => unreadable.push(FileFailure {
                 file_name: file.file_name,
-                reason: error.to_string(),
+                reason: error.into(),
             }),
         }
     }
@@ -180,7 +175,7 @@ pub(crate) fn collect_directory(directory: &Path, prefix: &str) -> FoundFiles {
 fn add_directory(directory: &Path, prefix: &str, found: &mut FoundFiles) {
     let read_failure = |error: std::io::Error| FileFailure {
         file_name: prefix.to_owned(),
-        reason: error.to_string(),
+        reason: error.into(),
     };
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -214,7 +209,7 @@ fn add_directory(directory: &Path, prefix: &str, found: &mut FoundFiles) {
             Err(_) if file_type.is_symlink() => {}
             Err(error) => found.unreadable.push(FileFailure {
                 file_name: name,
-                reason: error.to_string(),
+                reason: error.into(),
             }),
         }
     }

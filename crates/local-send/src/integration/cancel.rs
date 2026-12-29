@@ -232,10 +232,14 @@ async fn a_connection_dropped_mid_upload_fails_the_file_and_removes_what_arrived
     else {
         unreachable!()
     };
-    assert_eq!(
-        report.failures(),
-        [("partial.bin".to_owned(), "upload aborted".to_owned())]
-    );
+    let [failure] = &report.failures()[..] else {
+        panic!("only partial.bin should have failed: {report:?}");
+    };
+    assert_eq!(failure.file_name, "partial.bin");
+    assert!(matches!(
+        failure.reason,
+        crate::TransferFailure::ConnectionLost(_)
+    ));
     assert!(!partial.exists());
 }
 

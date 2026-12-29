@@ -160,7 +160,32 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "Enter an IPv4 address, like 192.168.1.20.",
         "请填 IPv4 地址，比如 192.168.1.20。",
     ),
-    ("Could not connect: %1", "连不上：%1"),
+    // 没传成的原因
+    (
+        "Could not connect. Is LocalSend open on that device?",
+        "连不上对方，看看那边的 LocalSend 开着没有",
+    ),
+    (
+        "Another device is using that address now",
+        "那个地址现在是另一台设备",
+    ),
+    ("The connection was lost", "连接断开了"),
+    ("The other device stopped responding", "对方很久没有回应"),
+    (
+        "The other device reported an error (HTTP %1)",
+        "对方报错了（HTTP %1）",
+    ),
+    ("The device did not take this file", "对方没要这个文件"),
+    (
+        "What arrived does not match the original",
+        "收到的和原来的不一样",
+    ),
+    (
+        "The size is not what the sender said",
+        "大小和对方说的不一样",
+    ),
+    ("The file name cannot be used", "文件名不能用"),
+    ("Not a regular file", "不是普通文件"),
     ("This is this computer.", "这是本机。"),
     // PIN 与接收确认
     ("This device requires a PIN", "对方需要 PIN"),

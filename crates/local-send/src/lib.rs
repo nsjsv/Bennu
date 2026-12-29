@@ -15,6 +15,7 @@
 mod device;
 mod discovery;
 mod error;
+mod failure;
 mod identity;
 mod link;
 mod outbound_tls;
@@ -37,12 +38,13 @@ pub use tokio_util::sync::CancellationToken;
 
 pub use device::{Announce, DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploadResponse};
 pub use error::LocalSendError;
+pub use failure::{FileFailure, TransferFailure};
 pub use link::{LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveHandle, LinkReceiveServer};
 pub use qr::{QrDownloadHandle, QrItem, QrSource};
 pub use receive::{
     Inbox, ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease, CONFIRM_TIMEOUT,
 };
-pub use send::prepare::{prepare_files, FileFailure, PrepareProgress, PreparedFiles};
+pub use send::prepare::{prepare_files, PrepareProgress, PreparedFiles};
 pub use send::{FileOutcome, FileReport, SendProgress, SendReport};
 pub use verification::{Verification, ICON_ALPHABET_LEN};
 

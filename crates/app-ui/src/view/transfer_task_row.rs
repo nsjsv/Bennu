@@ -3,8 +3,8 @@
 
 
 use crate::app::transfer::{
-    DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind, TransferMessage,
-    TransferTask,
+    failed_file_lines, DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind,
+    TransferMessage, TransferTask,
 };
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
@@ -13,8 +13,6 @@ use bennu_theme::icons::IconSymbol;
 
 const TITLE_ITEM_MAX_CHARS: usize = 24;
 const FAILURE_MAX_CHARS: usize = 80;
-/// 失败的文件最多列几行：多了只说还有几个。
-const FAILURES_SHOWN: usize = 5;
 
 /// 一行里的字：标题、进度条下面那一行（状态和进度）、没成的文件。
 pub(crate) struct TransferLines {
@@ -94,11 +92,7 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
         DirectSendPhase::Finished { sent, failed, .. } => (
             tr!("Failed"),
             Some(tr!("%1 sent, %2 failed", sent, failed.len())),
-            failure_lines(
-                failed
-                    .iter()
-                    .map(|failure| (failure.file_name.as_str(), failure.reason.as_str())),
-            ),
+            failed_file_lines(failed, FAILURE_MAX_CHARS),
         ),
         DirectSendPhase::Failed(failure) => (tr!("Failed"), Some(failure.message()), Vec::new()),
     };
@@ -106,22 +100,17 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
 }
 
 fn receive_lines(receive: &ReceiveTask) -> Lines {
-    let first = receive
-        .files
-        .first()
-        .map(|file| file.file_name.clone())
-        .unwrap_or_default();
     let title = with_items(
         tr!("Receive from %1", receive.sender),
-        &first,
-        receive.files.len(),
+        &receive.first_file,
+        receive.file_count(),
     );
     let (status, detail, failures) = match &receive.phase {
         ReceivePhase::Receiving => {
             let mut parts = vec![format!(
                 "{} / {}",
-                format_file_size(receive.bytes_done()),
-                format_file_size(receive.bytes_total())
+                format_file_size(receive.bytes_done),
+                format_file_size(receive.bytes_total)
             )];
             if receive.speed.bytes_per_second > 0 {
                 parts.push(tr!(
@@ -131,8 +120,8 @@ fn receive_lines(receive: &ReceiveTask) -> Lines {
             }
             parts.push(tr!(
                 "%1 of %2 files",
-                receive.files_done(),
-                receive.files.len()
+                receive.files_done,
+                receive.file_count()
             ));
             (tr!("Receiving"), Some(parts.join(" · ")), Vec::new())
         }
@@ -148,11 +137,7 @@ fn receive_lines(receive: &ReceiveTask) -> Lines {
         ReceivePhase::Finished { saved, failed } => (
             tr!("Failed"),
             Some(tr!("%1 received, %2 failed", saved, failed.len())),
-            failure_lines(
-                failed
-                    .iter()
-                    .map(|(name, reason)| (name.as_str(), reason.as_str())),
-            ),
+            failed_file_lines(failed, FAILURE_MAX_CHARS),
         ),
     };
     (title, status, detail, failures)
@@ -168,21 +153,6 @@ fn with_items(action: String, first: &str, count: usize) -> String {
         0 => format!("{action} - {first}"),
         more => format!("{action} - {first} (+{more})"),
     }
-}
-
-/// 文件名 + 英文原因（与日志一致）；多了只说还有几个。
-fn failure_lines<'a>(failures: impl ExactSizeIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
-    let total = failures.len();
-    let mut lines: Vec<String> = failures
-        .take(FAILURES_SHOWN)
-        .map(|(name, reason)| {
-            format_middle_ellipsized_text(&format!("{name}  {reason}"), FAILURE_MAX_CHARS)
-        })
-        .collect();
-    if total > FAILURES_SHOWN {
-        lines.push(tr!("and %1 more", total - FAILURES_SHOWN));
-    }
-    lines
 }
 
 /// 取消（在收发时）、清除（结束后）。

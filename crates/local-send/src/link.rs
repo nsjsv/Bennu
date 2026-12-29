@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -26,7 +26,8 @@ use tokio::task::JoinHandle;
 use crate::device::FileMetadata;
 use crate::error::LocalSendError;
 use crate::receive::{
-    Arrival, CancelQuery, ReceiveReport, ReceiveSessions, SessionEvents, UploadQuery,
+    listed_files, Arrival, CancelQuery, ReceiveReport, ReceiveSessions, SessionEvents, UploadQuery,
+    FILE_LIST_LIMIT,
 };
 
 mod page;
@@ -96,7 +97,7 @@ struct LinkShared {
     port: u16,
     /// `/<随机码>`：网页里的请求都发到它下面。
     base_path: String,
-    sessions: ReceiveSessions,
+    sessions: Arc<ReceiveSessions>,
     events: broadcast::Sender<LinkEvent>,
     /// 还接不接新的。开会话时拿着读锁，停下时拿写锁：停下之后不会再冒出新会话，
     /// 排空检查不会漏掉正在开的那个。
@@ -257,7 +258,10 @@ fn router(shared: Arc<LinkShared>) -> Router {
         &base_path,
         Router::new()
             .route("/", get(upload_page))
-            .route("/prepare-upload", post(prepare_upload))
+            .route(
+                "/prepare-upload",
+                post(prepare_upload).layer(DefaultBodyLimit::max(FILE_LIST_LIMIT)),
+            )
             .route("/upload", post(upload))
             .route("/cancel", post(cancel))
             .with_state(shared),
@@ -308,7 +312,7 @@ async fn prepare_upload(
     let _ = shared.events.send(LinkEvent::Accepted {
         session_id,
         address: address.ip(),
-        files: request.files.into_values().collect(),
+        files: listed_files(request.files),
     });
     drop(accepting);
     Json(response).into_response()

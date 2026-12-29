@@ -1,5 +1,5 @@
 //! 接收会话：一次接收被放行之后的全部事情——按令牌收文件、校验不符让对方重发、进度节流、对方或本机
-//! 结束会话、全部到终态报结果。写到盘上哪儿、半成品怎么删归 `partial_file`。
+//! 结束会话、对方没了动静、全部到终态报结果。写到盘上哪儿、半成品怎么删归 `partial_file`。
 //!
 //! 常驻接收端与链接接收共用。谁能开会话（PIN、确认、随机码）归各自的入口，这里只认
 //! 开会话时给的 `owner`：upload、cancel 必须来自同一个发送方（常驻接收端是握手证书
@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::StatusCode;
@@ -14,12 +16,16 @@ use sha2::{Digest, Sha256};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::destination;
 use super::partial_file::PartialFile;
 use super::report::ReceiveReport;
+use super::CONFIRM_TIMEOUT;
 use crate::device::{FileMetadata, PrepareUploadResponse};
+use crate::error::error_chain_text;
+use crate::failure::TransferFailure;
 use crate::{LinkEvent, ReceiveEvent};
 
 /// 进度事件的节流步长：避免逐 chunk 事件淹没 broadcast 通道。
@@ -27,6 +33,8 @@ const PROGRESS_STEP: u64 = 1024 * 1024;
 /// 同一文件最多收几次（同官方 `MAX_UPLOAD_ATTEMPTS`）：校验不符的前几次回 422 让对方
 /// 重发，到次数判失败。
 const MAX_UPLOAD_ATTEMPTS: u8 = 3;
+/// 对方这么久一点动静都没有就当它走了：程序被关掉、出了网，连接不一定会报断。和等人点「接受」一样久。
+const SENDER_SILENCE: Duration = CONFIRM_TIMEOUT;
 
 /// 单个接收文件的会话内状态。
 #[derive(Debug)]
@@ -45,7 +53,7 @@ pub(super) enum SlotOutcome {
     /// 有一次上传正在收：同一个文件同时只收一份。
     Receiving,
     Done(PathBuf),
-    Failed(&'static str),
+    Failed(TransferFailure),
 }
 
 /// 一次发送从哪儿来、收到哪儿：开会话时定下，之后改了设置也不变。
@@ -64,8 +72,20 @@ struct Session {
     files: HashMap<String, FileSlot>,
     /// 这次发送里每个顶层文件夹实际落到的目录（同名的已改名）。
     folders: HashMap<String, PathBuf>,
+    /// 上一个文件什么时候收到头的（还没有过就是开会话的时候）：没有文件在收时，对方从这时起没了动静。
+    last_settled: Instant,
     /// 会话被结束（对方取消或本机取消）时触发：正在写的上传立刻停下。
     ended: CancellationToken,
+}
+
+impl Session {
+    fn settle(&mut self, file_id: &str, outcome: SlotOutcome) {
+        self.files
+            .get_mut(file_id)
+            .expect("文件槽和会话一起建、一起没")
+            .outcome = outcome;
+        self.last_settled = Instant::now();
+    }
 }
 
 /// 会话的进度与结果发到哪：两个入口各有自己的事件通道。
@@ -148,16 +168,16 @@ pub(crate) struct CancelQuery {
 }
 
 impl ReceiveSessions {
-    pub(crate) fn new(events: SessionEvents) -> Self {
-        Self {
+    pub(crate) fn new(events: SessionEvents) -> Arc<Self> {
+        Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
             events,
-        }
+        })
     }
 
     /// 开一次会话：每个 fileId 发一个上传令牌（放行的唯一路径）。
     pub(crate) async fn open(
-        &self,
+        self: &Arc<Self>,
         session_id: &str,
         arrival: Arrival<'_>,
         files: &HashMap<String, FileMetadata>,
@@ -185,9 +205,12 @@ impl ReceiveSessions {
                 download_dir: arrival.download_dir.to_owned(),
                 files: slots,
                 folders: HashMap::new(),
+                last_settled: Instant::now(),
                 ended: CancellationToken::new(),
             },
         );
+        let (sessions, watched) = (Arc::clone(self), session_id.to_owned());
+        tokio::spawn(async move { sessions.end_when_sender_leaves(&watched).await });
         PrepareUploadResponse {
             session_id: session_id.to_owned(),
             files: tokens,
@@ -248,8 +271,11 @@ impl ReceiveSessions {
                 failure.response()
             }
             Err(failure) => {
-                self.settle_slot(query, SlotOutcome::Failed(failure.reason()))
+                self.settle_slot(query, SlotOutcome::Failed(failure.reported()))
                     .await;
+                if matches!(failure, ReceiveFailure::SenderSilent) {
+                    self.give_up_on_sender(&query.session_id).await;
+                }
                 self.finish_if_complete(&query.session_id).await;
                 failure.response()
             }
@@ -290,17 +316,49 @@ impl ReceiveSessions {
 
         // 收完之前会话被结束了就不能报成功：在会话锁内换成正式名。
         let mut sessions = self.sessions.lock().await;
-        let slot = sessions
+        let session = sessions
             .get_mut(&query.session_id)
-            .and_then(|session| session.files.get_mut(&query.file_id))
             .ok_or(ReceiveFailure::SessionEnded)?;
-        slot.outcome = SlotOutcome::Done(
-            partial
-                .publish()
-                .await
-                .map_err(ReceiveFailure::CreateFile)?,
-        );
+        let saved = partial
+            .publish()
+            .await
+            .map_err(ReceiveFailure::CreateFile)?;
+        session.settle(&query.file_id, SlotOutcome::Done(saved));
         Ok(())
+    }
+
+    /// 两个文件之间对方没了动静，会话到此为止；正在收的文件自己数着（`write_body`）。
+    async fn end_when_sender_leaves(&self, session_id: &str) {
+        let mut silent_at = Instant::now() + SENDER_SILENCE;
+        while silent_at > Instant::now() {
+            tokio::time::sleep_until(silent_at).await;
+            let sessions = self.sessions.lock().await;
+            let Some(session) = sessions.get(session_id) else {
+                return;
+            };
+            let receiving = session
+                .files
+                .values()
+                .any(|slot| slot.outcome == SlotOutcome::Receiving);
+            let heard_at = match receiving {
+                true => Instant::now(),
+                false => session.last_settled,
+            };
+            silent_at = heard_at + SENDER_SILENCE;
+        }
+        self.give_up_on_sender(session_id).await;
+        self.finish_if_complete(session_id).await;
+    }
+
+    /// 还没来的文件不会来了，算没收成。
+    async fn give_up_on_sender(&self, session_id: &str) {
+        if let Some(session) = self.sessions.lock().await.get_mut(session_id) {
+            for slot in session.files.values_mut() {
+                if slot.outcome == SlotOutcome::Pending {
+                    slot.outcome = SlotOutcome::Failed(TransferFailure::Silent);
+                }
+            }
+        }
     }
 
     /// 对方取消：只有开会话的那个发送方能取消。
@@ -351,12 +409,8 @@ impl ReceiveSessions {
     }
 
     async fn settle_slot(&self, query: &UploadQuery, outcome: SlotOutcome) {
-        let mut sessions = self.sessions.lock().await;
-        if let Some(slot) = sessions
-            .get_mut(&query.session_id)
-            .and_then(|session| session.files.get_mut(&query.file_id))
-        {
-            slot.outcome = outcome;
+        if let Some(session) = self.sessions.lock().await.get_mut(&query.session_id) {
+            session.settle(&query.file_id, outcome);
         }
     }
 
@@ -397,7 +451,9 @@ async fn write_body(
     let mut body = body.into_data_stream();
     loop {
         let chunk = tokio::select! {
-            chunk = body.next() => chunk,
+            chunk = tokio::time::timeout(SENDER_SILENCE, body.next()) => {
+                chunk.map_err(|_| ReceiveFailure::SenderSilent)?
+            }
             () = ended.cancelled() => return Err(ReceiveFailure::SessionEnded),
         };
         let Some(chunk) = chunk else {
@@ -438,6 +494,7 @@ async fn write_body(
 #[derive(Debug)]
 enum ReceiveFailure {
     SessionEnded,
+    SenderSilent,
     InvalidFileName,
     CreateFile(std::io::Error),
     Aborted(axum::Error),
@@ -447,36 +504,35 @@ enum ReceiveFailure {
 }
 
 impl ReceiveFailure {
-    /// 随结果上报、写进传输记录的英文原因。
-    fn reason(&self) -> &'static str {
+    /// 随结果上报的原因。
+    fn reported(&self) -> TransferFailure {
         match self {
-            Self::SessionEnded => "the session has ended",
-            Self::InvalidFileName => "invalid file name",
-            Self::CreateFile(_) => "cannot create file",
-            Self::Aborted(_) => "upload aborted",
-            Self::SizeMismatch(_) => "size mismatch",
-            Self::Write(_) => "write failed",
-            Self::ChecksumMismatch => "checksum mismatch",
+            Self::SessionEnded => {
+                TransferFailure::ConnectionLost("the session has ended".to_owned())
+            }
+            Self::SenderSilent => TransferFailure::Silent,
+            Self::InvalidFileName => TransferFailure::InvalidFileName,
+            Self::Aborted(error) => TransferFailure::ConnectionLost(error_chain_text(error)),
+            Self::SizeMismatch(expected) => TransferFailure::SizeMismatch(*expected),
+            Self::CreateFile(error) | Self::Write(error) => {
+                TransferFailure::LocalFile(bennu_localization::io_error_text(error))
+            }
+            Self::ChecksumMismatch => TransferFailure::ChecksumMismatch,
         }
     }
 
     /// 回给发送方的。
     fn response(&self) -> (StatusCode, String) {
-        let reason = self.reason();
-        match self {
-            Self::SessionEnded => (StatusCode::CONFLICT, reason.to_owned()),
-            Self::InvalidFileName => (StatusCode::BAD_REQUEST, reason.to_owned()),
-            Self::ChecksumMismatch => (StatusCode::UNPROCESSABLE_ENTITY, reason.to_owned()),
-            Self::Aborted(error) => (StatusCode::BAD_REQUEST, format!("{reason}: {error}")),
-            Self::SizeMismatch(expected) => (
-                StatusCode::BAD_REQUEST,
-                format!("{reason}: expected {expected} bytes"),
-            ),
-            Self::CreateFile(error) | Self::Write(error) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("{reason}: {error}"),
-            ),
-        }
+        let status = match self {
+            Self::SessionEnded => StatusCode::CONFLICT,
+            Self::SenderSilent => StatusCode::REQUEST_TIMEOUT,
+            Self::ChecksumMismatch => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InvalidFileName | Self::Aborted(_) | Self::SizeMismatch(_) => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::CreateFile(_) | Self::Write(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, self.reported().to_string())
     }
 }
 

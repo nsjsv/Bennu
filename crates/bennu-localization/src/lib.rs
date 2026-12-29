@@ -5,12 +5,14 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 mod catalog;
 mod file_size;
+mod io_error;
 mod message;
 
 pub use file_size::{
     format_file_size, format_file_size_compact, format_file_size_exact, parse_file_size,
     FileSizeInputError, BYTES_PER_KIB, WIDEST_FILE_SIZE,
 };
+pub use io_error::{io_error_text, io_error_text_in};
 pub use message::MessageId;
 
 /// 界面语言。语言设置（UiLanguageSetting 与 TOML 存取）属 app-ui 存储域，经 re-export

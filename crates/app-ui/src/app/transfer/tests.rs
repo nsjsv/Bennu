@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use local_send::{DeviceInfo, QrSource};
+use local_send::{DeviceInfo, QrSource, TransferFailure};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -339,18 +339,22 @@ fn finished(sent: usize, failed: Vec<local_send::FileFailure>) -> DirectSendPhas
     }
 }
 
+fn unreachable(reason: &str) -> TransferFailure {
+    TransferFailure::Unreachable(reason.to_owned())
+}
+
 fn failed(reason: &str) -> DirectSendOutcome {
-    DirectSendOutcome::Failed(DirectSendFailure::Other(reason.to_owned()))
+    DirectSendOutcome::Failed(DirectSendFailure::Transfer(unreachable(reason)))
 }
 
 #[test]
 fn direct_send_results_land_on_their_device_and_failures_are_logged_once() {
-    let failure = "failed to transfer one.txt: error sending request for url \
+    let failure = "error sending request for url \
         (http://192.168.1.9:53317/api/localsend/v2/upload?sessionId=s&fileId=0&token=abc123): \
         client error (Connect): tcp connect error: Connection refused (os error 111)";
     let logged_failure = (
         "LocalSend direct send to Phone failed".to_owned(),
-        sanitized_application_log_detail(failure),
+        sanitized_application_log_detail(&unreachable(failure).to_string()),
     );
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     for fingerprint in ["phone-fp", "tablet-fp"] {
@@ -382,9 +386,13 @@ fn direct_send_results_land_on_their_device_and_failures_are_logged_once() {
     });
 
     assert_eq!(send_of(&browser, "phone-fp").file_index, 1);
+    let DirectSendPhase::Failed(shown) = phase_of(&browser, "phone-fp") else {
+        panic!("the send should have failed");
+    };
+    // 给用户看的是人话，网址、令牌只在日志里。
     assert_eq!(
-        phase_of(&browser, "phone-fp"),
-        DirectSendPhase::Failed(DirectSendFailure::Other(failure.to_owned()))
+        shown.message(),
+        tr!("Could not connect. Is LocalSend open on that device?")
     );
     assert_eq!(send_of(&browser, "tablet-fp").file_index, 0);
     assert_eq!(phase_of(&browser, "tablet-fp"), finished(1, Vec::new()));
@@ -585,7 +593,7 @@ fn a_send_with_failed_files_shows_them_on_demand_and_logs_them_once() {
     start_sending(&mut browser, "phone-fp");
     let failure = local_send::FileFailure {
         file_name: "照片/a.jpg".to_owned(),
-        reason: "Permission denied (os error 13)".to_owned(),
+        reason: std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),
     };
 
     let logs = capture_direct_send_failure_logs(|| {
@@ -601,7 +609,7 @@ fn a_send_with_failed_files_shows_them_on_demand_and_logs_them_once() {
         finished(2, vec![failure.clone()])
     );
     let reasons: Vec<_> = logs.into_iter().map(|(_, reason)| reason).collect();
-    assert_eq!(reasons, ["照片/a.jpg: Permission denied (os error 13)"]);
+    assert_eq!(reasons, ["照片/a.jpg: no permission"]);
     let toggle = TransferMessage::DirectSendDetailsToggled("phone-fp".to_owned());
     send_settings(&mut browser, toggle.clone());
     assert!(matches!(

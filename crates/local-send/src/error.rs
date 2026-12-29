@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use crate::failure::TransferFailure;
+
 /// 协议层与服务层的统一错误。
 #[derive(Debug, thiserror::Error)]
 pub enum LocalSendError {
@@ -28,12 +30,9 @@ pub enum LocalSendError {
     #[error("path does not exist or is not a regular file: {}", path.display())]
     InvalidPath { path: PathBuf },
 
-    /// 对端拒绝或返回了非预期状态码。
-    #[error("peer responded with HTTP {status} for {endpoint}")]
-    PeerRejected {
-        status: axum::http::StatusCode,
-        endpoint: &'static str,
-    },
+    /// 没发成：连不上、断了、对方回了错。
+    #[error(transparent)]
+    Transfer(#[from] TransferFailure),
 
     /// 对方要 PIN，这次没带。
     #[error("the device requires a PIN")]

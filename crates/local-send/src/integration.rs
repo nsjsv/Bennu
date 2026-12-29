@@ -572,7 +572,10 @@ async fn a_checksum_mismatch_may_be_resent_until_the_third_attempt() {
     assert!(saved_paths.is_empty());
     assert_eq!(
         failed,
-        [("sum.txt".to_owned(), "checksum mismatch".to_owned())]
+        [crate::FileFailure {
+            file_name: "sum.txt".to_owned(),
+            reason: crate::TransferFailure::ChecksumMismatch,
+        }]
     );
     assert!(!server._dir.path().join("sum.txt").exists());
 }
@@ -610,7 +613,10 @@ async fn an_upload_longer_than_declared_is_refused_as_soon_as_it_overflows() {
     };
     assert_eq!(
         report.failures(),
-        [("small.txt".to_owned(), "size mismatch".to_owned())]
+        [crate::FileFailure {
+            file_name: "small.txt".to_owned(),
+            reason: crate::TransferFailure::SizeMismatch(5),
+        }]
     );
     assert!(!server._dir.path().join("small.txt").exists());
 }
@@ -800,4 +806,33 @@ pub(crate) async fn prepared(items: Vec<std::path::PathBuf>) -> crate::PreparedF
     )
     .await
     .unwrap()
+}
+
+/// 一个文件夹里十万个文件：对方先发来的清单有二十多兆，照样收，进度也认得出是哪个文件。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_of_a_hundred_thousand_files_can_be_sent() {
+    let mut server = spawn_receive(true, Duration::from_secs(10)).await;
+    let files = (0..100_000)
+        .map(|index| {
+            let listed = FileMetadata {
+                sha256: Some("0".repeat(64)),
+                // 清单里的键才算数，里面写的编号是对方随手填的。
+                ..meta("", &format!("照片/2024/夏天/IMG_{index:06}.jpg"), 3_000_000)
+            };
+            (index.to_string(), listed)
+        })
+        .collect();
+
+    let response = prepare(&server, files).await;
+
+    assert_eq!(response.status(), 201);
+    let ReceiveEvent::RequestAccepted { files, .. } = wait_for(&mut server.events, |event| {
+        matches!(event, ReceiveEvent::RequestAccepted { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    let ids: std::collections::HashSet<_> = files.into_iter().map(|file| file.id).collect();
+    assert_eq!(ids.len(), 100_000);
 }

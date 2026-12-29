@@ -73,6 +73,24 @@ pub(crate) fn certified_fingerprint(response: &reqwest::Response) -> Option<Stri
     tls.peer_certificate().map(fingerprint_of)
 }
 
+/// 是不是对方的证书这一关没过。
+pub(crate) fn refused_the_certificate(error: &reqwest::Error) -> bool {
+    use std::error::Error;
+    std::iter::successors(error.source(), |&cause| {
+        // io 错误的 `source()` 跳过它包着的那一层，握手的错误正好包在里面。
+        match cause.downcast_ref().and_then(std::io::Error::get_ref) {
+            Some(wrapped) => Some(wrapped),
+            None => cause.source(),
+        }
+    })
+    .any(|cause| {
+        matches!(
+            cause.downcast_ref(),
+            Some(rustls::Error::InvalidCertificate(_))
+        )
+    })
+}
+
 #[derive(Debug)]
 struct PeerCertificateVerifier {
     provider: Arc<CryptoProvider>,

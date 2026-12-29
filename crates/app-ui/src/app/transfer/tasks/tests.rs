@@ -87,16 +87,23 @@ fn a_receive_shows_progress_per_file_and_its_result() {
     event(&mut browser, progress("a", 100));
     event(&mut browser, progress("b", 50));
     let task = receive(&browser, "s");
-    assert_eq!((task.bytes_done(), task.bytes_total()), (150, 400));
-    assert_eq!(task.files_done(), 1);
+    assert_eq!((task.bytes_done, task.bytes_total), (150, 400));
+    assert_eq!(task.files_done, 1);
     assert_eq!(task.sender, "Phone");
+    // 校验不符，a 从头重传：退回去再加，不重复算。
+    event(&mut browser, progress("a", 20));
+    let task = receive(&browser, "s");
+    assert_eq!((task.bytes_done, task.files_done), (70, 0));
+    event(&mut browser, progress("a", 100));
+    let task = receive(&browser, "s");
+    assert_eq!((task.bytes_done, task.files_done), (150, 1));
 
     event(
         &mut browser,
         ReceiveEvent::ReceiveFinished {
             session_id: "s".to_owned(),
             report: received(local_send::ReceivedOutcome::Failed(
-                "write failed".to_owned(),
+                local_send::TransferFailure::Silent,
             )),
         },
     );
@@ -104,7 +111,10 @@ fn a_receive_shows_progress_per_file_and_its_result() {
         receive(&browser, "s").phase,
         ReceivePhase::Finished {
             saved: 1,
-            failed: vec![("b.jpg".to_owned(), "write failed".to_owned())]
+            failed: vec![local_send::FileFailure {
+                file_name: "b.jpg".to_owned(),
+                reason: local_send::TransferFailure::Silent,
+            }]
         }
     );
     assert!(browser.transfer_tasks.has_unread_failed());
@@ -252,4 +262,43 @@ fn speed_is_measured_between_samples_at_least_half_a_second_apart() {
     // 重传让字节倒退：重新开始量，不报负数。
     meter.sample(10, start + Duration::from_secs(2));
     assert_eq!(meter.bytes_per_second, 2_000);
+}
+
+/// 十万个文件的文件夹正在收：来一次进度、画一次面板上那一行各要多久。
+#[test]
+#[ignore = "measures time"]
+fn a_receive_of_many_files_costs() {
+    const FILES: usize = 100_000;
+    let mut browser = browser();
+    event(
+        &mut browser,
+        ReceiveEvent::RequestAccepted {
+            session_id: "s".to_owned(),
+            device: sample_device("phone"),
+            files: (0..FILES)
+                .map(|index| file(&index.to_string(), 100))
+                .collect(),
+        },
+    );
+    let mut heard = std::time::Duration::ZERO;
+    let mut drawn = std::time::Duration::ZERO;
+    for index in 0..200 {
+        let started = Instant::now();
+        event(
+            &mut browser,
+            ReceiveEvent::ReceiveProgress {
+                session_id: "s".to_owned(),
+                file_id: (index * 400).to_string(),
+                received: 100,
+            },
+        );
+        heard += started.elapsed();
+        let started = Instant::now();
+        for task in browser.transfer_tasks.panel_tasks() {
+            std::hint::black_box(browser.transfer_tasks.fraction(task));
+            std::hint::black_box(crate::view::transfer_task_row::transfer_lines(task, None));
+        }
+        drawn += started.elapsed();
+    }
+    println!("进度 {:?}，画 {:?}", heard / 200, drawn / 200);
 }

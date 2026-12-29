@@ -18,10 +18,11 @@ use std::time::Instant;
 use futures::{SinkExt, StreamExt};
 use local_send::{
     CancellationToken, DeviceInfo, FileFailure, LocalSendError, PrepareProgress, PreparedFiles,
-    SendProgress, SendReport,
+    SendProgress, SendReport, TransferFailure,
 };
 
 use super::super::FileBrowser;
+use super::failures::transfer_failure_message;
 use super::history::{Direction, HistoryItem, HistoryResult, NewRecord};
 use super::tasks::{Batch, SpeedMeter, TransferKind};
 use super::TransferMessage;
@@ -92,6 +93,7 @@ pub(crate) enum DirectSendFailure {
     /// 对方要 PIN 时主窗口已经关了，没处输。
     PinUnanswered,
     NothingToSend,
+    Transfer(TransferFailure),
     Other(String),
 }
 
@@ -104,6 +106,7 @@ impl DirectSendFailure {
             ),
             Self::PinUnanswered => tr!("This device requires a PIN"),
             Self::NothingToSend => tr!("Nothing to send. Empty folders cannot be sent."),
+            Self::Transfer(failure) => transfer_failure_message(failure),
             Self::Other(reason) => reason.clone(),
         }
     }
@@ -455,6 +458,9 @@ impl FileBrowser {
             DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
                 HistoryResult::Failed("nothing to send".to_owned())
             }
+            DirectSendOutcome::Failed(DirectSendFailure::Transfer(failure)) => {
+                HistoryResult::Failed(transfer_failure_message(failure))
+            }
             DirectSendOutcome::Failed(DirectSendFailure::Other(reason)) => {
                 HistoryResult::Failed(reason.clone())
             }
@@ -644,6 +650,7 @@ fn send_outcome(
         Ok(Err(LocalSendError::Declined)) => DirectSendFailure::Declined,
         Ok(Err(LocalSendError::TooManyPinAttempts)) => DirectSendFailure::TooManyPinAttempts,
         Ok(Err(LocalSendError::NothingToSend)) => DirectSendFailure::NothingToSend,
+        Ok(Err(LocalSendError::Transfer(failure))) => DirectSendFailure::Transfer(failure),
         Ok(Err(error)) => DirectSendFailure::Other(error.to_string()),
         Err(error) => DirectSendFailure::Other(error.to_string()),
     };
@@ -676,6 +683,9 @@ fn logged_failure(outcome: &DirectSendOutcome) -> Option<String> {
         }
         DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
             Some("nothing to send".to_owned())
+        }
+        DirectSendOutcome::Failed(DirectSendFailure::Transfer(failure)) => {
+            Some(failure.to_string())
         }
         DirectSendOutcome::Failed(DirectSendFailure::Other(reason)) => Some(reason.clone()),
     }

@@ -104,12 +104,7 @@ impl FileBrowser {
         if self.application_has_focus() {
             return Task::none();
         }
-        let bytes = incoming
-            .files
-            .iter()
-            // 大小是对方自报的。
-            .fold(0u64, |total, file| total.saturating_add(file.size));
-        let mut body = format_file_size(bytes);
+        let mut body = format_file_size(incoming.bytes);
         if self.sender_trust(&incoming.device) == SenderTrust::FingerprintChanged {
             body.push('\n');
             body.push_str(&tr!("Fingerprint differs from the one you verified."));
@@ -129,7 +124,7 @@ impl FileBrowser {
                 summary: tr!(
                     "%1 wants to send %2 item(s)",
                     self.transfer_device_name(&incoming.device),
-                    incoming.files.len()
+                    incoming.file_count
                 ),
                 body,
                 buttons,
@@ -164,7 +159,7 @@ impl FileBrowser {
     pub(super) fn notify_transfer_receive_finished(
         &self,
         saved_paths: Vec<PathBuf>,
-        failed: Vec<(String, String)>,
+        failed: Vec<local_send::FileFailure>,
     ) -> Task<Message> {
         // 前台不通知；空会话（无成功也无失败）同样静默。
         if self.application_has_focus() || (saved_paths.is_empty() && failed.is_empty()) {

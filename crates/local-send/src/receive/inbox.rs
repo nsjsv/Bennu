@@ -23,7 +23,7 @@ impl Inbox {
     pub fn new() -> (Self, mpsc::Receiver<ReceiveEvent>) {
         let (events, received) = mpsc::channel(EVENT_CAPACITY);
         let inbox = Self {
-            sessions: Arc::new(ReceiveSessions::new(SessionEvents::Inbox(events.clone()))),
+            sessions: ReceiveSessions::new(SessionEvents::Inbox(events.clone())),
             events,
             port: Arc::default(),
         };

@@ -15,8 +15,8 @@ use tondo_ui::{
 use super::app::{InputField, WindowsApp};
 use super::page::{Item, Note};
 use crate::app::transfer::{
-    device_icon, AddressFormMessage, DeviceListOwner, DirectSendFailure, DirectSendPhase,
-    DirectSendState, SenderTrust, TransferMessage, VerificationLook,
+    device_icon, failed_file_lines, AddressFormMessage, DeviceListOwner, DirectSendFailure,
+    DirectSendPhase, DirectSendState, SenderTrust, TransferMessage, VerificationLook,
 };
 use crate::app::FileBrowser;
 use crate::formatting::format_middle_ellipsized_text;
@@ -380,17 +380,10 @@ fn active_send(browser: &FileBrowser, name: &str, device: &DeviceInfo) -> Option
             ..
         } => (
             Some(*details_open),
-            // 文件名是用户内容；原因是 local-send 的英文原因，与日志一致。
-            failed
-                .iter()
-                .filter(|_| *details_open)
-                .map(|failure| {
-                    format_middle_ellipsized_text(
-                        &format!("{}  {}", failure.file_name, failure.reason),
-                        DETAIL_MAX_CHARS,
-                    )
-                })
-                .collect(),
+            match details_open {
+                true => failed_file_lines(failed, DETAIL_MAX_CHARS),
+                false => Vec::new(),
+            },
         ),
         _ => (None, Vec::new()),
     };

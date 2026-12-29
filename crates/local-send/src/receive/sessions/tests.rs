@@ -1,6 +1,7 @@
 //! 会话层的单元测试：写盘失败与中途断开。
 
 use super::*;
+use crate::failure::FileFailure;
 
 const SESSION: &str = "session";
 const FILE: &str = "file";
@@ -30,7 +31,11 @@ async fn one_file_session(
     download_dir: PathBuf,
     file_name: &str,
     size: u64,
-) -> (ReceiveSessions, UploadQuery, mpsc::Receiver<ReceiveEvent>) {
+) -> (
+    Arc<ReceiveSessions>,
+    UploadQuery,
+    mpsc::Receiver<ReceiveEvent>,
+) {
     let (events, events_rx) = mpsc::channel(16);
     let sessions = ReceiveSessions::new(SessionEvents::Inbox(events));
     let files = HashMap::from([(FILE.to_owned(), file_metadata(file_name, size))]);
@@ -111,10 +116,11 @@ async fn an_interrupted_upload_fails_the_file_and_a_resend_is_refused() {
     let ReceiveEvent::ReceiveFinished { report, .. } = events.recv().await.unwrap() else {
         panic!("the session should finish with the failed file");
     };
-    assert_eq!(
-        report.failures(),
-        [("note.txt".to_owned(), "upload aborted".to_owned())]
-    );
+    assert!(matches!(
+        &report.failures()[..],
+        [FileFailure { file_name, reason: TransferFailure::ConnectionLost(reason) }]
+            if file_name == "note.txt" && reason.contains("connection dropped")
+    ));
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 
@@ -216,4 +222,101 @@ async fn canceling_an_old_session_leaves_files_that_came_later() {
         std::fs::read(directory.path().join("IMG.jpg")).unwrap(),
         b"hello"
     );
+}
+
+/// 两个文件（`first.txt`、`second.txt`，各 5 字节）的会话。
+async fn two_file_session(
+    download_dir: &Path,
+) -> (
+    Arc<ReceiveSessions>,
+    [UploadQuery; 2],
+    mpsc::Receiver<ReceiveEvent>,
+) {
+    let (events, events_rx) = mpsc::channel(16);
+    let sessions = ReceiveSessions::new(SessionEvents::Inbox(events));
+    let files = ["first.txt", "second.txt"].map(|name| (name.to_owned(), file_metadata(name, 5)));
+    let response = sessions
+        .open(SESSION, arrival(download_dir), &HashMap::from(files))
+        .await;
+    let queries = ["first.txt", "second.txt"].map(|name| UploadQuery {
+        session_id: SESSION.into(),
+        file_id: name.into(),
+        token: response.files[name].clone(),
+    });
+    (sessions, queries, events_rx)
+}
+
+/// 会话的结果；一直等不到（拨快的时钟走了一天）就是会话挂着没人收尾。
+async fn report_of(events: &mut mpsc::Receiver<ReceiveEvent>) -> ReceiveReport {
+    let ended = async {
+        loop {
+            if let Some(ReceiveEvent::ReceiveFinished { report, .. }) = events.recv().await {
+                return report;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(24 * 60 * 60), ended)
+        .await
+        .expect("the session is still open a day later")
+}
+
+/// 收了一个，对方的程序就关了：剩下的不会来了。
+#[tokio::test(start_paused = true)]
+async fn a_sender_that_leaves_between_files_ends_the_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let (sessions, [first, _], mut events) = two_file_session(directory.path()).await;
+    let (status, _) = sessions.upload(OWNER, &first, Body::from("hello")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let report = report_of(&mut events).await;
+
+    assert_eq!(report.saved_paths(), [directory.path().join("first.txt")]);
+    assert_eq!(
+        report.failures(),
+        [FileFailure {
+            file_name: "second.txt".to_owned(),
+            reason: TransferFailure::Silent,
+        }]
+    );
+    assert!(sessions.is_empty().await);
+}
+
+/// 传到一半对方出了网：连接不报断，也不再来字节。
+#[tokio::test(start_paused = true)]
+async fn a_sender_that_goes_quiet_mid_file_ends_the_session() {
+    use futures_util::StreamExt;
+    let directory = tempfile::tempdir().unwrap();
+    let (sessions, [first, _], mut events) = two_file_session(directory.path()).await;
+    let quiet = futures_util::stream::iter([Ok::<_, std::io::Error>("he")])
+        .chain(futures_util::stream::pending());
+
+    let (upload, report) = tokio::join!(
+        sessions.upload(OWNER, &first, Body::from_stream(quiet)),
+        report_of(&mut events)
+    );
+
+    assert_eq!(upload.0, StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(report.failures().len(), 2);
+    assert!(names_in(directory.path()).is_empty());
+}
+
+/// 慢归慢，一直有动静就一直收：一个文件传了十分钟，下一个也照收。
+#[tokio::test(start_paused = true)]
+async fn a_slow_sender_is_waited_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let (sessions, [first, second], mut events) = two_file_session(directory.path()).await;
+    let slow = futures_util::stream::unfold("hello", |left| async move {
+        let (letter, rest) = left.split_at_checked(1)?;
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        Some((Ok::<_, std::io::Error>(letter), rest))
+    });
+
+    let (first, _) = sessions
+        .upload(OWNER, &first, Body::from_stream(slow))
+        .await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let (second, _) = sessions.upload(OWNER, &second, Body::from("world")).await;
+
+    assert_eq!([first, second], [StatusCode::OK; 2]);
+    assert_eq!(report_of(&mut events).await.saved_paths().len(), 2);
 }

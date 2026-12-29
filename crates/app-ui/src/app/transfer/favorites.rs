@@ -15,7 +15,7 @@ use local_send::{DeviceInfo, FindDeviceError};
 use super::super::FileBrowser;
 use super::{Outgoing, TransferMessage};
 use crate::config::FavoriteTransferDevice;
-use crate::model::Message;
+use crate::model::{sanitized_application_log_detail, Message};
 
 /// 收藏区的一行：收藏的设备，配上此刻在线的那台（同指纹、证书认过）。
 pub(crate) struct FavoriteRow<'a> {
@@ -332,6 +332,14 @@ impl FileBrowser {
                 self.favor_device(&device, custom_name)
             }
             Err(error) => {
+                if let FindDeviceError::Unreachable(reason) = &error {
+                    tracing::warn!(
+                        target: "app_ui::transfer",
+                        event = "localsend_find_device_failed",
+                        error = %sanitized_application_log_detail(reason),
+                        "could not reach the LocalSend device at {address}"
+                    );
+                }
                 if let Some(form) = &mut window.address_form {
                     form.connecting = None;
                     form.error = Some(find_device_error_message(&error));
@@ -451,7 +459,9 @@ fn service_favorite(favorite: &FavoriteTransferDevice) -> local_send::Favorite {
 
 fn find_device_error_message(error: &FindDeviceError) -> String {
     match error {
-        FindDeviceError::Unreachable(reason) => tr!("Could not connect: %1", reason),
+        FindDeviceError::Unreachable(_) => {
+            tr!("Could not connect. Is LocalSend open on that device?")
+        }
         FindDeviceError::NotEncrypted => {
             tr!("This device has encryption turned off, so it cannot be a favorite.")
         }

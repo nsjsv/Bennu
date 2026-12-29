@@ -4,6 +4,7 @@
 //! 一行一个。fileName 带相对路径时首段就是文件夹名（同官方发文件夹的写法）。
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use local_send::{DeviceInfo, FileMetadata, Verification};
 
@@ -25,7 +26,7 @@ pub(crate) enum IncomingEntry {
 }
 
 /// 按名字排好（请求里的文件是无序的）。
-pub(crate) fn incoming_entries(files: &[FileMetadata]) -> Vec<IncomingEntry> {
+fn incoming_entries(files: &[FileMetadata]) -> Vec<IncomingEntry> {
     let mut folders: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
     let mut singles = Vec::new();
     for file in files {
@@ -65,7 +66,10 @@ fn entry_name(entry: &IncomingEntry) -> &str {
 pub(crate) struct IncomingTransferConfirmation {
     pub(crate) device: DeviceInfo,
     pub(crate) session_id: String,
-    pub(crate) files: Vec<FileMetadata>,
+    /// 弹窗里的清单，建的时候合好：文件可能有十万个，不能每画一帧合一遍。
+    pub(crate) entries: Arc<[IncomingEntry]>,
+    pub(crate) file_count: usize,
+    pub(crate) bytes: u64,
     pub(crate) add_to_favorites: bool,
     pub(crate) step: IncomingStep,
     /// 和对方对照的图标和字；对方没开加密（无法验证）时没有。
@@ -92,7 +96,12 @@ impl IncomingTransferConfirmation {
         Self {
             device,
             session_id,
-            files,
+            entries: incoming_entries(&files).into(),
+            file_count: files.len(),
+            // 大小是对方自报的。
+            bytes: files
+                .iter()
+                .fold(0, |total, file| total.saturating_add(file.size)),
             add_to_favorites: false,
             step: IncomingStep::Request,
             verification,

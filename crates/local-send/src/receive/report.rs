@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use super::sessions::{FileSlot, SlotOutcome};
+use crate::failure::{FileFailure, TransferFailure};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiveReport {
@@ -22,8 +23,7 @@ pub struct ReceivedFile {
 pub enum ReceivedOutcome {
     /// 落盘位置（重名时改过的名字、同名文件夹改名后的目录）。
     Saved(PathBuf),
-    /// 英文原因。
-    Failed(String),
+    Failed(TransferFailure),
     /// 会话被结束（对方取消或本机取消）时还没收完；半成品已删。
     Canceled,
 }
@@ -45,12 +45,15 @@ impl ReceiveReport {
             .collect()
     }
 
-    /// 没收成的：(文件名, 原因)；取消的不算。
-    pub fn failures(&self) -> Vec<(String, String)> {
+    /// 没收成的；取消的不算。
+    pub fn failures(&self) -> Vec<FileFailure> {
         self.files
             .iter()
             .filter_map(|file| match &file.outcome {
-                ReceivedOutcome::Failed(reason) => Some((file.file_name.clone(), reason.clone())),
+                ReceivedOutcome::Failed(reason) => Some(FileFailure {
+                    file_name: file.file_name.clone(),
+                    reason: reason.clone(),
+                }),
                 _ => None,
             })
             .collect()
@@ -68,7 +71,7 @@ impl ReceivedFile {
     pub(super) fn from_slot(slot: &FileSlot) -> Self {
         let outcome = match &slot.outcome {
             SlotOutcome::Done(saved) => ReceivedOutcome::Saved(saved.clone()),
-            SlotOutcome::Failed(reason) => ReceivedOutcome::Failed((*reason).to_owned()),
+            SlotOutcome::Failed(reason) => ReceivedOutcome::Failed(reason.clone()),
             SlotOutcome::Pending | SlotOutcome::Receiving => ReceivedOutcome::Canceled,
         };
         Self {

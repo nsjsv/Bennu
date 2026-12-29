@@ -12,21 +12,31 @@ pub(crate) const PATH_SUGGESTION_LIMIT: usize = 6;
 /// 停笔这么久才去读目录给建议，边打边读白费。
 pub const PATH_SUGGESTION_INPUT_STABILIZATION_DELAY: Duration = Duration::from_millis(120);
 
-/// 打的字指的路径：`~`、`~/…` 是主目录，相对路径接在 `current_dir` 后面，`.` 和 `..`
+/// 打的字指的路径：`~`、`~/…`、`$HOME/…` 是主目录，相对路径接在 `current_dir` 后面，`.` 和 `..`
 /// 按字面化简（不看磁盘、不跟符号链接，和 shell 里 `cd ..` 一样；根上的 `..` 还是根）。
-/// 从终端、浏览器复制来的本机 `file:///…` 地址解开百分号转义照样认。空的，或者是相对路径
-/// 却没有当前文件夹时为 None。
+/// 从终端、浏览器复制来的本机 `file:///…` 地址解开百分号转义照样认，绝对路径两头的一对引号
+/// 去掉（引号里是相对的就不去：名字本来可以带引号）。空的，或者是相对路径却没有当前文件夹时
+/// 为 None。
 pub fn typed_path(text: &str, current_dir: Option<&Path>, home: &Path) -> Option<PathBuf> {
     let text = text.trim();
     if text.is_empty() {
         return None;
+    }
+    let quoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
+    if let Some(absolute) = quoted.and_then(|inside| typed_path(inside, None, home)) {
+        return Some(absolute);
     }
     if text.starts_with("file://") {
         // 别的机器上的（`file://host/…`）不是这台电脑的路径，不认。
         let path = url::Url::parse(text).ok()?.to_file_path().ok()?;
         return Some(without_dots(&path));
     }
-    let path = match text.strip_prefix('~') {
+    let below_home = text
+        .strip_prefix('~')
+        .or_else(|| text.strip_prefix("$HOME"));
+    let path = match below_home {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             home.join(rest.trim_start_matches('/'))
         }
@@ -147,6 +157,15 @@ mod tests {
         assert_eq!(typed("   ", Some("/work")), None);
         // 只有单独的 `~` 或 `~/` 开头才是主目录，`~x` 是当前文件夹里叫这个名字的条目。
         assert_eq!(typed("~x", Some("/work")), Some(PathBuf::from("/work/~x")));
+        assert_eq!(typed("$HOME", None), Some(PathBuf::from(HOME)));
+        assert_eq!(
+            typed("$HOME/.config", Some("/work")),
+            Some(PathBuf::from("/home/me/.config"))
+        );
+        assert_eq!(
+            typed("$HOMEx", Some("/w")),
+            Some(PathBuf::from("/w/$HOMEx"))
+        );
     }
 
     #[test]
@@ -165,6 +184,26 @@ mod tests {
             typed("file:notes", Some("/work")),
             Some(PathBuf::from("/work/file:notes"))
         );
+    }
+
+    #[test]
+    fn a_quoted_absolute_path_is_the_path_inside() {
+        for text in [
+            "'/tmp/My Files'",
+            "\"/tmp/My Files\"",
+            " '/tmp/x/../My Files' ",
+        ] {
+            assert_eq!(typed(text, Some("/work")), Some("/tmp/My Files".into()));
+        }
+        assert_eq!(typed("\"~/下载\"", None), Some("/home/me/下载".into()));
+        assert_eq!(
+            typed("'file:///tmp/My%20Files'", None),
+            Some("/tmp/My Files".into())
+        );
+        // 名字本来就可以带引号。
+        assert_eq!(typed("'a'", Some("/work")), Some("/work/'a'".into()));
+        assert_eq!(typed("'/tmp", Some("/work")), Some("/work/'/tmp".into()));
+        assert_eq!(typed("'", Some("/work")), Some("/work/'".into()));
     }
 
     #[test]

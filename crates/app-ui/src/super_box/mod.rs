@@ -18,6 +18,7 @@ mod targets;
 
 use std::path::{Path, PathBuf};
 
+use bennu_theme::address_bar::typed_path;
 use file_search::{SearchHit, SearchTextScope};
 
 pub(crate) use complete::{Candidate, Choices, ListSource, Listing};
@@ -347,8 +348,8 @@ impl SuperBox {
     }
 
     /// 打了字。没有胶囊时开头是标签就切模式（框里显示成前面的胶囊）、去掉标签；有了胶囊，打的都是
-    /// 这个模式的字（`g:@abc` 是路径 `@abc`，`n:=草稿` 是新建 `=草稿`）。搜索模式里以 `/` `~` 开头
-    /// 也切到路径。
+    /// 这个模式的字（`g:@abc` 是路径 `@abc`，`n:=草稿` 是新建 `=草稿`）。搜索模式里打的
+    /// 已经是一条完整的路径（`/`、`~` 开头，贴进来的 `file://…`）也切到路径。
     pub(crate) fn set_input(&mut self, text: String, context: &BoxContext<'_>) -> Vec<BoxLookup> {
         let untagged = !self.shows_tag(self.mode);
         let (mode, text) = match mode::split_prefix(&text) {
@@ -356,7 +357,9 @@ impl SuperBox {
             // 已经空了又按退格：删掉前面的胶囊，回到默认模式。输入框空着按退格也照样报一次“变成
             // 空的”，只认这一条消息；全局按键和它先后不定，不能靠按键判断。
             _ if text.is_empty() && self.input.is_empty() => (self.default_mode, text),
-            _ if self.mode == BoxMode::Search && text.starts_with(['/', '~']) => {
+            _ if self.mode == BoxMode::Search
+                && typed_path(&text, None, context.home).is_some() =>
+            {
                 (BoxMode::Path, text)
             }
             _ => (self.mode, text),

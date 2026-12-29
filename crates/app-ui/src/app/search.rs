@@ -573,8 +573,8 @@ impl FileBrowser {
             return Task::none();
         }
         let navigation = self.navigate_to(parent, NavigationMode::RecordHistory);
-        self.select_path(path);
-        Task::batch([navigation, self.request_browser_session_save()])
+        let selected = self.reveal_and_select(path);
+        Task::batch([navigation, selected, self.request_browser_session_save()])
     }
 
     fn fail_active_search(&mut self, message: String) {

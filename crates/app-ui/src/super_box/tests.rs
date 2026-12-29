@@ -233,6 +233,32 @@ fn typing_a_prefix_switches_the_mode_and_drops_the_prefix() {
     assert_eq!(search.input(), "/tmp");
 }
 
+/// 从终端、浏览器、文档里复制来的一条路径，贴进来就是要去那里，不用先打 `g:`。
+#[test]
+fn a_pasted_path_goes_there_however_it_is_written() {
+    let taken = nothing_taken;
+    let context = context(&taken);
+    for text in [
+        "'/tmp/My Files'",
+        "file:///tmp/My%20Files",
+        " /tmp/My Files\n",
+    ] {
+        let mut search = SuperBox::open(
+            BoxMode::Search,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            &context,
+        );
+        search.set_input(text.to_owned(), &context);
+        assert_eq!(
+            search.rows().first(),
+            Some(&BoxRow::JumpTo(PathBuf::from("/tmp/My Files"))),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn a_tag_is_typed_only_while_there_is_none() {
     let taken = nothing_taken;

@@ -4,14 +4,17 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use desktop_linux::{DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequest};
 use file_core::{discover_directory_with_progress, DiscoveredDirectoryEntry, ResolvedEntryChange};
 use file_search::{MatchSource, SearchFileKind, SearchHit};
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
+use crate::command_line::ExplicitWorkspace;
 use crate::config;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserTabSession, BrowserViewMode, DirectoryCollectionPhase,
+    NavigationMode,
 };
 
 /// 多栏、不显示隐藏文件、第一栏是 `home` 的浏览器。`home` 下有 `.config/{fish,.hidden}`、`.ssh`、
@@ -130,12 +133,8 @@ async fn revealed_entry_stays_while_clicking_around_and_goes_with_the_first_colu
         [".config", "Documents"]
     );
 
-    drop(browser.navigate_to(
-        home.join("Documents"),
-        crate::model::NavigationMode::RecordHistory,
-    ));
-    drop(browser.navigate_to(home.clone(), crate::model::NavigationMode::RecordHistory));
-    assert_eq!(browser.tab().revealed_path, None);
+    drop(browser.navigate_to(home.join("Documents"), NavigationMode::RecordHistory));
+    drop(browser.navigate_to(home.clone(), NavigationMode::RecordHistory));
     assert_eq!(listed_names(&browser, &home).await, ["Documents"]);
 }
 
@@ -271,4 +270,50 @@ async fn found_hidden_file_is_listed_and_selected_in_its_folder() {
         listed_names(&browser, &home).await,
         [".bashrc", "Documents"]
     );
+}
+
+/// 不管从哪里点名：别的程序和命令行（交给开着的窗口、自己开窗口）、搜索结果的「打开所在文件夹」、超级框里打的路径、
+/// 从里面往上走一级。
+#[tokio::test]
+async fn a_hidden_entry_someone_asks_for_is_listed_whatever_the_way() {
+    type Way = fn(&mut FileBrowser, PathBuf);
+    let ways: [(&str, &str, Way); 5] = [
+        (".bashrc", "handed to the open window", |browser, path| {
+            let request = LocalWorkspaceRequest::from_items(vec![path]).unwrap();
+            let event = DesktopActivationEvent::MergeWorkspace(request, DesktopStartupId::none());
+            drop(browser.accept_desktop_activation(event));
+        }),
+        (".bashrc", "in a window of its own", |browser, path| {
+            let request = LocalWorkspaceRequest::from_items(vec![path]).unwrap();
+            let session = ExplicitWorkspace::from_desktop_workspace(request)
+                .browser_session(|_| BrowserViewMode::List);
+            *browser.tab_mut() = session.panes[0].tabs[0].to_browser_tab();
+        }),
+        (".bashrc", "a search result", |browser, path| {
+            drop(browser.open_search_containing_directory(path));
+        }),
+        (".bashrc", "typed into the super box", |browser, path| {
+            drop(browser.open_super_box());
+            let generation = browser.super_box.as_ref().unwrap().generation();
+            drop(browser.finish_super_box_jump(generation, path, Ok(false)));
+        }),
+        (".config", "going up out of it", |browser, path| {
+            drop(browser.navigate_to(path, NavigationMode::RecordHistory));
+            drop(browser.navigate_up());
+        }),
+    ];
+    for (name, way, go) in ways {
+        let (_temp, home, mut browser) = home_in_columns();
+        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+        let entry = home.join(name);
+
+        go(&mut browser, entry.clone());
+
+        assert_eq!(browser.tab().selected.as_ref(), Some(&entry), "{way}");
+        assert_eq!(
+            listed_names(&browser, &home).await,
+            [name, "Documents"],
+            "{way}"
+        );
+    }
 }

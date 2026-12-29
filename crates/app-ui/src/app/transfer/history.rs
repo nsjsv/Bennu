@@ -365,8 +365,7 @@ impl FileBrowser {
                     return Task::none();
                 };
                 let open = self.open_directory_in_new_tab(parent.to_path_buf());
-                self.select_path(path);
-                open
+                Task::batch([open, self.reveal_and_select(path)])
             }
             // 整次没传成的、没有落盘位置的：没东西可开。
             HistoryItem::File { .. } => return Task::none(),

@@ -511,7 +511,7 @@ impl FileBrowser {
         self.save_smart_folder(query)
     }
 
-    fn finish_super_box_jump(
+    pub(super) fn finish_super_box_jump(
         &mut self,
         generation: u64,
         path: PathBuf,
@@ -531,8 +531,7 @@ impl FileBrowser {
                     return Task::none();
                 };
                 let navigation = self.navigate_to(parent, NavigationMode::RecordHistory);
-                self.select_path(path);
-                navigation
+                Task::batch([navigation, self.reveal_and_select(path)])
             }
             Err(reason) => {
                 super_box.show_notice(generation, tr!("%1: %2", path.display(), reason));

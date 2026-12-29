@@ -251,8 +251,7 @@ impl FileBrowser {
                 Task::batch([navigated, self.reveal_in_columns(folder, selection)])
             }
             Some(CameOutOf::Folder(child)) => {
-                self.select_path(child);
-                navigated
+                Task::batch([navigated, self.reveal_and_select(child)])
             }
         }
     }

@@ -47,6 +47,13 @@ impl FileBrowser {
         )
     }
 
+    /// 选中点名的 `path`：是隐藏的也列出来，不然什么都没选中，像是没找到。
+    pub(super) fn reveal_and_select(&mut self, path: PathBuf) -> Task<Message> {
+        let revealed = self.reveal_path(path.clone());
+        self.select_path(path);
+        revealed
+    }
+
     /// 关掉显示隐藏文件时，各标签开着的那串栏照样看得见，不会剩下一串找不到上级的栏。
     pub(super) fn reveal_open_column_chains(&mut self) {
         for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {

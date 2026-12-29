@@ -52,7 +52,10 @@ impl FileBrowser {
         &self.waiting_activations
     }
 
-    fn accept_desktop_activation(&mut self, event: DesktopActivationEvent) -> Task<Message> {
+    pub(super) fn accept_desktop_activation(
+        &mut self,
+        event: DesktopActivationEvent,
+    ) -> Task<Message> {
         match event {
             DesktopActivationEvent::EditFiles(paths, startup_id) => {
                 tracing::debug!(
@@ -328,6 +331,10 @@ fn replace_tab_selection(tab: &mut BrowserTab, selected_paths: &[PathBuf]) {
     tab.selected = selected_paths.first().cloned();
     tab.selected_paths = selected_paths.iter().cloned().collect();
     tab.selection_anchor = selected_paths.first().cloned();
+    // 点名的是隐藏文件时也要列出来。只是打开文件夹的，不动已经开着的栏。
+    if let Some(named) = selected_paths.first() {
+        tab.revealed_path = Some(named.clone());
+    }
 }
 
 #[cfg(test)]

@@ -88,7 +88,7 @@ impl ExplicitWorkspace {
         }
     }
 
-    fn browser_session(
+    pub(crate) fn browser_session(
         &self,
         view_mode_of: impl Fn(&BrowserLocation) -> BrowserViewMode,
     ) -> BrowserSessionSnapshot {
@@ -310,12 +310,14 @@ fn absolute_paths(
 ) -> Result<Vec<PathBuf>, CommandLineError> {
     let absolute = |argument| {
         let path = PathBuf::from(argument);
-        match path.is_absolute() {
-            true => Ok(path),
+        let path = match path.is_absolute() {
+            true => path,
             false => current_directory()
-                .map(|current| current.join(path))
-                .map_err(CommandLineError::CurrentDirectory),
-        }
+                .map_err(CommandLineError::CurrentDirectory)?
+                .join(path),
+        };
+        // 逐段重拼，`bennu .` 的 `.` 不留在地址栏里。
+        Ok(path.components().collect())
     };
     arguments.into_iter().map(absolute).collect()
 }
@@ -675,6 +677,24 @@ mod tests {
             parse_arguments([OsString::from(".")], gone),
             Err(CommandLineError::CurrentDirectory(_))
         ));
+    }
+
+    /// 比字，不比路径：`/a/.` 和 `/a` 当路径比是一样的，写在地址栏里不一样。`..` 照留着，前面可能是符号链接。
+    #[test]
+    fn a_dot_does_not_stay_in_the_opened_path() {
+        let here = std::path::Path::new("/notes");
+        for (typed, opened) in [
+            (".", "/notes"),
+            ("./a.md", "/notes/a.md"),
+            ("/b/./c.md", "/b/c.md"),
+            ("../d.md", "/notes/../d.md"),
+        ] {
+            let parsed = parse(["--edit", typed].map(OsString::from), here).unwrap();
+            let CommandLineAction::Edit(paths) = parsed else {
+                panic!("expected files to edit");
+            };
+            assert_eq!(paths[0].as_os_str(), opened);
+        }
     }
 
     #[test]

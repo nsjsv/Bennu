@@ -9,12 +9,13 @@ use crate::task::Task;
 use bennu_ui_types::window;
 
 use crate::picker_session::{
-    load_bennu_folders, load_devices, load_folder_styles, load_network_states, load_sidebar_places,
-    load_tags, PickerSession, SessionMessage, SidebarPart,
+    load_bennu_folders, load_folder_styles, load_network_states, load_sidebar_places, load_tags,
+    PickerSession, SessionMessage, SidebarPart,
 };
 use crate::Message;
 
-/// 侧边栏数据打开时读一次（打开期间主程序改收藏/连接不影响已开窗口），各来源分开回填。
+/// 侧边栏数据打开时读一次（打开期间主程序改收藏/连接不影响已开窗口），各来源分开回填；设备另外跟着
+/// 插拔走（`subscriptions::device_lists`）。
 /// 收藏的样式、保存的连接挂没挂上要先知道有哪些收藏和连接，跟在位置后面；挂载状态必须在位置
 /// 之后落下，位置一到就换成新的连接条目。
 pub(crate) fn sidebar_data_task(window_id: window::Id) -> Task<Message> {
@@ -30,7 +31,6 @@ pub(crate) fn sidebar_data_task(window_id: window::Id) -> Task<Message> {
     });
     Task::batch([
         places,
-        Task::perform(load_devices(), loaded),
         Task::perform(load_tags(), loaded),
         Task::perform(load_bennu_folders(), loaded),
     ])

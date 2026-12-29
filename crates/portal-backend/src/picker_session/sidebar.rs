@@ -3,7 +3,7 @@
 //! `SessionEffect` 输出由 main 层翻译执行。
 //!
 //! 数据时机与主程序一致：每次窗口打开读一次（`LoadSidebarData`，各来源分开回填），
-//! 打开期间主程序改收藏/连接不影响已开窗口。宽度当次窗口有效，
+//! 打开期间主程序改收藏/连接不影响已开窗口；设备有插拔就重读。宽度当次窗口有效，
 //! 默认 180、clamp 140–360（bennu-sidebar 共享常量），不持久化。
 
 use std::collections::{HashMap, HashSet};

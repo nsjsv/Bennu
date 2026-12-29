@@ -120,7 +120,7 @@ pub(crate) fn apply_session_message(
         SessionEffect::LoadPathSuggestions { request } => {
             load_path_suggestions_task(window_id, request)
         }
-        // 侧栏数据一次性加载（打开时读一次）。
+        // 侧栏数据一次性加载（打开时读一次，设备除外）。
         SessionEffect::LoadSidebarData => sidebar_bridge::sidebar_data_task(window_id),
         // 未挂载设备：挂载回信携带目标路径/错误。
         SessionEffect::DeviceAction(device, action) => {

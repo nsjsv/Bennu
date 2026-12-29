@@ -1,11 +1,11 @@
 //! 把看得见的行排好：行号、着色、搜索命中的底色。
 
-use tondo::{Color, FontStyle, FontWeight, Paragraph, Rect};
+use tondo::{Color, FontStyle, FontWeight, Paragraph, Rect, TextSystem};
 use tondo_ui::highlight::{TextToken, TokenKind};
 use tondo_ui::{Extent, LayoutCx};
 
 use crate::panel_text::wide_script_runs;
-use crate::text_document::{TextPreviewDocument, TextViewerEvent};
+use crate::text_document::{TextPreviewDocument, TextRow, TextViewerEvent};
 use crate::text_preview_viewer::columns_in_row;
 use crate::text_view::TextViewSettings;
 use crate::tondo_panel::PreviewHost;
@@ -57,7 +57,7 @@ pub(super) fn spans<'a>(
 /// 这一行里各处匹配的底色。匹配按起点排好，一处匹配最多跨两段，所以只要再看起点在这一行之前的最后一处。
 fn match_marks(
     document: &TextPreviewDocument,
-    row: &crate::text_document::TextRow,
+    row: &TextRow,
     paragraph: &Paragraph,
 ) -> Vec<(Rect, bool)> {
     let matches = document.search_matches();
@@ -105,8 +105,63 @@ fn mono() -> FontStyle {
     }
 }
 
+impl State {
+    /// 排一行，记下它多高、多宽。放在哪由 `shape_rows` 定。
+    fn shape_row<H: PreviewHost>(
+        &mut self,
+        cx: &mut LayoutCx<'_, H>,
+        view: TextViewSettings,
+        document: &TextPreviewDocument,
+        row: &TextRow,
+    ) -> ShapedRow {
+        let scale = self.scale;
+        let tokens = document.row_tokens(row.start);
+        let pieces = spans(&row.text, tokens.map_or(&[][..], |tokens| &tokens[..]));
+        let styled: Vec<(&str, FontStyle)> = pieces
+            .iter()
+            .map(|(text, style, _)| (*text, *style))
+            .collect();
+        let wrap_width = self.wrapped_at.map(|width| width * scale);
+        let paragraph = cx
+            .text()
+            .rich_paragraph(&styled, font_px(view, scale), wrap_width);
+        self.note_size(row.start, &paragraph);
+        ShapedRow {
+            start: row.start,
+            end: row.end,
+            colored: tokens.is_some(),
+            paragraph,
+            kinds: pieces.into_iter().map(|(_, _, kind)| kind).collect(),
+            marks: Vec::new(),
+            marks_revision: None,
+            y: 0.0,
+        }
+    }
+
+    /// 排好的行改按现在的宽折行。
+    fn rewrap_rows(&mut self, text: &mut TextSystem) {
+        let Some(width) = self.wrapped_at else {
+            return;
+        };
+        let mut rows = std::mem::take(&mut self.rows);
+        for row in &mut rows {
+            row.paragraph.rewrap(text, width * self.scale);
+            row.marks_revision = None;
+            self.note_size(row.start, &row.paragraph);
+        }
+        self.rows = rows;
+    }
+
+    fn note_size(&mut self, start: u64, paragraph: &Paragraph) {
+        self.position
+            .note_height(start, paragraph.height() / self.scale);
+        self.widest = self.widest.max(paragraph.width() / self.scale);
+    }
+}
+
 impl<H: PreviewHost> TextViewer<H> {
-    /// 和文档、设置对上：换了文档从头来；字号、换行、缩放变了重排并留在看的那一行；文档发来新的跳转就照做。
+    /// 和文档、设置对上：换了文档从头来；字号、换行、缩放、折行的宽变了重排，看着的那几个字留在顶上；文档发来新的跳转
+    /// 就照做。
     pub(super) fn sync(
         &mut self,
         cx: &mut LayoutCx<'_, H>,
@@ -124,25 +179,18 @@ impl<H: PreviewHost> TextViewer<H> {
             state.position.anchor = document.rows().front().map_or(0, |row| row.start);
         }
         state.scale = scale;
-        let shaped_for = (view, scale.to_bits());
-        if state.shaped_for != Some(shaped_for) {
-            let previous = state.position.line_height;
+        let passed = state.position.passed();
+        let reshape = state.shaped_for != Some((view, scale.to_bits()));
+        if reshape {
+            state.shaped_for = Some((view, scale.to_bits()));
+            state.rows.clear();
             // 一行多高按真排出来的量：和画的时候一样高。
             let probe = cx.text().rich_line(
                 &[("0", FontStyle::from(FontWeight::Regular))],
                 font_px(view, scale),
             );
             state.position.line_height = probe.height() / scale;
-            if previous > 0.0 {
-                state.position.pixel *= state.position.line_height / previous;
-            }
-            state.position.forget_heights();
-            state.rows.clear();
-            state.numbers.clear();
-            state.widest = 0.0;
-            state.scroll_x = 0.0;
             state.digits = 0;
-            state.shaped_for = Some(shaped_for);
         }
         let digits = (document.largest_line_number().max(1).ilog10() as usize + 1).max(MIN_DIGITS);
         if state.digits != digits {
@@ -157,6 +205,23 @@ impl<H: PreviewHost> TextViewer<H> {
         state.text_width =
             (logical(own.width) - state.gutter_width - GUTTER_GAP - PADDING * 2.0 - BAR_WIDTH)
                 .max(0.0);
+        let wrap_at = view.wrap.then_some(state.text_width);
+        if reshape || state.wrapped_at != wrap_at {
+            state.wrapped_at = wrap_at;
+            state.position.forget_heights();
+            state.widest = 0.0;
+            state.scroll_x = 0.0;
+            state.rewrap_rows(cx.text());
+            // 顶上那一行现在多高定了，才放得回原来看到的地方。
+            let top = state.position.anchor;
+            if state.rows.iter().all(|row| row.start != top) {
+                if let Some(index) = state.position.anchor_index(document) {
+                    let row = state.shape_row(cx, view, document, &document.rows()[index]);
+                    state.rows.push(row);
+                }
+            }
+            state.position.pixel = passed * state.position.row_height(top);
+        }
         state.position.viewport_height =
             (logical(own.height) - PADDING - bottom_room(view)).max(0.0);
         if state.revision != Some(document.revision()) {
@@ -209,7 +274,6 @@ impl<H: PreviewHost> TextViewer<H> {
         let view = self.view;
         let state = &mut self.state;
         let scale = state.scale;
-        let wrap_width = view.wrap.then_some(state.text_width * scale);
         let mut previous = std::mem::take(&mut state.rows);
         let rows = document.rows();
         // 上面 sync 里 normalize 过：窗口里有行时顶上那一行一定是其中一行的起点。
@@ -233,33 +297,7 @@ impl<H: PreviewHost> TextViewer<H> {
                         && shaped.colored == tokens.is_some()
                 })
                 .map(|at| previous.swap_remove(at));
-            let mut shaped = match reused {
-                Some(shaped) => shaped,
-                None => {
-                    let pieces = spans(&row.text, tokens.map_or(&[][..], |tokens| &tokens[..]));
-                    let styled: Vec<(&str, FontStyle)> = pieces
-                        .iter()
-                        .map(|(text, style, _)| (*text, *style))
-                        .collect();
-                    let paragraph =
-                        cx.text()
-                            .rich_paragraph(&styled, font_px(view, scale), wrap_width);
-                    state
-                        .position
-                        .note_height(row.start, paragraph.height() / scale);
-                    state.widest = state.widest.max(paragraph.width() / scale);
-                    ShapedRow {
-                        start: row.start,
-                        end: row.end,
-                        colored: tokens.is_some(),
-                        paragraph,
-                        kinds: pieces.into_iter().map(|(_, _, kind)| kind).collect(),
-                        marks: Vec::new(),
-                        marks_revision: None,
-                        y,
-                    }
-                }
-            };
+            let mut shaped = reused.unwrap_or_else(|| state.shape_row(cx, view, document, row));
             shaped.y = y;
             if shaped.marks_revision != Some(document.revision()) {
                 shaped.marks = match_marks(document, row, &shaped.paragraph);

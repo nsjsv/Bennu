@@ -1,8 +1,8 @@
-//! 排好的一段字换几个字：没改的行接着用排好的，只排改了的那几行。
+//! 排好的一段字换几个字、换个宽：没改的行、排好的字形接着用，只排改了的。
 
 use cosmic_text::{BufferLine, LineEnding};
 
-use super::{line_starts, line_text, Paragraph, LAID};
+use super::{line_starts, line_text, wrap_width, Paragraph, LAID};
 use crate::text::{shaping_for, TextSystem};
 
 impl Paragraph {
@@ -31,6 +31,14 @@ impl Paragraph {
         self.buffer.shape_until_scroll(system.fonts(), false);
         self.starts = starts;
         self.text = text.to_owned();
+        self.measure();
+    }
+
+    /// 改按 `width` 折行，和一开始就按它排的一样。字形接着用，只重新断行：拖着改窗口的宽时每一帧都要来一遍，
+    /// 满屏的字从头塑形一帧排不完。
+    pub fn rewrap(&mut self, system: &mut TextSystem, width: f32) {
+        let width = wrap_width(width);
+        self.buffer.set_size(system.fonts(), Some(width), None);
         self.measure();
     }
 

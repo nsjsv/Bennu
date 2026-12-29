@@ -72,3 +72,21 @@ fn a_retyped_paragraph_is_what_laying_it_out_anew_gives() {
         }
     }
 }
+
+/// 换个宽只重新断行，断在哪、多宽多高都和一开始就按那个宽排的一样。
+#[test]
+fn a_rewrapped_paragraph_is_what_laying_it_out_at_that_width_gives() {
+    const TEXT: &str = "a long line that has to wrap, photo 1.jpeg\n\n\t一段折成好几行的中文，和 English 混在一起\nשלום עולם";
+    let mut system = TextSystem::new();
+    let mut paragraph = laid(&mut system, TEXT, Some(90.0));
+    for width in [140.0, 60.0, 0.0, 1000.0, 90.0] {
+        paragraph.rewrap(&mut system, width);
+        let anew = laid(&mut system, TEXT, Some(width));
+        assert_eq!(paragraph.places(), anew.places(), "宽 {width}");
+        assert_eq!(paragraph.tops, anew.tops, "宽 {width}");
+        assert_eq!(
+            (paragraph.width, paragraph.height),
+            (anew.width, anew.height)
+        );
+    }
+}

@@ -50,6 +50,16 @@ impl RowPosition {
         self.heights.clear();
     }
 
+    /// 顶上那一行滚过了几成。重排以后它高矮变了，照这个比例放回去，看着的字还在原处。
+    pub(crate) fn passed(&self) -> f32 {
+        // 还没量过一行多高时一定没滚过，不能拿零去除。
+        if self.pixel > 0.0 {
+            self.pixel / self.row_height(self.anchor)
+        } else {
+            0.0
+        }
+    }
+
     /// 只留还在窗口里的行的高度。
     pub(crate) fn keep_heights_within(&mut self, document: &TextPreviewDocument) {
         let rows = document.rows();
@@ -232,7 +242,7 @@ impl RowPosition {
             return (above / range).clamp(0.0, 1.0);
         }
         let row = &rows[index];
-        let within = f64::from((self.pixel / self.row_height(row.start)).clamp(0.0, 1.0));
+        let within = f64::from(self.passed().clamp(0.0, 1.0));
         let top =
             (row.start - document.data_start()) as f64 + within * (row.end - row.start) as f64;
         let range = (document.len() - document.data_start())

@@ -22,7 +22,7 @@ const SCRIPT_SIZE: f32 = 0.75;
 const RAISED: f32 = 0.35;
 const LOWERED: f32 = 0.15;
 
-/// 排好、折好行的一段字。宽度变了要重新排（[`TextSystem::paragraph`]）。
+/// 排好、折好行的一段字。宽度变了重新折行（[`Self::rewrap`]）。
 pub struct Paragraph {
     buffer: Buffer,
     text: String,
@@ -302,11 +302,16 @@ impl TextSystem {
         let mut buffer = Buffer::new(fonts, metrics);
         buffer.set_tab_width(fonts, TAB_WIDTH);
         buffer.set_wrap(fonts, Wrap::WordOrGlyph);
-        buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
+        buffer.set_size(fonts, width.map(wrap_width), None);
         buffer.lines = starts.iter().enumerate().map(line).collect();
         buffer.shape_until_scroll(fonts, false);
         buffer
     }
+}
+
+/// 按 `width` 折行时交给排版库的宽：没有地方时也留一点，一行一个字地排。
+fn wrap_width(width: f32) -> f32 {
+    width.max(1.0)
 }
 
 /// `text` 按换行符分开的每一行从哪个字节开始。

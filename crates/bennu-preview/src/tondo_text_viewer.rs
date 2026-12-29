@@ -94,6 +94,8 @@ struct State {
     jump: Option<u64>,
     /// 按哪套设置、多大的缩放排的：变了全部重排。
     shaped_for: Option<(TextViewSettings, u32)>,
+    /// 排好的行按多宽折的（逻辑像素），不折行时没有：变了重新折行。
+    wrapped_at: Option<f32>,
     position: RowPosition,
     /// 正文区多宽（逻辑像素）。
     text_width: f32,

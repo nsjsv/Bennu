@@ -89,9 +89,8 @@ pub(crate) fn parse_lyrics(text: &str) -> Option<AudioLyrics> {
         }
     }
     if !synced.is_empty() {
-        // 正的 offset 让歌词提前出现（LRC 约定）。
         for line in &mut synced {
-            line.time = shift(line.time, -offset_millis);
+            line.time = shift(line.time, offset_millis);
         }
         synced.sort_by_key(|line| line.time);
         return Some(AudioLyrics::Synced(synced));
@@ -137,8 +136,7 @@ fn parse_timestamp(tag: &str) -> Option<Duration> {
         return None;
     }
     let seconds: f64 = seconds.parse().ok()?;
-    (seconds.is_finite() && seconds >= 0.0)
-        .then(|| Duration::from_secs(minutes * 60) + Duration::from_secs_f64(seconds))
+    Duration::try_from_secs_f64(minutes as f64 * 60.0 + seconds).ok()
 }
 
 fn strip_word_timings(text: &str) -> String {
@@ -159,12 +157,13 @@ fn strip_word_timings(text: &str) -> String {
     stripped
 }
 
-fn shift(time: Duration, millis: i64) -> Duration {
-    let delta = Duration::from_millis(millis.unsigned_abs());
-    if millis >= 0 {
-        time.saturating_add(delta)
-    } else {
+/// 正的 offset 让歌词提前出现（LRC 约定）。
+fn shift(time: Duration, offset_millis: i64) -> Duration {
+    let delta = Duration::from_millis(offset_millis.unsigned_abs());
+    if offset_millis >= 0 {
         time.saturating_sub(delta)
+    } else {
+        time.saturating_add(delta)
     }
 }
 
@@ -211,6 +210,15 @@ mod tests {
         assert_eq!(lines[0].time, at(62.3));
         assert_eq!(lines[0].text, "逐字 <b>");
         assert_eq!(lines[1].time, at(7200.0));
+    }
+
+    /// 歌词是谁都能写的文件：时间写得多离谱也只是那一行不算。
+    #[test]
+    fn a_time_too_large_to_be_one_is_not_a_time() {
+        let absurd = "[0:99999999999999999999]a\n[18446744073709551615:00]b\n[0:1e300]c\n";
+        assert_eq!(parse_lyrics(absurd), None);
+        let shifted = "[offset:-9223372036854775808]\n[00:01.00]d\n";
+        assert!(matches!(parse_lyrics(shifted), Some(AudioLyrics::Synced(lines)) if lines.len() == 1));
     }
 
     #[test]

@@ -61,11 +61,16 @@ impl FileBrowser {
                 _ => Task::none(),
             };
         }
+        // 没开预览窗口时不用比，不为它每条消息都抄一份路径。
+        let selected_before =
+            (self.preview_engine.preview_window).and_then(|_| self.tab().selected.clone());
         let command = self.dispatch(message);
+        // 要在面板对齐之前：窗口关了，内容才归主窗口。
+        let left_behind_command = self.close_preview_left_behind(selected_before);
         let many_chosen_command = self.look_at_many_chosen();
         // D1 单点收敛:面板开启时让预览状态跟上活动窗格选中项。
-        // 面板与 Space 预览共用引擎的 preview 槽,而 clear_preview 被 30 多个
-        // 交互入口(拖拽起手、菜单、选择变化……)顺手调用,面板内容随时可能被
+        // 面板与 Space 预览共用引擎的 preview 槽,而 clear_main_window_preview 被十几个
+        // 交互入口(选择变化、导航、新建……)顺手调用,面板内容随时可能被
         // 清掉;不把槽拆开,就只能在出口重新对齐一次。面板关闭时是空操作。
         let right_preview_panel_command = self.sync_right_dock_panels();
         self.sync_main_window_video_fullscreen();
@@ -85,6 +90,7 @@ impl FileBrowser {
         self.sync_tondo_windows();
         Task::batch([
             command,
+            left_behind_command,
             right_preview_panel_command,
             preview_surface_command,
             gallery_pictures_command,
@@ -748,6 +754,10 @@ impl FileBrowser {
             }
             Message::PreviewSizeLimitInputCommitted(kind_index) => {
                 self.commit_preview_size_limit_input(kind_index)
+            }
+            Message::PreviewAutoCloseSelected(auto_close) => {
+                self.user_config.preview_auto_close = auto_close;
+                self.persist_user_preferences_command()
             }
             Message::PreviewDirectoryExpandLevelsInputChanged(value) => {
                 self.update_preview_directory_expand_levels_input(value)

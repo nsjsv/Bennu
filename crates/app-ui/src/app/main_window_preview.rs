@@ -54,7 +54,7 @@ impl FileBrowser {
             .main_window_preview_target()
             .map(|(path, kind)| (path.to_path_buf(), kind))
         else {
-            // 空态：清掉内容（clear_preview 自带固定守卫）。文件夹、包里面的成员连同路径一起登记，
+            // 空态：清掉内容。文件夹、包里面的成员连同路径一起登记，
             // 否则收敛点每轮 update 都会重复清空/重载。
             if let Some(item) = self.main_window_preview_item().map(Path::to_path_buf) {
                 self.preview_engine.preview_shown_path = Some(item);
@@ -156,6 +156,14 @@ impl FileBrowser {
     /// 文件夹时面板要显示空态，会把窗口里的文件夹预览清掉。窗口关了才归主窗口。
     pub(super) fn preview_session_held_by_window(&self) -> bool {
         self.preview_engine.preview_window.is_some()
+    }
+
+    /// 主窗口里换了选中、换了地方：主窗口里那份内容不要了，出口（`sync_right_dock_panels`）再照新的读。归窗口的
+    /// 不碰，换了文件窗口关不关看 `close_preview_left_behind`。
+    pub(super) fn clear_main_window_preview(&mut self) {
+        if !self.preview_session_held_by_window() {
+            self.preview_engine.clear_preview();
+        }
     }
 
     /// Tondo 外壳量到了主窗口里的预览多大（看图缩放、拖动按它算能拖多远）。

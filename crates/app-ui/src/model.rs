@@ -659,6 +659,7 @@ pub(crate) enum Message {
     SearchContentIndexingToggled,
     PreviewSizeLimitInputChanged(usize, String),
     PreviewSizeLimitInputCommitted(usize),
+    PreviewAutoCloseSelected(crate::config::PreviewAutoClose),
     PreviewDirectoryExpandLevelsInputChanged(String),
     PreviewDirectoryExpandLevelsInputCommitted,
     PreviewExtensionInputChanged(usize, String),

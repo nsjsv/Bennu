@@ -31,7 +31,7 @@ use crate::shortcuts::ShortcutConfig;
 use bennu_preview::preview_config::{
     media_preview_volume_from_stored, media_preview_volume_percent,
     preview_directory_expand_levels_from_stored, preview_extension_rules_from_stored,
-    preview_size_limits_from_stored, MediaEndAction,
+    preview_size_limits_from_stored, MediaEndAction, PreviewAutoClose,
 };
 use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
@@ -46,6 +46,7 @@ pub(crate) struct UserPreferences {
     pub(crate) network_list_thumbnail_downloads_enabled: bool,
     pub(crate) preview_size_limits: PreviewFileSizeLimits,
     pub(crate) preview_directory_expand_levels: u8,
+    pub(crate) preview_auto_close: PreviewAutoClose,
     pub(crate) preview_extension_rules: PreviewExtensionRules,
     pub(crate) text_preview_view: TextViewSettings,
     pub(crate) media_preview_volume: f32,
@@ -123,6 +124,7 @@ impl UserPreferences {
                 .network_list_thumbnail_downloads_enabled,
             preview_size_limits: config.preview_size_limits,
             preview_directory_expand_levels: config.preview_directory_expand_levels,
+            preview_auto_close: config.preview_auto_close,
             preview_extension_rules: config.preview_extension_rules.clone(),
             text_preview_view: config.text_preview_view,
             media_preview_volume: config.media_preview_volume,
@@ -199,6 +201,7 @@ impl UserPreferences {
             self.network_list_thumbnail_downloads_enabled;
         config.preview_size_limits = self.preview_size_limits;
         config.preview_directory_expand_levels = self.preview_directory_expand_levels;
+        config.preview_auto_close = self.preview_auto_close;
         config.preview_extension_rules = self.preview_extension_rules.clone();
         config.text_preview_view = self.text_preview_view;
         config.media_preview_volume = self.media_preview_volume;
@@ -304,6 +307,8 @@ impl UserPreferences {
             audio_end_action: Some(self.media_end_action.stored_name().to_owned()),
             preview_extra_video_extensions: Some(self.preview_extension_rules.video.clone()),
             preview_extra_image_extensions: Some(self.preview_extension_rules.image.clone()),
+            preview_closes_on_focus_loss: Some(self.preview_auto_close.on_focus_loss),
+            preview_closes_on_file_switch: Some(self.preview_auto_close.on_file_switch),
         };
         stored.show_hidden_files = self.show_hidden_files;
         stored.language_setting = self.language_setting.config_value().to_owned();
@@ -497,6 +502,7 @@ impl UserPreferences {
                 &stored.preview,
                 default_preferences.preview_directory_expand_levels,
             ),
+            preview_auto_close: PreviewAutoClose::from_stored(&stored.preview),
             text_preview_view: TextViewSettings::from_stored(
                 stored.preview.text_preview_zoom_percent,
                 stored.preview.text_preview_wrap,

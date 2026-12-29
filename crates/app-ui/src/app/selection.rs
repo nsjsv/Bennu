@@ -215,6 +215,6 @@ impl FileBrowser {
     pub(super) fn focus_path(&mut self, path: PathBuf) {
         self.pending_keyboard_column_focus = None;
         self.tab_mut().focus_on(Some(path));
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
     }
 }

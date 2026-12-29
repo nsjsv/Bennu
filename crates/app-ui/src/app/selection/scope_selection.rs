@@ -61,7 +61,7 @@ impl FileBrowser {
         } else {
             self.tab_mut().focus_on(None);
         }
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.schedule_selected_metadata_for_all_panes()
     }
 

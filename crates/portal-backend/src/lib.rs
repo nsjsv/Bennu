@@ -115,6 +115,13 @@ impl PickerDaemon {
 }
 
 fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
+    let selected_before = preview_host::selected_behind_preview(daemon);
+    let task = dispatch(daemon, message);
+    let left_behind = preview_host::close_preview_left_behind(daemon, selected_before);
+    Task::batch([task, left_behind])
+}
+
+fn dispatch(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
     match message {
         Message::SystemModeChanged(system_mode) => {
             daemon.system_mode = system_mode;

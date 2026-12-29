@@ -7,7 +7,7 @@
 //! 焦点跟踪、请求窗登记、会话级偏好重读与引擎不处理消息的回退路由
 //! （内容回流在 [`content`] 子模块）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::task::{PortalTask, Task};
 use bennu_ui_types::window;
@@ -366,6 +366,32 @@ pub(crate) fn handle_space_pressed(
     daemon.preview.request_preview(source, selection.as_ref())
 }
 
+/// 预览窗口开着时，开它的那个选择窗现在选中的是哪个。
+pub(crate) fn selected_behind_preview(daemon: &PickerDaemon) -> Option<PathBuf> {
+    let engine = &daemon.preview.engine;
+    engine.preview_window?;
+    let picker = daemon.windows.get(&engine.owner_window?)?;
+    picker.preview_target_path().map(Path::to_path_buf)
+}
+
+/// 选中的从 `selected_before` 换成了别的，预览窗口照设置关掉。看这一条消息前后变没变，不看「选中的是不是预览的」：
+/// 固定着换了文件、再取消固定，不该当场关掉。
+pub(crate) fn close_preview_left_behind(
+    daemon: &mut PickerDaemon,
+    selected_before: Option<PathBuf>,
+) -> Task<Message> {
+    let selected = selected_behind_preview(daemon);
+    let preview = &mut daemon.preview;
+    if selected != selected_before
+        && preview
+            .engine
+            .should_close_after_file_switch(selected.as_deref(), preview.preferences.auto_close)
+    {
+        return preview.close_focused_preview();
+    }
+    Task::none()
+}
+
 /// 预览窗生命周期与指针/滚动事件的宿主侧入口（app-ui windows.rs /
 /// pointer_interactions.rs 预览分支的对齐物）。非预览窗一律 no-op，
 /// main 层无需预过滤。
@@ -378,7 +404,10 @@ impl PreviewHost {
 
     /// 预览窗失焦自动关闭的门禁（引擎判定：预览窗且未钉住）。
     pub(crate) fn handle_window_unfocused(&mut self, window: window::Id) -> Task<Message> {
-        if self.engine.should_close_unfocused_window(window) {
+        if self
+            .engine
+            .should_close_unfocused_window(window, self.preferences.auto_close)
+        {
             return self.close_focused_preview();
         }
         Task::none()

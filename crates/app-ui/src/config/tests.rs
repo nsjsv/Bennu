@@ -449,6 +449,28 @@ fn blank_double_click_is_stored_and_unknown_values_are_reported() {
 }
 
 #[test]
+fn preview_auto_close_is_stored_and_older_settings_keep_closing() {
+    let default = default_user_config();
+    let mut config = default.clone();
+    config.preview_auto_close = PreviewAutoClose {
+        on_focus_loss: false,
+        on_file_switch: true,
+    };
+    let mut stored = config.user_preferences().to_stored();
+    let restored = UserPreferences::from_stored(stored.clone(), &default).preferences;
+    assert_eq!(restored.preview_auto_close, config.preview_auto_close);
+
+    stored.preview.preview_closes_on_focus_loss = None;
+    stored.preview.preview_closes_on_file_switch = None;
+    let restored = UserPreferences::from_stored(stored, &default).preferences;
+    let both = PreviewAutoClose {
+        on_focus_loss: true,
+        on_file_switch: true,
+    };
+    assert_eq!(restored.preview_auto_close, both);
+}
+
+#[test]
 fn audio_end_action_roundtrips_and_unknown_values_fall_back() {
     use bennu_preview::preview_config::MediaEndAction;
     let default = default_user_config();

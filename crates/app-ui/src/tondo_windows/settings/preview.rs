@@ -1,4 +1,4 @@
-//! 「预览」：哪些后缀按什么预览、预览多大的文件、文件夹预览展开几层、远程位置要不要缩略图。
+//! 「预览」：预览窗口什么时候自己关、哪些后缀按什么预览、预览多大的文件、文件夹预览展开几层、远程位置要不要缩略图。
 
 use tondo_ui::{
     button, column, container, row, space, switch, tag, text, wrap, Align, Edges, Element, Icon,
@@ -7,7 +7,7 @@ use tondo_ui::{
 
 use super::chrome::page;
 use crate::app::FileBrowser;
-use crate::config::{PreviewFileSizeKind, PreviewSizeLimitKind};
+use crate::config::{PreviewAutoClose, PreviewFileSizeKind, PreviewSizeLimitKind};
 use crate::model::{Message, SettingsReset};
 use crate::tondo_windows::app::{InputField, WindowsApp};
 use crate::tondo_windows::page::{group, inset, link, notice, setting, unfolding, Note};
@@ -17,6 +17,7 @@ const COLLAPSED_EXTENSIONS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PreviewPage {
+    auto_close: PreviewAutoClose,
     kinds: Vec<ExtensionKind>,
     limits: Vec<Limit>,
     expand_levels: Limit,
@@ -81,6 +82,7 @@ impl PreviewPage {
             })
             .collect();
         Self {
+            auto_close: config.preview_auto_close,
             kinds,
             limits,
             expand_levels: Limit {
@@ -134,6 +136,10 @@ impl PreviewPage {
         page(
             app,
             vec![
+                group(
+                    Some(tr!("Preview window")),
+                    auto_close_rows(self.auto_close),
+                ),
                 group(Some(tr!("File types")), types),
                 group(Some(tr!("Size limits")), limits),
                 group(
@@ -153,6 +159,47 @@ impl PreviewPage {
             ],
         )
     }
+}
+
+/// 预览窗口什么时候自己关。没了焦点就关时，换文件要先回主窗口，那时已经关了：「切换文件」单独开关看不出区别，
+/// 那时它是灰的。
+fn auto_close_rows(auto_close: PreviewAutoClose) -> Vec<Element<WindowsApp>> {
+    let PreviewAutoClose {
+        on_focus_loss,
+        on_file_switch,
+    } = auto_close;
+    let focus_loss = switch(String::new(), on_focus_loss).on_toggle(
+        move |app: &mut WindowsApp, on_focus_loss| {
+            app.send(Message::PreviewAutoCloseSelected(PreviewAutoClose {
+                on_focus_loss,
+                on_file_switch,
+            }));
+        },
+    );
+    let file_switch = switch(String::new(), on_file_switch);
+    let file_switch = match on_focus_loss {
+        true => file_switch,
+        false => file_switch.on_toggle(move |app: &mut WindowsApp, on_file_switch| {
+            app.send(Message::PreviewAutoCloseSelected(PreviewAutoClose {
+                on_focus_loss,
+                on_file_switch,
+            }));
+        }),
+    };
+    vec![
+        setting(
+            tr!("Close when it loses focus"),
+            Some(Note::Hint(tr!(
+                "Turn off if moving the mouse away closes the preview"
+            ))),
+            focus_loss,
+        ),
+        setting(
+            tr!("Close when another file is selected"),
+            None,
+            file_switch,
+        ),
+    ]
 }
 
 pub(super) fn kind_title(kind: PreviewFileSizeKind) -> String {

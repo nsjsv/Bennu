@@ -127,7 +127,7 @@ impl FileBrowser {
             self.advanced_new_folder = Some(state);
             return Task::none();
         };
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
         plan_in_background(move || {
             let gather_sources = match state.gather {

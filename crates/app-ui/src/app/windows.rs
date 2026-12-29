@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::task::{ask, Task};
 use bennu_ui_types::window;
 
@@ -336,7 +338,11 @@ impl FileBrowser {
         if self.system_focused_window == Some(window) {
             self.system_focused_window = None;
         }
-        if self.preview_engine.should_close_unfocused_window(window) {
+        let auto_close = self.user_config.preview_auto_close;
+        if self
+            .preview_engine
+            .should_close_unfocused_window(window, auto_close)
+        {
             self.close_preview_window()
         } else {
             Task::none()
@@ -368,11 +374,28 @@ impl FileBrowser {
             .unwrap_or_else(|| self.clear_selection_by_escape())
     }
 
-    /// 主窗口上按下左键：错误提示条收起；预览窗口没固定的话关掉（预览跟着在主窗口里点的走）。
+    /// 主窗口上按下左键：错误提示条收起；预览窗口按失焦算（它从没拿到过焦点时等不到失焦）。
     pub(super) fn handle_main_window_pressed(&mut self) -> Task<Message> {
         self.dismiss_global_error();
-        if self.preview_engine.preview_window.is_some()
-            && !self.preview_engine.preview_window_pinned
+        let auto_close = self.user_config.preview_auto_close;
+        if self.preview_engine.closes_on_focus_loss(auto_close) {
+            return self.close_preview_window();
+        }
+        Task::none()
+    }
+
+    /// 选中的从 `selected_before` 换成了别的，预览窗口照设置关掉。看这一条消息前后变没变，不看「选中的是不是
+    /// 预览的」：固定着换了文件、再取消固定，不该当场关掉。
+    pub(super) fn close_preview_left_behind(
+        &mut self,
+        selected_before: Option<PathBuf>,
+    ) -> Task<Message> {
+        let selected = self.tab().selected.as_deref();
+        let auto_close = self.user_config.preview_auto_close;
+        if selected != selected_before.as_deref()
+            && self
+                .preview_engine
+                .should_close_after_file_switch(selected, auto_close)
         {
             return self.close_preview_window();
         }
@@ -484,7 +507,7 @@ impl FileBrowser {
             return Task::none();
         }
         self.clear_file_selection();
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         Task::none()
     }
 

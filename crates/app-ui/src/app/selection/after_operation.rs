@@ -218,7 +218,7 @@ impl FileBrowser {
             Some(next) => self.select_path_from_keyboard(next),
             None => {
                 self.clear_file_selection();
-                self.preview_engine.clear_preview();
+                self.clear_main_window_preview();
                 Task::none()
             }
         };

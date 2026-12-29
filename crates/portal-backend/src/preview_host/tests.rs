@@ -14,6 +14,7 @@ use file_core::FileKind;
 use bennu_preview::article_links::LinkTarget;
 use bennu_preview::preview::PreviewWindowProfile;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewState};
+use bennu_preview::preview_config::PreviewAutoClose;
 use bennu_preview::preview_loading::classify_preview_path;
 use bennu_preview::preview_message::{ArticleLinkMessage, PreviewMessage};
 use futures::StreamExt;
@@ -351,9 +352,16 @@ fn resize_follows_pending_target_before_accepting_user_size() {
 // accept_preview_thumbnail_ready 的 portal 对齐锚点）。
 // ---------------------------------------------------------------------------
 
-/// 测试专用 daemon：单张图片行的选择窗会话（绕过 new() 的主题解析，
-/// 其需 tokio reactor）。
 fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf) {
+    let (daemon, window, [path]) = daemon_with_rows([file_name]);
+    (daemon, window, path)
+}
+
+/// 测试专用 daemon：选择窗里是这几个文件（绕过 new() 的主题解析，
+/// 其需 tokio reactor）。
+fn daemon_with_rows<const COUNT: usize>(
+    file_names: [&str; COUNT],
+) -> (PickerDaemon, window::Id, [PathBuf; COUNT]) {
     let (reply, _receiver) = tokio::sync::oneshot::channel::<PickerResolution>();
     let base = tempfile::tempdir().unwrap();
     let mut session = PickerSession::new(
@@ -374,23 +382,62 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
         crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
-    let path = session.current_directory().unwrap().join(file_name);
+    let folder = session.current_directory().unwrap();
+    let paths = file_names.map(|name| folder.join(name));
     session.apply_scan(DirectoryScanResult {
         location: session.location().clone(),
         outcome: Ok(DirectoryScanOutcome {
-            entries: vec![DirectoryEntry::new(
-                path.clone(),
-                FileKind::File,
-                EntryMetadata::default(),
-                false,
-            )],
+            entries: (paths.iter())
+                .map(|path| {
+                    DirectoryEntry::new(
+                        path.clone(),
+                        FileKind::File,
+                        EntryMetadata::default(),
+                        false,
+                    )
+                })
+                .collect(),
             ..Default::default()
         }),
     });
     let mut daemon = crate::test_daemon();
     let window = window::Id::unique();
     daemon.windows.insert(window, session);
-    (daemon, window, path)
+    (daemon, window, paths)
+}
+
+/// 关掉「失去焦点时关闭」：回到选择窗不关，选了别的文件才关；「切换文件时关闭」也关掉就一直留着。
+#[test]
+fn with_focus_loss_off_only_another_selection_closes_the_preview() {
+    for on_file_switch in [true, false] {
+        let (mut daemon, picker, [first, second]) = daemon_with_rows(["a.txt", "b.txt"]);
+        let choose = |daemon: &mut PickerDaemon, path: &Path| {
+            let chosen = SessionMessage::EntriesChosen {
+                paths: vec![path.to_path_buf()],
+                cursor: Some(path.to_path_buf()),
+            };
+            let _ = crate::update(daemon, Message::Session(picker, chosen));
+        };
+        choose(&mut daemon, &first);
+        let space = Message::PreviewSpacePressed {
+            source: Some(picker),
+        };
+        let _ = crate::update(&mut daemon, space);
+        let preview = daemon.preview.engine.preview_window.expect("开着");
+        daemon.preview.preferences.auto_close = PreviewAutoClose {
+            on_focus_loss: false,
+            on_file_switch,
+        };
+
+        let _ = crate::update(&mut daemon, Message::WindowFocused(preview));
+        let _ = crate::update(&mut daemon, Message::WindowUnfocused(preview));
+        choose(&mut daemon, &first);
+        assert_eq!(daemon.preview.engine.preview_window, Some(preview));
+
+        choose(&mut daemon, &second);
+        let still_open = daemon.preview.engine.preview_window.is_some();
+        assert_eq!(still_open, !on_file_switch);
+    }
 }
 
 /// 文章里的链接通到本机的文件：选择窗只到它的文件夹去，选中它是把它交出去，要用户自己来。

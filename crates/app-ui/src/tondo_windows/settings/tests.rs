@@ -621,6 +621,38 @@ fn dragging_a_step_moves_it_at_once_and_tells_the_main_window() {
     assert!(trash < copy && trash.is_some(), "{kinds:?}");
 }
 
+/// 没了焦点就关时「切换文件时关闭」点不动；关掉那一条以后点一下就换。
+#[test]
+fn closing_on_a_file_switch_is_a_choice_only_without_closing_on_focus_loss() {
+    use crate::config::PreviewAutoClose;
+    for on_focus_loss in [true, false] {
+        let mut config = crate::config::default_user_config();
+        config.preview_auto_close = PreviewAutoClose {
+            on_focus_loss,
+            on_file_switch: true,
+        };
+        let mut browser = browser_with_settings(config);
+        browser.selected_settings_category = SettingsCategory::Preview;
+        let mut window = open(&browser);
+        let switches = window.spots(Role::Switch);
+
+        window.click(switches[1]);
+        let sent = window.sent();
+        assert_eq!(
+            matches!(sent.as_slice(), [Message::PreviewAutoCloseSelected(to)] if !to.on_file_switch),
+            !on_focus_loss,
+            "{sent:?}"
+        );
+
+        window.click(switches[0]);
+        let sent = window.sent();
+        assert!(
+            matches!(sent.as_slice(), [Message::PreviewAutoCloseSelected(to)] if to.on_focus_loss != on_focus_loss),
+            "{sent:?}"
+        );
+    }
+}
+
 #[test]
 fn an_extension_tag_removes_itself() {
     let mut browser = browser_on(SettingsCategory::Preview);

@@ -10,6 +10,7 @@ use bennu_ui_types::Size;
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
 use crate::preview::{DisplayMetrics, PreviewSize, PreviewState, PreviewWindowProfile};
+use crate::preview_config::PreviewAutoClose;
 use crate::preview_message::PreviewMessage;
 
 const DEFAULT_PREVIEW_WIDTH: f32 = 720.0;
@@ -327,8 +328,6 @@ impl PreviewEngine {
     /// 返回被关闭的窗口 id（None = 本就没有窗口，状态复位照常执行），
     /// 宿主用它完成焦点与滚动条视口的收尾。
     pub fn close_preview_window(&mut self) -> Option<Id> {
-        // 先复位固定，保证 clear_preview 的固定守卫不会跳过内容清理。
-        self.preview_window_pinned = false;
         self.preview_shown_path = None;
         self.clear_preview();
         self.dismiss_preview_window()
@@ -352,12 +351,30 @@ impl PreviewEngine {
         }
     }
 
-    /// 失焦自动关闭的判定：预览窗口拿到过焦点、现在失焦且未被钉住时按 Space 语义关闭。X11 上新开的窗口
-    /// 在拿到焦点之前会先收到一次失焦，那一次不算，不然预览窗一开就关。
-    pub fn should_close_unfocused_window(&self, window: Id) -> bool {
+    /// 开着的预览窗口没了焦点就关：开着这一条、没固定。
+    pub fn closes_on_focus_loss(&self, auto_close: PreviewAutoClose) -> bool {
+        auto_close.on_focus_loss && self.preview_window.is_some() && !self.preview_window_pinned
+    }
+
+    /// `window` 失焦了，它是不是该关的预览窗口。X11 上新开的窗口在拿到焦点之前会先收到一次失焦，那一次不算，
+    /// 不然预览窗一开就关。
+    pub fn should_close_unfocused_window(&self, window: Id, auto_close: PreviewAutoClose) -> bool {
         self.preview_window == Some(window)
             && self.preview_window_focused == Some(window)
+            && self.closes_on_focus_loss(auto_close)
+    }
+
+    /// 选中的刚换成 `selected`，预览窗口该不该关。预览自己换的（←/→ 换图、播下一首）选中的和预览的一起换，
+    /// 两个还是同一个。
+    pub fn should_close_after_file_switch(
+        &self,
+        selected: Option<&Path>,
+        auto_close: PreviewAutoClose,
+    ) -> bool {
+        auto_close.on_file_switch
+            && self.preview_window.is_some()
             && !self.preview_window_pinned
+            && self.preview_shown_path.as_deref() != selected
     }
 
     /// 加载管线中的窗口呈现步骤：独立窗口会话照常确保/聚焦窗口，

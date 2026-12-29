@@ -36,7 +36,7 @@ impl FileBrowser {
     /// 在活动窗格末尾新增标签并切过去，里面的东西由调用方随后导航去读。
     fn add_tab_and_activate(&mut self, new_tab: impl FnOnce(&Self, usize) -> BrowserTab) {
         self.cancel_address_editing();
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
 
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;

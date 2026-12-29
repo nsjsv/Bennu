@@ -491,7 +491,7 @@ impl FileBrowser {
         self.clear_column_interaction_context();
         self.column_return_targets.clear();
         self.pending_keyboard_column_focus = None;
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
     }
 
@@ -499,7 +499,7 @@ impl FileBrowser {
         self.hovered_entry = None;
         self.cursor_paste_directory = None;
         self.pending_keyboard_column_focus = None;
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
         let awaited = &mut self.tab_mut().awaited;
         awaited.take_if(|awaited| matches!(awaited, AwaitedEntries::Rename(_)));

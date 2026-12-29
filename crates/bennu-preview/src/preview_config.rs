@@ -69,6 +69,11 @@ pub struct StoredPreviewPreferences {
     /// 从旧的 `preview_extension_rules.image` 迁移一次。
     #[serde(default)]
     pub preview_extra_image_extensions: Option<Vec<String>>,
+    /// 没固定的预览窗口什么时候自己关（见 [`PreviewAutoClose`]）；None 用默认。
+    #[serde(default)]
+    pub preview_closes_on_focus_loss: Option<bool>,
+    #[serde(default)]
+    pub preview_closes_on_file_switch: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -320,6 +325,38 @@ fn extensions_match(extensions: &[String], path: &Path) -> bool {
         .any(|candidate| file_name.ends_with(&format!(".{candidate}")))
 }
 
+/// 没固定的预览窗口什么时候自己关。空格、Esc、关闭按钮不归这里管。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewAutoClose {
+    /// 焦点跟着鼠标走的桌面上，鼠标一动预览就没了焦点，要能关掉这一条。
+    pub on_focus_loss: bool,
+    /// 选中的换成了别的，不再是预览的那个。
+    pub on_file_switch: bool,
+}
+
+impl Default for PreviewAutoClose {
+    fn default() -> Self {
+        Self {
+            on_focus_loss: true,
+            on_file_switch: true,
+        }
+    }
+}
+
+impl PreviewAutoClose {
+    pub fn from_stored(stored: &StoredPreviewPreferences) -> Self {
+        let default = Self::default();
+        Self {
+            on_focus_loss: stored
+                .preview_closes_on_focus_loss
+                .unwrap_or(default.on_focus_loss),
+            on_file_switch: stored
+                .preview_closes_on_file_switch
+                .unwrap_or(default.on_file_switch),
+        }
+    }
+}
+
 pub const DEFAULT_MEDIA_PREVIEW_VOLUME: f32 = 1.0;
 
 /// 一首放完之后做什么。
@@ -456,6 +493,7 @@ pub struct PreviewPreferences {
     pub size_limits: PreviewFileSizeLimits,
     pub extension_rules: PreviewExtensionRules,
     pub directory_expand_levels: u8,
+    pub auto_close: PreviewAutoClose,
     pub text_view: TextViewSettings,
     pub media_volume: f32,
     pub media_end_action: MediaEndAction,
@@ -469,6 +507,7 @@ impl PreviewPreferences {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
             extension_rules: PreviewExtensionRules::default_rules(),
             directory_expand_levels: DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS,
+            auto_close: PreviewAutoClose::default(),
             text_view: TextViewSettings::default(),
             media_volume: DEFAULT_MEDIA_PREVIEW_VOLUME,
             media_end_action: MediaEndAction::default(),
@@ -612,6 +651,7 @@ pub fn preview_preferences_from_stored(stored: &StoredPreviewPreferences) -> Pre
             stored,
             defaults.directory_expand_levels,
         ),
+        auto_close: PreviewAutoClose::from_stored(stored),
         text_view: TextViewSettings::from_stored(
             stored.text_preview_zoom_percent,
             stored.text_preview_wrap,

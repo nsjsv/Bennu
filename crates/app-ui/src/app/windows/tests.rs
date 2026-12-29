@@ -1,13 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::config;
 use crate::model::{
-    Message, PreviewMessage, PreviewSize, PreviewState, PreviewWindowProfile, SettingsCategory,
-    SettingsSubpage,
+    BrowserLocation, BrowserPaneId, ListSelection, Message, PreviewMessage, PreviewSize,
+    PreviewState, PreviewWindowProfile, SettingsCategory, SettingsSubpage,
 };
-use bennu_preview::engine::preview_window_size_for_content;
+use bennu_preview::engine::{preview_window_size_for_content, PreviewLoadSurface};
+use bennu_preview::preview_config::PreviewAutoClose;
+use bennu_preview::preview_message::ImageStep;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
+use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 const FLOAT_TOLERANCE: f32 = 0.01;
 
@@ -200,7 +203,7 @@ fn pinned_preview_content_survives_interaction_clears_until_closed() {
     browser.preview_engine.preview_window_pinned = true;
     browser.preview_engine.preview = Some(PreviewState::Loading(PathBuf::from("photo.png")));
 
-    browser.preview_engine.clear_preview();
+    browser.clear_main_window_preview();
     assert!(browser.preview_engine.preview.is_some());
 
     drop(browser.close_preview_window());
@@ -431,4 +434,109 @@ fn unpinned_preview_closes_on_a_click_in_the_main_window() {
     drop(browser.update(Message::MainWindowPressed));
 
     assert!(browser.preview_engine.preview_window.is_none());
+}
+
+/// `/workspace` 里三张图，选中第一张、开着它的预览窗口。
+fn browser_previewing_the_first_of_three(auto_close: PreviewAutoClose) -> FileBrowser {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.user_config.preview_auto_close = auto_close;
+    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    browser.tab_mut().entries = ["a.png", "b.png", "c.png"]
+        .map(|name| {
+            DirectoryEntry::new(
+                Path::new("/workspace").join(name),
+                FileKind::File,
+                EntryMetadata::default(),
+                false,
+            )
+        })
+        .into_iter()
+        .collect();
+    select_only(&mut browser, Some(0));
+    let shown = PathBuf::from("/workspace/a.png");
+    let window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(window);
+    browser.preview_engine.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
+    browser.preview_engine.preview_shown_path = Some(shown.clone());
+    browser.preview_engine.preview = Some(PreviewState::Loading(shown));
+    drop(browser.update(Message::WindowFocused(window)));
+    browser
+}
+
+fn select_only(browser: &mut FileBrowser, index: Option<usize>) {
+    let chosen = ListSelection {
+        ranges: index.map(|index| index..index + 1).into_iter().collect(),
+        anchor: index,
+        cursor: index,
+    };
+    drop(browser.update(Message::ListSelectionChosen(BrowserPaneId::PRIMARY, chosen)));
+}
+
+#[test]
+fn with_focus_loss_off_only_another_selection_closes_the_preview() {
+    for next in [Some(1), None] {
+        let mut browser = browser_previewing_the_first_of_three(PreviewAutoClose {
+            on_focus_loss: false,
+            on_file_switch: true,
+        });
+        let window = browser.preview_engine.preview_window.expect("开着");
+
+        drop(browser.update(Message::WindowUnfocused(window)));
+        drop(browser.update(Message::MainWindowPressed));
+        select_only(&mut browser, Some(0));
+        assert_eq!(browser.preview_engine.preview_window, Some(window));
+
+        select_only(&mut browser, next);
+        assert!(browser.preview_engine.preview_window.is_none());
+        assert!(browser.preview_engine.preview.is_none());
+    }
+}
+
+#[test]
+fn with_both_off_the_preview_stays_until_space_moves_it() {
+    let mut browser = browser_previewing_the_first_of_three(PreviewAutoClose {
+        on_focus_loss: false,
+        on_file_switch: false,
+    });
+    let window = browser.preview_engine.preview_window.expect("开着");
+
+    drop(browser.update(Message::WindowUnfocused(window)));
+    select_only(&mut browser, Some(1));
+    assert_eq!(browser.preview_engine.preview_window, Some(window));
+    assert!(browser.preview_engine.preview.is_some(), "不剩空窗口");
+
+    drop(browser.request_preview());
+    assert_eq!(
+        browser.preview_engine.preview_shown_path.as_deref(),
+        Some(Path::new("/workspace/b.png"))
+    );
+}
+
+/// 固定着换了文件再取消固定：等下一次换文件才关。
+#[test]
+fn unpinning_does_not_close_a_preview_of_another_file() {
+    let mut browser = browser_previewing_the_first_of_three(PreviewAutoClose::default());
+    let toggle_pin = || Message::Preview(PreviewMessage::PreviewWindowPinToggled);
+
+    drop(browser.update(toggle_pin()));
+    select_only(&mut browser, Some(1));
+    drop(browser.update(toggle_pin()));
+    assert!(browser.preview_engine.preview_window.is_some());
+
+    select_only(&mut browser, Some(2));
+    assert!(browser.preview_engine.preview_window.is_none());
+}
+
+#[test]
+fn stepping_to_the_next_image_keeps_the_preview_window() {
+    let mut browser = browser_previewing_the_first_of_three(PreviewAutoClose::default());
+    let window = browser.preview_engine.preview_window;
+
+    let next = PreviewMessage::ImageStepRequested(ImageStep::Next);
+    drop(browser.update(Message::Preview(next)));
+
+    assert_eq!(browser.preview_engine.preview_window, window);
+    let shown = browser.preview_engine.preview_shown_path.as_deref();
+    assert_eq!(shown, Some(Path::new("/workspace/b.png")));
+    assert_eq!(browser.tab().selected.as_deref(), shown);
 }

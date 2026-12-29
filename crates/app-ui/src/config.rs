@@ -291,8 +291,8 @@ pub(crate) fn list_directory_size_display_mode_config_value(
 // 维持 crate::config::* 既有调用路径，TOML 键解析/写出仍在本 crate
 // 存储域（user_preferences/legacy_toml）。
 pub(crate) use bennu_preview::preview_config::{
-    normalize_preview_directory_expand_levels, normalize_preview_extension, PreviewExtensionRules,
-    PreviewFileSizeKind, PreviewFileSizeLimits, PreviewSizeLimitKind,
+    normalize_preview_directory_expand_levels, normalize_preview_extension, PreviewAutoClose,
+    PreviewExtensionRules, PreviewFileSizeKind, PreviewFileSizeLimits, PreviewSizeLimitKind,
     DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS, MAX_PREVIEW_DIRECTORY_EXPAND_LEVELS,
 };
 
@@ -301,6 +301,7 @@ pub(crate) struct UserConfig {
     pub(crate) network_list_thumbnail_downloads_enabled: bool,
     pub(crate) preview_size_limits: PreviewFileSizeLimits,
     pub(crate) preview_directory_expand_levels: u8,
+    pub(crate) preview_auto_close: PreviewAutoClose,
     pub(crate) preview_extension_rules: PreviewExtensionRules,
     /// 文本预览的字号缩放与自动换行。
     pub(crate) text_preview_view: bennu_preview::text_view::TextViewSettings,
@@ -477,6 +478,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         network_list_thumbnail_downloads_enabled: false,
         preview_size_limits: PreviewFileSizeLimits::with_default_limits(),
         preview_directory_expand_levels: DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS,
+        preview_auto_close: PreviewAutoClose::default(),
         preview_extension_rules: PreviewExtensionRules::default_rules(),
         text_preview_view: bennu_preview::text_view::TextViewSettings::default(),
         media_preview_volume: bennu_preview::preview_config::DEFAULT_MEDIA_PREVIEW_VOLUME,
@@ -555,6 +557,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         network_list_thumbnail_downloads_enabled: false,
         preview_size_limits: PreviewFileSizeLimits::with_default_limits(),
         preview_directory_expand_levels: DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS,
+        preview_auto_close: PreviewAutoClose::default(),
         preview_extension_rules: PreviewExtensionRules::default_rules(),
         text_preview_view: bennu_preview::text_view::TextViewSettings::default(),
         media_preview_volume: bennu_preview::preview_config::DEFAULT_MEDIA_PREVIEW_VOLUME,

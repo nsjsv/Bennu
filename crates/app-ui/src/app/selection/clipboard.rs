@@ -133,7 +133,7 @@ impl FileBrowser {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
         self.enqueue_file_operation(match self.access_in_tab(&directory) {
             FileAccess::Own => QueuedFileOperation::CreateDirectory { parent: directory },
@@ -168,7 +168,7 @@ impl FileBrowser {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
         let name = file_operations::new_file_name();
         self.enqueue_file_operation(match self.access_in_tab(&directory) {

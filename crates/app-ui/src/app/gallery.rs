@@ -75,10 +75,8 @@ impl FileBrowser {
                 self.gallery_pictures.kept.push(image.clone());
             }
         }
-        if self.preview_spot() == Some(PreviewSpot::Gallery)
-            && !self.preview_session_held_by_window()
-        {
-            self.preview_engine.clear_preview();
+        if self.preview_spot() == Some(PreviewSpot::Gallery) {
+            self.clear_main_window_preview();
         }
     }
 

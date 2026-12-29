@@ -237,11 +237,14 @@ impl PickerSession {
     }
 
     /// 空格预览的目标：最后落到的条目（光标），没有就取锚点。
-    pub(crate) fn preview_target_entry(&self) -> Option<&DirectoryEntry> {
-        let target = self
-            .keyboard_nav
+    pub(crate) fn preview_target_path(&self) -> Option<&Path> {
+        self.keyboard_nav
             .cursor()
-            .or_else(|| self.selection.anchor())?;
+            .or_else(|| self.selection.anchor())
+    }
+
+    pub(crate) fn preview_target_entry(&self) -> Option<&DirectoryEntry> {
+        let target = self.preview_target_path()?;
         self.scope_entries()
             .into_iter()
             .find(|entry| entry.path() == target)

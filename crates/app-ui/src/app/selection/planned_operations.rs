@@ -101,7 +101,7 @@ impl FileBrowser {
         if targets.is_empty() {
             return Task::none();
         }
-        self.preview_engine.clear_preview();
+        self.clear_main_window_preview();
         self.renaming = None;
         plan_in_background(move || {
             // 首选名被占用时执行端原子创建并续编号（新建文件夹 2、3…），这里不查磁盘。

@@ -73,7 +73,7 @@ impl FileBrowser {
             self.follow_terminal_panel_directory();
             // 离开了画廊、主窗口里没有别处接着画：大图不留在内存里。
             if left_mode == BrowserViewMode::Gallery && self.preview_spot().is_none() {
-                self.preview_engine.clear_preview();
+                self.clear_main_window_preview();
             }
         }
         let details = match shown_mode {

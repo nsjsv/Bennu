@@ -188,6 +188,22 @@ fn a_pulled_tab_lands_on_edges_and_on_the_other_pane() {
     assert_eq!(below, Some(SplitRegion::Bottom));
 }
 
+/// 拉到一半用键盘把它关了：松手也没有东西可放，亮着的那半边跟着收掉。
+#[test]
+fn closing_a_pulled_tab_puts_out_the_landing() {
+    let mut browser = browser_with_tabs(vec![
+        tab_with_selection(0, "/a", "x.txt"),
+        tab_with_selection(1, "/b", "y.txt"),
+    ]);
+    let home = BrowserPaneId::PRIMARY;
+    let area = browser.panes_area();
+    let right = bennu_ui_types::Point::new(area.x + area.width * 0.95, area.y + area.height / 2.0);
+    drop(browser.update(crate::model::Message::TabPulled(home, 1, right)));
+    assert!(browser.pulled_tab_landing().is_some());
+    drop(browser.update(crate::model::Message::TabCloseRequested(home, 1)));
+    assert!(browser.pulled_tab_landing().is_none());
+}
+
 /// 窗格里只有一个标签时拉它：挪到另一边，空了的窗格收掉；停在上下两边，整个窗格换到那一边。都不多出一份。
 #[test]
 fn pulling_the_only_tab_of_a_pane_takes_the_pane_along() {

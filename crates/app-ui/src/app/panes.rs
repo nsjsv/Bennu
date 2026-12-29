@@ -263,9 +263,12 @@ impl FileBrowser {
         }
     }
 
-    /// 拉着的标签松手会占的那一块；停在分不了的地方时没有。
+    /// 拉着的标签松手会占的那一块；停在分不了的地方、拉着时把它关了（标签条不再报它松手）就没有。
     pub(crate) fn pulled_tab_landing(&self) -> Option<Rectangle> {
-        let region = self.pulled_tab.as_ref()?.lands?;
+        let pulled = self.pulled_tab.as_ref()?;
+        let mut tabs = self.pane_view(pulled.source_pane_id)?.tabs.iter();
+        tabs.find(|tab| tab.id == pulled.tab_id)?;
+        let region = pulled.lands?;
         let area = self.panes_area();
         let first = match self.pane_layout {
             BrowserPaneLayout::Split {

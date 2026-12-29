@@ -4,7 +4,7 @@ use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config;
-use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode};
+use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode, HistoryEntry};
 
 fn browser_in(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -60,6 +60,35 @@ fn f3_splits_the_current_folder_and_merges_back_without_losing_tabs() {
     assert_eq!(browser.panes.len(), 1);
     assert_eq!(tab_count(&browser), 3);
     assert_eq!(browser.pane().active_tab_id, left_tab);
+}
+
+/// 分了屏又合回来，中间什么也没做：和没分过一样，不多出一个一样的标签。站在哪一侧合都行。
+#[test]
+fn splitting_and_merging_back_leaves_what_was_there() {
+    for back_to_the_first in [false, true] {
+        let mut browser = browser_in(Path::new("/workspace"));
+        press(&mut browser, Key::Character("t".into()), Modifiers::CTRL);
+        let elsewhere = BrowserLocation::Directory(PathBuf::from("/elsewhere"));
+        browser.tab_mut().back_stack = vec![HistoryEntry::Directory("/elsewhere".into())];
+        let before: Vec<usize> = browser.pane().tabs.iter().map(|tab| tab.id).collect();
+        let shown = browser.pane().active_tab_id;
+
+        press(&mut browser, f(3), Modifiers::default());
+        if back_to_the_first {
+            press(&mut browser, f(3), Modifiers::CTRL);
+        }
+        press(&mut browser, f(3), Modifiers::default());
+
+        let after: Vec<usize> = browser.pane().tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!((browser.panes.len(), after), (1, before));
+        assert_eq!(browser.pane().active_tab_id, shown);
+
+        // 那边去过别处的就是自己开着的了，并过来。
+        press(&mut browser, f(3), Modifiers::default());
+        browser.tab_mut().location = elsewhere;
+        press(&mut browser, f(3), Modifiers::default());
+        assert_eq!(tab_count(&browser), 3);
+    }
 }
 
 /// 显不显示隐藏文件是两侧共用的规则：在哪一侧改，两侧都按新规则重读。两侧看着同一个文件夹时，它的排序也一样。

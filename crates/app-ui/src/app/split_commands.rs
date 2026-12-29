@@ -12,7 +12,8 @@ use crate::model::{
 
 impl FileBrowser {
     /// F3：只有一个窗格时，在右边再开一个窗格显示当前文件夹；已经分屏时，把另一侧的标签页
-    /// 全部并回当前这一侧（一个都不丢），当前标签页不变。
+    /// 全部并回当前这一侧（一个都不丢），当前标签页不变。有一侧还是分开时的样子就直接收掉它：并过来只会多一个
+    /// 一样的标签。
     pub(super) fn toggle_split_view(&mut self) -> Task<Message> {
         let Some(other) = self.other_pane_id() else {
             let directory = self
@@ -23,9 +24,31 @@ impl FileBrowser {
             return self.open_directory_in_split(directory, SplitAxis::Horizontal);
         };
         self.cancel_address_editing();
-        self.merge_into_active_pane(other);
+        let active = self.active_pane_id();
+        if self.is_untouched_copy(other, active) {
+            self.remove_pane(other, active);
+        } else if self.is_untouched_copy(active, other) {
+            self.remove_pane(active, other);
+            self.follow_terminal_panel_directory();
+        } else {
+            self.merge_into_active_pane(other);
+        }
         self.reset_active_pane_context();
         self.request_browser_session_save()
+    }
+
+    /// 窗格 `copy` 里只有一个标签，是对着 `original` 看着的地方后开的，没去过别处、没往里开栏、没选着什么。
+    fn is_untouched_copy(&self, copy: BrowserPaneId, original: BrowserPaneId) -> bool {
+        let shown = |id| self.pane_by_id(id).expect("分着屏，两侧都在");
+        let (copy, original) = (shown(copy), shown(original).tab());
+        let tab = copy.tab();
+        copy.tabs.len() == 1
+            && tab.id > original.id
+            && tab.location.key() == original.location.key()
+            && tab.back_stack.is_empty()
+            && tab.forward_stack.is_empty()
+            && tab.deepest_open_column_directory.is_none()
+            && tab.selected_paths.is_empty()
     }
 
     /// 把另一个窗格 `other` 的标签页接到活动窗格后面，回到单窗格，活动窗格的当前标签页不变。

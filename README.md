@@ -18,22 +18,40 @@ Developed and tested mainly on Wayland.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/columns.png" alt="Columns" width="49%">
-  <img src="docs/images/list.png" alt="List view" width="49%">
+  <img src="docs/images/columns.webp" alt="Columns" width="49%">
+  <img src="docs/images/list.webp" alt="List view" width="49%">
 </p>
 <p align="center"><b>Columns</b> · <b>List view</b></p>
 
 <p align="center">
-  <img src="docs/images/grid.png" alt="Grid view" width="49%">
-  <img src="docs/images/preview.png" alt="Quick preview" width="49%">
+  <img src="docs/images/grid.webp" alt="Grid view" width="49%">
+  <img src="docs/images/preview.webp" alt="Quick preview" width="49%">
 </p>
 <p align="center"><b>Grid view</b> · <b>Quick preview</b></p>
 
 <p align="center">
-  <img src="docs/images/appearance.png" alt="Themes & color schemes" width="49%">
-  <img src="docs/images/localsend.png" alt="LocalSend" width="49%">
+  <img src="docs/images/search.webp" alt="Search by name and content" width="49%">
+  <img src="docs/images/superbox.webp" alt="Super box" width="49%">
 </p>
-<p align="center"><b>Themes &amp; color schemes</b> · <b>LocalSend</b></p>
+<p align="center"><b>Search by name and content</b> · <b>Super box</b></p>
+
+<p align="center">
+  <img src="docs/images/split.webp" alt="Split view" width="49%">
+  <img src="docs/images/terminal.webp" alt="Built-in terminal" width="49%">
+</p>
+<p align="center"><b>Split view</b> · <b>Built-in terminal</b></p>
+
+<p align="center">
+  <img src="docs/images/code.webp" alt="Code preview" width="49%">
+  <img src="docs/images/localsend.webp" alt="LocalSend" width="49%">
+</p>
+<p align="center"><b>Code preview</b> · <b>LocalSend</b></p>
+
+<p align="center">
+  <img src="docs/images/appearance.webp" alt="Themes &amp; color schemes" width="49%">
+  <img src="docs/images/light.webp" alt="Light mode" width="49%">
+</p>
+<p align="center"><b>Themes &amp; color schemes</b> · <b>Light mode</b></p>
 
 ## Features
 

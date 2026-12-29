@@ -18,22 +18,40 @@
 ## 截图预览
 
 <p align="center">
-  <img src="docs/images/columns.png" alt="多栏浏览" width="49%">
-  <img src="docs/images/list.png" alt="列表视图" width="49%">
+  <img src="docs/images/columns.webp" alt="多栏浏览" width="49%">
+  <img src="docs/images/list.webp" alt="列表视图" width="49%">
 </p>
 <p align="center"><b>多栏浏览</b> · <b>列表视图</b></p>
 
 <p align="center">
-  <img src="docs/images/grid.png" alt="网格视图" width="49%">
-  <img src="docs/images/preview.png" alt="内容预览" width="49%">
+  <img src="docs/images/grid.webp" alt="网格视图" width="49%">
+  <img src="docs/images/preview.webp" alt="内容预览" width="49%">
 </p>
 <p align="center"><b>网格视图</b> · <b>内容预览</b></p>
 
 <p align="center">
-  <img src="docs/images/appearance.png" alt="外观与配色" width="49%">
-  <img src="docs/images/localsend.png" alt="LocalSend 互传" width="49%">
+  <img src="docs/images/search.webp" alt="按名字和内容搜索" width="49%">
+  <img src="docs/images/superbox.webp" alt="超级输入框" width="49%">
 </p>
-<p align="center"><b>外观与配色</b> · <b>LocalSend 互传</b></p>
+<p align="center"><b>按名字和内容搜索</b> · <b>超级输入框</b></p>
+
+<p align="center">
+  <img src="docs/images/split.webp" alt="分屏" width="49%">
+  <img src="docs/images/terminal.webp" alt="内置终端" width="49%">
+</p>
+<p align="center"><b>分屏</b> · <b>内置终端</b></p>
+
+<p align="center">
+  <img src="docs/images/code.webp" alt="代码预览" width="49%">
+  <img src="docs/images/localsend.webp" alt="LocalSend 互传" width="49%">
+</p>
+<p align="center"><b>代码预览</b> · <b>LocalSend 互传</b></p>
+
+<p align="center">
+  <img src="docs/images/appearance.webp" alt="外观与配色" width="49%">
+  <img src="docs/images/light.webp" alt="浅色模式" width="49%">
+</p>
+<p align="center"><b>外观与配色</b> · <b>浅色模式</b></p>
 
 ## 功能亮点
 

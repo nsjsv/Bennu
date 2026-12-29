@@ -3,7 +3,7 @@ use std::fs;
 use gio::glib::translate::{FromGlibContainer, ToGlibPtr};
 
 use super::*;
-use crate::storage_devices::merge_storage_device_results;
+use crate::storage_devices::merge_storage_devices;
 
 fn mounts(mountinfo: &[u8], fstab: &str) -> Vec<FuseMount> {
     let directory = tempfile::tempdir().unwrap();
@@ -54,8 +54,8 @@ fn user_mounts_are_local_and_fstab_only_overrides_the_matching_place() {
          /dev/test /media/Private fuseblk defaults,x-gvfs-hide 0 0\n\
          portal /media/portal fuse.portal x-gvfs-show 0 0\n",
     );
-    let snapshot =
-        merge_storage_device_results(Err("no bus".into()), Err("no volumes".into()), mounts);
+    let refused = |why: &str| vec![Err(StorageDeviceError::Refused(why.to_owned()))];
+    let snapshot = merge_storage_devices(refused("no bus"), refused("no volumes"), mounts);
     let labels: Vec<_> = snapshot
         .devices
         .iter()
@@ -91,8 +91,7 @@ fn existing_volumes_own_all_their_mount_points_and_only_the_top_mount_counts() {
         StorageDeviceMountState::Mounted(vec!["/mnt/first".into(), "/media/disk".into()]);
     let mut camera = claimed("/media/camera");
     camera.id = StorageDeviceId::GvfsVolume("camera".into());
-    let snapshot =
-        merge_storage_device_results(Ok(vec![disk]), Ok(vec![camera]), mounts(table, ""));
+    let snapshot = merge_storage_devices(vec![Ok(disk)], vec![Ok(camera)], mounts(table, ""));
     assert_eq!(snapshot.devices.len(), 3);
     assert!(snapshot
         .devices

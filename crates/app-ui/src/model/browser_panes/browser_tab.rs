@@ -25,7 +25,7 @@ use super::entry_snapshot::{DirectoryEntrySnapshot, EntryEdit};
 use super::selected_paths::SelectedPaths;
 use super::{
     empty_directory_entry_snapshot, retain_direct_entry_selection, BrowserViewMode,
-    CachedTreeEffect, DirectoryCollectionPhase, DirectoryOrderPhase, ExpandedDirectory,
+    CachedTreeEffect, DirectoryCollectionPhase, DirectoryOrderPhase, ExpandedDirectory, SeenPlaces,
     TabMigrationEffect,
 };
 
@@ -56,6 +56,7 @@ pub(crate) struct BrowserTab {
     chosen_view_mode: BrowserViewMode,
     pub(crate) back_stack: Vec<HistoryEntry>,
     pub(crate) forward_stack: Vec<HistoryEntry>,
+    pub(crate) seen_places: SeenPlaces,
     pub(crate) directory_collection_phase: DirectoryCollectionPhase,
     pub(crate) directory_order_phase: DirectoryOrderPhase,
     /// 目录 → 它正在被扫描时到达、还没落到列表上的变化。
@@ -204,6 +205,8 @@ impl BrowserTab {
         if was_columns == is_columns {
             return;
         }
+        // 上次用这种视图时滚到的地方早不作数了：照旧从头看，露出选中的。
+        self.seen_places.forget(&self.location.key());
         if is_columns {
             let open = self.selected.as_deref().and_then(|selected| {
                 match self.expanded_directories.contains_key(selected) {
@@ -266,6 +269,7 @@ impl BrowserTab {
             chosen_view_mode: BrowserViewMode::Columns,
             back_stack: Vec::new(),
             forward_stack: Vec::new(),
+            seen_places: SeenPlaces::default(),
             directory_collection_phase: DirectoryCollectionPhase::Discovering,
             directory_order_phase: DirectoryOrderPhase::Ready {
                 field: SortField::Name,

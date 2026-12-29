@@ -12,7 +12,10 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use file_core::{BatchRenameItem, EntryNameKind, TransferConflictStrategy};
+use file_core::{
+    read_tags, BatchRenameItem, EntryNameKind, Tag, TagBranch, TagChange, TagColor, TagEdit,
+    TagName, TransferConflictStrategy,
+};
 use file_operations::{
     run_file_operation, FileOperationCompletion, FileOperationFinish, FileOperationQueue, Landing,
     QueuedFileOperation, QueuedTransfer, SymbolicLinkCreation,
@@ -39,8 +42,8 @@ impl Dice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
-    Folder,
-    File(String),
+    Folder(Vec<Tag>),
+    File(String, Vec<Tag>),
     Link(PathBuf),
 }
 
@@ -80,10 +83,11 @@ fn look(roots: &[PathBuf]) -> Picture {
                 Node::Link(fs::read_link(&path).unwrap())
             } else if kind.is_dir() {
                 folders.push(path.clone());
-                Node::Folder
+                Node::Folder(read_tags(&path).unwrap())
             } else {
                 let text = fs::read_to_string(&path).unwrap();
-                Node::File(format!("{}（长 {}）", text.trim_end(), text.len()))
+                let text = format!("{}（长 {}）", text.trim_end(), text.len());
+                Node::File(text, read_tags(&path).unwrap())
             };
             seen.insert(path, node);
         }
@@ -93,8 +97,8 @@ fn look(roots: &[PathBuf]) -> Picture {
 
 fn contents(picture: &Picture) -> BTreeSet<&str> {
     let texts = picture.values().filter_map(|node| match node {
-        Node::File(text) => Some(text.as_str()),
-        Node::Folder | Node::Link(_) => None,
+        Node::File(text, _) => Some(text.as_str()),
+        Node::Folder(_) | Node::Link(_) => None,
     });
     texts.collect()
 }
@@ -147,7 +151,9 @@ impl Walk {
     }
 
     fn folders(&self, now: &Picture) -> Vec<PathBuf> {
-        let inside = now.iter().filter(|(_, node)| **node == Node::Folder);
+        let inside = now
+            .iter()
+            .filter(|(_, node)| matches!(node, Node::Folder(_)));
         let inside = inside.map(|(path, _)| path.clone());
         self.roots.iter().cloned().chain(inside).collect()
     }
@@ -205,7 +211,7 @@ impl Walk {
             return QueuedFileOperation::CreateDirectory { parent: folder };
         }
         let names = names();
-        match self.dice.roll(16) {
+        match self.dice.roll(19) {
             0..=2 => QueuedFileOperation::Copy {
                 transfers: self.transfers(now),
             },
@@ -254,7 +260,48 @@ impl Walk {
                     })
                     .collect(),
             },
-            _ => QueuedFileOperation::Trash { paths: some },
+            14 | 15 => QueuedFileOperation::Trash { paths: some },
+            _ => {
+                let link = |path: &PathBuf| matches!(now[path], Node::Link(_));
+                QueuedFileOperation::ChangeTags {
+                    paths: some.into_iter().filter(|path| !link(path)).collect(),
+                    change: self.tag_change(),
+                }
+            }
+        }
+    }
+
+    fn tag(&mut self) -> Tag {
+        let name = self
+            .dice
+            .pick(&["急", "工作", "工作/发票", "工作/发票/去年", "Aa", "aA"]);
+        Tag {
+            name: TagName::parse(name).unwrap(),
+            color: *self.dice.pick(&TagColor::ALL[..3]),
+        }
+    }
+
+    fn tag_change(&mut self) -> TagChange {
+        let Tag { name, color } = self.tag();
+        let branch = TagBranch {
+            name,
+            color: (self.dice.roll(2) == 0).then_some(color),
+        };
+        match self.dice.roll(6) {
+            0 => TagChange::Remove(branch),
+            1 => TagChange::Rename {
+                branch,
+                to: self.tag().name,
+            },
+            _ => TagChange::Edits(
+                (0..1 + self.dice.roll(3))
+                    .map(|_| match self.dice.roll(4) {
+                        0 => TagEdit::Remove(self.tag()),
+                        1 => TagEdit::Recolor(self.tag(), *self.dice.pick(&TagColor::ALL[..3])),
+                        _ => TagEdit::Add(self.tag()),
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -458,7 +505,7 @@ impl Walk {
         replacing
             && before
                 .values()
-                .any(|node| matches!(node, Node::File(found) if found == text))
+                .any(|node| matches!(node, Node::File(found, _) if found == text))
     }
 }
 

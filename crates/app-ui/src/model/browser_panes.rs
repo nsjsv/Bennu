@@ -28,6 +28,8 @@ pub(crate) use entry_snapshot::{
 mod operation_targets;
 pub(crate) use operation_targets::{outermost_paths, OperationTargets};
 
+mod seen_places;
+pub(crate) use seen_places::SeenPlaces;
 mod selected_paths;
 pub(crate) use selected_paths::{
     SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark,

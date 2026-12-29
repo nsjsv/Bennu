@@ -9,15 +9,15 @@ use std::rc::Rc;
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use tondo_ui::{
-    container, fill, icon, list, row, see_through, space, strip, swap, text, Align, App, Edges,
-    Element, List, Selection, TextSize, TextSizes, Tone,
+    awaiting, container, fill, icon, list, row, see_through, space, strip, swap, text, Align, App,
+    Edges, Element, List, Selection, TextSize, TextSizes, Tone,
 };
 
 use super::entry_items::selection_shown;
 use super::files::{
     blank_double_clicked, bound_to_shortcut, chosen, dropped_into, drops_into_folders,
     entry_icon, files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press,
-    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
+    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer, WAITING_HINT_DELAY,
 };
 use super::menu::with_file_menu;
 use super::view::room_under_rail;
@@ -63,8 +63,11 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
                 opened,
                 active && focused == index,
             );
-            // 点了别的文件夹，这一栏换成它的：旧的盖在上面淡掉。
-            let list = swap(list.key(directory)).into();
+            // 点了别的文件夹，这一栏换成它的：旧的盖在上面淡掉。还没读到的先留着旧的，不空一下。
+            let list = match awaits_entries(browser, pane.id, directory) {
+                true => awaiting(list, WAITING_HINT_DELAY).into(),
+                false => swap(list.key(directory)).into(),
+            };
             // 第一栏左边有窗格留的空，后面的离分隔线也这么远：条纹、选中的底不贴着线。
             match index {
                 0 => list,
@@ -192,7 +195,9 @@ fn entry_list(
         },
     )
     .order(key, position);
-    let list = match browser.pane_tab(pane).lists_everything_in(directory) {
+    let tab = browser.pane_tab(pane);
+    let list = list.place(&tab.seen_places.column(directory));
+    let list = match tab.lists_everything_in(directory) {
         true => list.complete(),
         false => list,
     };
@@ -351,7 +356,18 @@ fn column_line(parts: Vec<Element<MainShell>>) -> Element<MainShell> {
         .into()
 }
 
-/// 没有条目的栏：进不去、空的；还在读时什么都不写。
+/// `directory` 那一栏还没读到，也没有正在传进来的。
+fn awaits_entries(browser: &FileBrowser, pane: BrowserPaneId, directory: &Path) -> bool {
+    let tab = browser.pane_tab(pane);
+    let reading = match tab.expanded_directories.get(directory) {
+        Some(expanded) => matches!(expanded.status, ExpandedDirectoryStatus::Loading),
+        // 第一栏：这个标签的文件夹。
+        None => tab.entries.is_empty() && tab.directory_collection_phase.is_discovering(),
+    };
+    reading && !browser.has_incoming(directory)
+}
+
+/// 没有条目的栏：进不去、空的、还在读。
 fn column_message(
     browser: &FileBrowser,
     pane: BrowserPaneId,
@@ -364,14 +380,13 @@ fn column_message(
         .map(|expanded| &expanded.status);
     let message = match status {
         Some(ExpandedDirectoryStatus::AccessDenied) => tr!("No permission to view this folder"),
-        Some(ExpandedDirectoryStatus::Loading) => String::new(),
-        Some(
-            ExpandedDirectoryStatus::Loaded
-            | ExpandedDirectoryStatus::Refreshing
-            | ExpandedDirectoryStatus::Error,
-        ) => empty_location(&tab.location).into_text(),
+        Some(ExpandedDirectoryStatus::Loading) => tr!("Reading the folder..."),
+        Some(ExpandedDirectoryStatus::Error) => tr!("Could not open this folder"),
+        Some(ExpandedDirectoryStatus::Loaded | ExpandedDirectoryStatus::Refreshing) => {
+            empty_location(&tab.location).into_text()
+        }
         // 第一栏：这个标签的文件夹。读完了才说空。
-        None if tab.directory_collection_phase.is_discovering() => String::new(),
+        None if tab.directory_collection_phase.is_discovering() => tr!("Reading the folder..."),
         None => empty_location(&tab.location).into_text(),
     };
     let line = container(text(message.clone()).tone(Tone::Muted))

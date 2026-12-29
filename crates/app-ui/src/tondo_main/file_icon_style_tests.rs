@@ -47,7 +47,8 @@ fn window(view_mode: BrowserViewMode) -> Window {
         .worker_threads(2)
         .enable_all()
         .build()
-        .expect("测试里建得起运行时");
+        .expect("测试里建得起运行时")
+        .into();
     Window::of(shell, view_mode, entries)
 }
 

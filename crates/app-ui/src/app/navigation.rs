@@ -219,6 +219,10 @@ impl FileBrowser {
                 tab.back_stack.push(previous);
                 tab.forward_stack.clear();
             }
+            // 新去的从头看；往上走是回到刚才来的地方，和后退一样停在那里。
+            if came_out_of.is_none() {
+                tab.seen_places.forget(&destination.key());
+            }
         }
         self.forget_search_interaction();
         self.arrive_at(destination);
@@ -301,6 +305,7 @@ impl FileBrowser {
                 tab.back_stack.push(previous);
                 tab.forward_stack.clear();
             }
+            tab.seen_places.forget(&BrowserLocation::Trash.key());
         }
         self.forget_search_interaction();
         self.arrive_at(BrowserLocation::Trash);

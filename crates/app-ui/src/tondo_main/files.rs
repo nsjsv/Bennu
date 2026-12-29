@@ -45,8 +45,8 @@ use crate::visible_entries::VisibleEntryStatusRow;
 const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
-/// 搜索的第一批结果多久没到才说在搜：比这快的从原来看着的直接换过去。
-const SEARCHING_HINT_DELAY: Duration = Duration::from_millis(500);
+/// 文件夹里的东西、搜索的第一批结果多久没到才说在读、在搜：比这快的从原来看着的直接换过去。
+pub(super) const WAITING_HINT_DELAY: Duration = Duration::from_millis(500);
 /// 改名框最宽多宽，再长就折行：最长的文件名（255 字节）也只折七行上下。
 const RENAME_WIDTH: f32 = 320.0;
 
@@ -63,18 +63,18 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         | BrowserViewMode::Icons
         | BrowserViewMode::Gallery => Some(tab.location.key()),
     };
-    let shown = match emptiness(&shell.browser, tab) {
-        // 第一批结果还没到：原来看着的（搜之前的文件夹、上一次的结果）先留着，不空一下。
-        Some(EmptyLocation::Waiting(hint)) => {
-            let waiting = column![progress_ring(None), text(hint).tone(Tone::Muted)]
-                .gap(12.0)
-                .align(Align::Center);
-            awaiting(centered(waiting), SEARCHING_HINT_DELAY)
-        }
-        Some(EmptyLocation::Message(_)) | None => {
+    let waiting = matches!(
+        emptiness(&shell.browser, tab),
+        Some(EmptyLocation::Waiting(_))
+    );
+    let area = location_area(shell, pane);
+    let shown = match place {
+        // 一项都还没到：原来看着的（上一个文件夹、搜之前的、上一次的结果）先留着，不空一下，到了直接换过去。底下已经是新的
+        // 地方，点得到、放得进、键盘也归它。
+        Some(_) if waiting && !failed => awaiting(area, WAITING_HINT_DELAY),
+        Some(_) | None => {
             let outer = tab.location.outer_keys().into_iter();
-            swap(location_area(shell, pane).key((place, failed)))
-                .nested(outer.map(|outer| (Some(outer), false)))
+            swap(area.key((place, failed))).nested(outer.map(|outer| (Some(outer), false)))
         }
     };
     let shown = match tab.location.search() {
@@ -92,11 +92,13 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
 /// 这个标签看着的地方一项都没有时写什么；读完了才算空，正在传进来的也算东西。
 fn emptiness(browser: &FileBrowser, tab: &BrowserTab) -> Option<EmptyLocation> {
     let is_empty = tab.entries.is_empty()
-        && !tab.directory_collection_phase.is_discovering()
         && (tab.location.directory())
             .or(tab.location.administrator_directory())
             .is_none_or(|folder| !browser.has_incoming(folder));
-    is_empty.then(|| empty_location(&tab.location))
+    is_empty.then(|| match tab.directory_collection_phase.is_discovering() {
+        true => EmptyLocation::Waiting(tr!("Reading the folder...")),
+        false => empty_location(&tab.location),
+    })
 }
 
 /// 现在这个位置的条目。空着时也是同一个列表，上面压一句为什么空着：点得着、有右键菜单、放得进文件，和有东西时一样。
@@ -114,10 +116,12 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
-        BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane),
-        BrowserViewMode::List => {
-            detail_list(browser, pane).slides_under(room_under_rail(shell, pane))
+        BrowserViewMode::Icons => {
+            super::icon_grid::icon_grid(browser, pane).place(&tab.seen_places.list(&tab.location))
         }
+        BrowserViewMode::List => detail_list(browser, pane)
+            .slides_under(room_under_rail(shell, pane))
+            .place(&tab.seen_places.list(&tab.location)),
         BrowserViewMode::Gallery => {
             super::gallery::film(browser, pane).slides_under(room_under_rail(shell, pane))
         }
@@ -147,7 +151,8 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         BrowserLocation::Search(_) | BrowserLocation::Network(_) => (None, None),
     };
     let note: Element<MainShell> = match emptiness(browser, tab) {
-        Some(empty) => empty_note(empty.into_text(), searching),
+        Some(EmptyLocation::Waiting(hint)) => waiting_note(hint),
+        Some(EmptyLocation::Message(message)) => empty_note(message, searching),
         None => space(0, 0).into(),
     };
     let shown = match tab.view_mode() {
@@ -159,6 +164,14 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         Some(target) => dropped_into(area, target).into(),
         None => area,
     }
+}
+
+/// 还没读到、没搜到时正中写的：转圈和一句话。
+fn waiting_note(hint: String) -> Element<MainShell> {
+    let waiting = column![progress_ring(None), text(hint.clone()).tone(Tone::Muted)]
+        .gap(12.0)
+        .align(Align::Center);
+    see_through(centered(waiting)).key(hint)
 }
 
 /// 一项都没有时正中写的：为什么空着；没搜到的给两个下一步。

@@ -200,3 +200,37 @@ fn the_trash_with_forty_thousand_files_in_it() {
     wait_until_done(&mut window, "从回收站里放回去了", 2, 0);
     assert_eq!(listed(&from), COUNT);
 }
+
+/// 手机一次选了十万张照片发来：确认弹窗开着时画一帧多久。
+#[test]
+#[ignore = "measures time"]
+fn asking_about_many_incoming_files_costs() {
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    let request = local_send::ReceiveEvent::IncomingRequest {
+        device: crate::app::transfer::tests::sample_device("phone"),
+        session_id: "s".to_owned(),
+        files: (0..100_000)
+            .map(|index| local_send::FileMetadata {
+                id: index.to_string(),
+                file_name: format!("IMG_{index:06}.jpg"),
+                size: 3_000_000,
+                file_type: None,
+                sha256: None,
+                preview: None,
+            })
+            .collect(),
+    };
+    let asked = Instant::now();
+    window.run(Message::Transfer(
+        crate::app::transfer::TransferMessage::ReceiveEvent(request),
+    ));
+    window.frame();
+    println!("弹出来 {:?}", asked.elapsed());
+    window.settle();
+    let drawn = Instant::now();
+    for _ in 0..20 {
+        window.change(|_| {});
+        window.frame();
+    }
+    println!("之后每一下 {:?}", drawn.elapsed() / 20);
+}

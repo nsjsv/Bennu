@@ -146,6 +146,7 @@ impl FileBrowser {
                 tab.back_stack.push(entry);
                 tab.forward_stack.clear();
             }
+            tab.seen_places.forget(&location.key());
         }
         self.arrive_at(location);
         let tab = self.tab_mut();

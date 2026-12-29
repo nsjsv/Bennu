@@ -52,6 +52,8 @@ mod scaling_tests;
 mod search_bar;
 mod search_rows;
 mod secrets;
+#[cfg(test)]
+mod seen_places_tests;
 mod shelf;
 mod shortcut_help;
 mod sidebar;

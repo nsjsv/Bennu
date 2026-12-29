@@ -13,7 +13,7 @@ use crate::commands::{
 };
 use crate::model::{
     BrowserLocation, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus, ImageViewports,
-    Message, NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
+    LocationKey, Message, NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
 };
 
 impl FileBrowser {
@@ -120,6 +120,11 @@ impl FileBrowser {
             return Task::none();
         }
         self.set_deepest_open_column_directory(Some(path.clone()));
+        let tab = self.tab_mut();
+        if !tab.expanded_directories.contains_key(&path) {
+            tab.seen_places
+                .forget(&LocationKey::Directory(path.clone()));
+        }
         let load = self.load_column(path);
         Task::batch([load, self.request_browser_session_save()])
     }

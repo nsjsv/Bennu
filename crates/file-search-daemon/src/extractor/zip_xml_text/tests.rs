@@ -69,13 +69,11 @@ fn extract(
     document_kind: ZippedXmlDocumentKind,
     max_output_bytes: u64,
 ) -> ExtractionStatus {
-    extract_zipped_xml_text(document_path, document_kind, max_output_bytes)
-        .expect("fixture extraction must not fail the crawl pipeline")
-        .status
+    extract_zipped_xml_text(document_path, document_kind, max_output_bytes).status
 }
 
 fn extracted_text(document_path: &Path, document_kind: ZippedXmlDocumentKind) -> String {
-    let outcome = extract_zipped_xml_text(document_path, document_kind, 4096).unwrap();
+    let outcome = extract_zipped_xml_text(document_path, document_kind, 4096);
     assert_eq!(outcome.status, ExtractionStatus::Indexed);
     outcome.text.expect("indexed text must be present")
 }
@@ -258,7 +256,7 @@ fn missing_zip_file_is_skipped_not_inaccessible() {
     fs::remove_file(&document_path).unwrap();
 
     let outcome =
-        extract_zipped_xml_text(&document_path, ZippedXmlDocumentKind::WordDocument, 4096).unwrap();
+        extract_zipped_xml_text(&document_path, ZippedXmlDocumentKind::WordDocument, 4096);
 
     assert!(matches!(
         outcome.status,

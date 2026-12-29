@@ -285,8 +285,7 @@ pub(crate) fn name_type_for(path: &Path, types: &MimeDatabase) -> NameType {
         .map_or(NameType::Unknown, |name| types.type_from_name(name))
 }
 
-/// 文件类型：名字能定就不读文件；否则读开头交给类型库。读不了时按名字猜，正文提取会再
-/// 碰到同样的错误并照常记下。
+/// 文件类型：名字能定就不读文件；否则读开头交给类型库。读不了时按名字猜；没权限的接着由流水线挑出来藏着。
 async fn content_type_for(path: &Path, size: u64, types: &MimeDatabase) -> Option<String> {
     let name_type = name_type_for(path, types);
     if let NameType::Known(mime) = name_type {

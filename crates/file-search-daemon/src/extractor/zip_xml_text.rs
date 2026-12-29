@@ -7,8 +7,6 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Decoder, Reader};
 use zip::ZipArchive;
 
-use crate::error::{SearchError, SearchResult};
-
 use super::{ExtractionOutcome, ExtractionStatus};
 
 /// 共享字符串表的条目数上限。字符串总字节数受输出预算约束，但空条目不占字节；
@@ -104,27 +102,21 @@ pub(crate) fn extract_zipped_xml_text(
     path: &Path,
     document_kind: ZippedXmlDocumentKind,
     max_output_bytes: u64,
-) -> SearchResult<ExtractionOutcome> {
+) -> ExtractionOutcome {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(source) => {
-            if source.kind() == std::io::ErrorKind::PermissionDenied {
-                return Err(SearchError::Inaccessible {
-                    path: path.to_path_buf(),
-                    source,
-                });
-            }
-            return Ok(ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
+            return ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
                 message: source.to_string(),
-            }));
+            });
         }
     };
     let mut archive = match ZipArchive::new(BufReader::new(file)) {
         Ok(archive) => archive,
         Err(source) => {
-            return Ok(ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
+            return ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
                 message: format!("not a readable office container: {source}"),
-            }))
+            })
         }
     };
 
@@ -147,9 +139,9 @@ pub(crate) fn extract_zipped_xml_text(
     };
     // 解压到上限时解析器看到的是读出错，这里统一改报太大。
     if budget.exhausted.get() {
-        return Ok(ExtractionOutcome::skipped(ExtractionStatus::TooLarge));
+        return ExtractionOutcome::skipped(ExtractionStatus::TooLarge);
     }
-    Ok(outcome)
+    outcome
 }
 
 /// 一份文档里所有条目共用的解压字节数。

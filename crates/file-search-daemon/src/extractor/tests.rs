@@ -9,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::SearchError;
 
-use super::text_reading::classify_text_read_error;
 use super::{
     extract_with_system_command, extract_with_system_command_cancelled, plan_content_extraction,
     CommandSpec, DurableContentStageState, ExtractionExecutionMode, ExtractionProcessLimits,
@@ -25,18 +24,6 @@ fn no_database() -> MimeDatabase {
 
 fn plan_mode(content_type: Option<&str>, len: u64) -> ExtractionExecutionMode {
     plan_content_extraction(content_type, len, 1024, true, &no_database()).execution_mode
-}
-
-#[test]
-fn permission_denied_text_read_is_inaccessible() {
-    let path = Path::new("/tmp/private.txt");
-    let error = classify_text_read_error(path, io::Error::from(io::ErrorKind::PermissionDenied))
-        .unwrap_err();
-
-    assert!(matches!(
-        error,
-        SearchError::Inaccessible { path: observed_path, .. } if observed_path == path
-    ));
 }
 
 #[test]

@@ -14,7 +14,6 @@ use tokio::io::AsyncReadExt;
 
 use super::markup_text::markup_text;
 use super::{ExtractionOutcome, ExtractionStatus};
-use crate::error::{SearchError, SearchResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextForm {
@@ -27,24 +26,24 @@ pub(super) async fn extract_text(
     path: &Path,
     max_output_bytes: u64,
     form: TextForm,
-) -> SearchResult<ExtractionOutcome> {
+) -> ExtractionOutcome {
     let file = match tokio::fs::File::open(path).await {
         Ok(file) => file,
-        Err(source) => return classify_text_read_error(path, source),
+        Err(source) => return read_failed(&source),
     };
     let mut bytes = Vec::new();
     let mut limited_file = file.take(max_output_bytes.saturating_add(1));
     let read_outcome = limited_file.read_to_end(&mut bytes).await;
     release_file_pages(limited_file.get_ref());
     if let Err(source) = read_outcome {
-        return classify_text_read_error(path, source);
+        return read_failed(&source);
     }
     let truncated = bytes.len() as u64 > max_output_bytes;
     if truncated {
         bytes.truncate(max_output_bytes as usize);
     }
     let Some(text) = decode_text(&bytes, truncated) else {
-        return Ok(ExtractionOutcome::skipped(ExtractionStatus::Unsupported));
+        return ExtractionOutcome::skipped(ExtractionStatus::Unsupported);
     };
     let mut text = match form {
         TextForm::Plain => text,
@@ -53,7 +52,7 @@ pub(super) async fn extract_text(
     // 转成 UTF-8 会变长（GBK 汉字 2 → 3 字节，单字节编码的高位字节 1 → 2～3 字节）；
     // 上限必须按存进索引的字节算，否则一个文件就能撑破写入线程的单批预算。
     text.truncate(text.floor_char_boundary(max_output_bytes as usize));
-    Ok(ExtractionOutcome::text(text))
+    ExtractionOutcome::text(text)
 }
 
 /// 字节转文字；是二进制时 None。`truncated` 表示只读了文件开头，结尾半个字要丢掉。
@@ -105,20 +104,10 @@ fn release_file_pages(file: &tokio::fs::File) {
     let _ = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
 }
 
-pub(super) fn classify_text_read_error(
-    path: &Path,
-    source: io::Error,
-) -> SearchResult<ExtractionOutcome> {
-    if source.kind() == io::ErrorKind::PermissionDenied {
-        Err(SearchError::Inaccessible {
-            path: path.to_path_buf(),
-            source,
-        })
-    } else {
-        Ok(ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
-            message: source.to_string(),
-        }))
-    }
+fn read_failed(source: &io::Error) -> ExtractionOutcome {
+    ExtractionOutcome::skipped(ExtractionStatus::ReadFailed {
+        message: source.to_string(),
+    })
 }
 
 #[cfg(test)]

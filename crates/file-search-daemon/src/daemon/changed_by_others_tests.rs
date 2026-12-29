@@ -162,13 +162,13 @@ fn change(dice: &mut Dice, folders: &[PathBuf], words: &mut Vec<String>) -> Stri
 }
 
 /// 读不了的先藏着，放开了才比得出来。整棵都看：收了权限又改了名的，按原来的名字找不到。
-fn open_up(folder: &Path) {
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
-    for entry in fs::read_dir(folder).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            open_up(&entry.path());
-        }
+fn open_up(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    if !path.is_dir() {
+        return;
+    }
+    for entry in fs::read_dir(path).unwrap() {
+        open_up(&entry.unwrap().path());
     }
 }
 

@@ -252,7 +252,7 @@ pub(crate) async fn execute_extraction_plan_cancelled(
 
     match &extraction_plan.execution_mode {
         ExtractionExecutionMode::TextInProcess { form } => {
-            extract_text(path, extraction_plan.max_output_bytes, *form).await
+            Ok(extract_text(path, extraction_plan.max_output_bytes, *form).await)
         }
         ExtractionExecutionMode::ZippedXmlTextInProcess { document_kind } => {
             // 与纯文本一致的进程内提取；输入文件已受 max_extract_bytes 上限保护，
@@ -261,7 +261,7 @@ pub(crate) async fn execute_extraction_plan_cancelled(
                 path,
                 *document_kind,
                 extraction_plan.max_output_bytes,
-            )?)
+            ))
         }
         ExtractionExecutionMode::IsolatedSubprocess { command, timeout } => {
             extract_with_system_command_cancelled(

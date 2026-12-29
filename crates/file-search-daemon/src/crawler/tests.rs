@@ -495,6 +495,40 @@ async fn permission_ctime_change_hides_and_recovers_an_unchanged_file() {
     assert_eq!(hits[0].path, path);
 }
 
+/// 读不了的时候进的索引：放开了内容没变也得去读。没有扩展名的（要读开头才知道是什么）、交给外面的工具读的都一样。
+#[tokio::test]
+async fn unreadable_files_of_every_kind_are_read_once_they_open() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let paths = ["notes", "notes.txt", "notes.docx", "notes.pdf"].map(|name| {
+        let path = content.path().join(name);
+        fs::write(&path, "permission needle").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+        path
+    });
+
+    let writer = writer_in(&db_dir);
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+    let reader = SearchDatabase::open_read_only(&db_dir.path().join("search.sqlite")).unwrap();
+    let hits = |terms: &str| {
+        reader
+            .search(&SearchQuery::global(1, terms), &QueryState::default())
+            .unwrap()
+            .hits
+            .len()
+    };
+    assert_eq!(hits("notes"), 0, "读不了的先藏着");
+
+    for path in &paths {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let recovered = indexer.rebuild_paths(paths.to_vec()).await.unwrap();
+    assert_eq!(recovered.content_reads, 4);
+    assert_eq!(hits("notes"), 4);
+    assert_eq!(hits("needle"), 2);
+}
+
 /// 文件夹有一阵子进不去（没权限、网盘断了）：里面的先藏着，进得去了逐个核对，没动过的直接露出来，不重读正文。
 #[tokio::test]
 async fn files_of_a_folder_that_opens_again_come_back_without_being_read() {

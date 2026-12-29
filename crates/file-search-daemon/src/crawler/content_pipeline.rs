@@ -10,7 +10,7 @@ use crate::database::{
     EntryStageProgress, FileSignature, IndexedEntryStageState, IndexedFile, KnownEntryState,
     ObservedFileMetadata, ScanFileMutation,
 };
-use crate::error::{SearchError, SearchResult};
+use crate::error::SearchResult;
 use crate::extractor::{
     execute_extraction_plan_cancelled, plan_content_extraction, DurableContentStageState,
     ExtractionExecutionMode, ExtractionPlan, ExtractionStatus,
@@ -18,7 +18,9 @@ use crate::extractor::{
 use crate::filesystem::{display_name, ensure_not_cancelled, file_time_ms};
 use crate::model::SearchFileKind;
 
-use super::{content_type_for, indexed_tags, observed_metadata, RebuildStats, SearchIndexer};
+use super::{
+    content_type_for, indexed_tags, name_type_for, observed_metadata, RebuildStats, SearchIndexer,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Stage1VisibleFields {
@@ -37,6 +39,8 @@ pub(super) struct ChangedFilePipelinePlan {
     pub(super) stage1_visible_fields: Stage1VisibleFields,
     pub(super) stage2_metadata_shape: Stage2MetadataShape,
     pub(super) stage3_content_plan: Stage3ContentPlan,
+    /// 认类型、读正文，有一样要打开它。
+    pub(super) opens_file: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,11 +161,14 @@ impl SearchIndexer {
         };
         let stage3_content_plan =
             self.plan_stage3_content(stage2_metadata_shape.mime_type.as_deref(), size, types);
+        let opens_file = extraction_plan_reads_content(&stage3_content_plan)
+            || !matches!(name_type_for(path, types), NameType::Known(_));
 
         ChangedFilePipelinePlan {
             stage1_visible_fields,
             stage2_metadata_shape,
             stage3_content_plan,
+            opens_file,
         }
     }
 
@@ -274,30 +281,30 @@ impl SearchIndexer {
         changed_file_pipeline: ChangedFilePipelinePlan,
         cancellation: &CancellationToken,
     ) -> SearchResult<ChangedFilePipelineOutcome> {
-        let stage3_content_outcome = match self
+        // 没权限的先挑出来：放给认类型、取正文的各自去碰，记下的是「认不出」「工具失败」，放开权限以后内容没变就
+        // 不会再来读。
+        if changed_file_pipeline.opens_file {
+            let denied = std::fs::File::open(path)
+                .err()
+                .filter(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+            if let Some(denied) = denied {
+                return Ok(ChangedFilePipelineOutcome::Inaccessible {
+                    scope: path.to_path_buf(),
+                    file: materialize_inaccessible_file(
+                        changed_file_pipeline.stage1_visible_fields,
+                        changed_file_pipeline.stage2_metadata_shape,
+                        denied.to_string(),
+                    ),
+                });
+            }
+        }
+        let stage3_content_outcome = self
             .execute_stage3_content_plan(
                 path,
                 &changed_file_pipeline.stage3_content_plan,
                 cancellation,
             )
-            .await
-        {
-            Ok(stage3_content_outcome) => stage3_content_outcome,
-            Err(SearchError::Inaccessible {
-                path: scope,
-                source,
-            }) => {
-                return Ok(ChangedFilePipelineOutcome::Inaccessible {
-                    scope,
-                    file: materialize_inaccessible_file(
-                        changed_file_pipeline.stage1_visible_fields,
-                        changed_file_pipeline.stage2_metadata_shape,
-                        source.to_string(),
-                    ),
-                })
-            }
-            Err(error) => return Err(error),
-        };
+            .await?;
 
         Ok(ChangedFilePipelineOutcome::Observable(
             materialize_indexed_file(

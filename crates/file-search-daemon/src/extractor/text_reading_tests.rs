@@ -109,7 +109,7 @@ async fn long_text_is_read_up_to_the_limit() {
     let path = directory.path().join("long.log");
     fs::write(&path, "first line\n".repeat(100)).unwrap();
 
-    let outcome = extract_text(&path, 20, TextForm::Plain).await.unwrap();
+    let outcome = extract_text(&path, 20, TextForm::Plain).await;
 
     assert_eq!(outcome.status, ExtractionStatus::Indexed);
     assert_eq!(outcome.text.as_deref(), Some("first line\nfirst lin"));
@@ -148,7 +148,7 @@ async fn text_that_grows_when_decoded_stays_within_the_limit() {
         let path = directory.path().join(name);
         fs::write(&path, encoded).unwrap();
 
-        let outcome = extract_text(&path, limit, form).await.unwrap();
+        let outcome = extract_text(&path, limit, form).await;
 
         let text = outcome.text.unwrap();
         assert!(text.len() as u64 <= limit, "{name}: {} bytes", text.len());
@@ -167,7 +167,7 @@ async fn markup_is_reduced_to_its_words() {
     let path = directory.path().join("page.html");
     fs::write(&path, "<h1>标题</h1><p>正文</p>").unwrap();
 
-    let outcome = extract_text(&path, 1024, TextForm::Markup).await.unwrap();
+    let outcome = extract_text(&path, 1024, TextForm::Markup).await;
 
     assert_eq!(outcome.text.as_deref(), Some("标题 正文"));
 }
@@ -178,7 +178,7 @@ async fn binary_content_with_a_text_name_is_not_indexed() {
     let path = directory.path().join("really-binary.txt");
     fs::write(&path, [0u8; 4096]).unwrap();
 
-    let outcome = extract_text(&path, 1024, TextForm::Plain).await.unwrap();
+    let outcome = extract_text(&path, 1024, TextForm::Plain).await;
 
     assert_eq!(outcome.status, ExtractionStatus::Unsupported);
     assert!(outcome.text.is_none());
@@ -190,9 +190,7 @@ async fn binary_that_decodes_into_characters_is_not_indexed() {
     let path = directory.path().join("sharedassets.resS");
     fs::write(&path, game_asset()).unwrap();
 
-    let outcome = extract_text(&path, 64 * 1024, TextForm::Plain)
-        .await
-        .unwrap();
+    let outcome = extract_text(&path, 64 * 1024, TextForm::Plain).await;
 
     assert_eq!(outcome.status, ExtractionStatus::Unsupported);
     assert!(outcome.text.is_none());
@@ -203,7 +201,7 @@ async fn a_missing_file_is_skipped_instead_of_aborting_the_crawl() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("gone.txt");
 
-    let outcome = extract_text(&path, 1024, TextForm::Plain).await.unwrap();
+    let outcome = extract_text(&path, 1024, TextForm::Plain).await;
 
     assert!(matches!(
         outcome.status,

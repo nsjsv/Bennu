@@ -528,6 +528,12 @@ impl<A: App> Pane<A> {
         }
     }
 
+    /// 给读屏软件的整棵树。菜单开着时按键归最里层的菜单（见 [`Pane::input`]），读屏软件的焦点也在那。
+    pub(super) fn readable(&self) -> accesskit::TreeUpdate {
+        let focus = self.tree.open_menu().or(self.focused);
+        self.tree.accessibility(&self.title, focus)
+    }
+
     /// 读屏软件要做的事：「按一下」交给那个控件，它不接就往上交（上面的知道是它第几个子控件那一支）；
     /// 「聚焦」给能拿焦点的。读屏软件手里的编号可能是已经删掉的节点，认不出就不做。
     pub(super) fn accessibility_action(

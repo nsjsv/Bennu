@@ -5279,6 +5279,7 @@ dependencies = [
 name = "tondo-ui"
 version = "0.7.0-rc.2"
 dependencies = [
+ "accesskit_consumer",
  "futures",
  "html5gum",
  "percent-encoding",

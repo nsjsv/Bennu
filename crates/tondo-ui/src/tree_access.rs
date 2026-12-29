@@ -49,7 +49,9 @@ impl<S: 'static> Tree<S> {
                     .find_map(|id| nodes.iter().find(|(node, _)| *node == id))
             })
             .map_or(WINDOW_NODE, |(id, node)| {
-                node.active_descendant().unwrap_or(*id)
+                // 光标那一项可以没露着（窗口窄得没有它的地方），没报出去的不能指。
+                let reported = |item: &accesskit::NodeId| nodes.iter().any(|(id, _)| id == item);
+                node.active_descendant().filter(reported).unwrap_or(*id)
             });
         let mut tree = TreeInfo::new(WINDOW_NODE);
         tree.toolkit_name = Some("Tondo".to_owned());

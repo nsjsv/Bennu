@@ -222,6 +222,28 @@ fn an_open_menu_reads_its_items_and_takes_the_focus() {
     );
 }
 
+/// 窗口窄得光标那一行没有地方了：没报出去的不能当焦点，读屏那边的库会崩。
+#[test]
+fn the_focus_never_points_at_a_row_that_does_not_show() {
+    let mut harness = Harness::new(Form::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let rows = harness.runtime.bounds_of::<crate::List<Form>>(MAIN_WINDOW)[0];
+    harness.click(f64::from(rows.x) + 20.0, f64::from(rows.y) + 10.0);
+    harness.settle();
+    let nodes = tree(&mut harness);
+    let (first, _) = find(&nodes, Role::ListBoxOption, "第 0 行");
+    assert_eq!(harness.runtime.accessibility_tree(MAIN_WINDOW).focus, first);
+    let size = tondo::Size {
+        width: 1,
+        height: HEIGHT,
+    };
+    harness.runtime.configure(MAIN_WINDOW, size, 1.0);
+    harness.resize(size.width, size.height);
+    harness.settle();
+    let update = harness.runtime.accessibility_tree(MAIN_WINDOW);
+    assert!(update.nodes.iter().any(|(id, _)| *id == update.focus));
+}
+
 #[test]
 fn a_new_tree_only_when_something_readable_changed() {
     let mut harness = Harness::new(Form::default(), WIDTH, HEIGHT);

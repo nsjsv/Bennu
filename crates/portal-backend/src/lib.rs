@@ -144,8 +144,19 @@ fn dispatch(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
                 Ok(event) => event,
                 Err(_) => unreachable!("桥事件独占所有权"),
             };
-            let BridgeEvent::Invocation(invocation) = bridge_event;
-            open_picker_window(daemon, invocation)
+            match bridge_event {
+                BridgeEvent::Invocation(invocation) => open_picker_window(daemon, invocation),
+                BridgeEvent::Withdrawn { request_path } => {
+                    let asked = (daemon.windows.iter())
+                        .find(|(_, session)| session.request_path() == request_path);
+                    // 收回的同时用户刚好选完，窗口已经关了。
+                    let Some((window, _)) = asked else {
+                        return Task::none();
+                    };
+                    let window = *window;
+                    crate::picker_windows::close_window(daemon, window)
+                }
+            }
         }
         Message::Session(window_id, session_message) => {
             apply_session_message(daemon, window_id, session_message)

@@ -2,6 +2,10 @@ use super::*;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
 
 fn session_with_title(title: Option<&str>) -> PickerSession {
+    session_asked_by("/req/test", title)
+}
+
+fn session_asked_by(request_path: &str, title: Option<&str>) -> PickerSession {
     let (reply, _receiver) = tokio::sync::oneshot::channel();
     let base = tempfile::tempdir().unwrap();
     PickerSession::new(
@@ -14,7 +18,7 @@ fn session_with_title(title: Option<&str>) -> PickerSession {
             start_folder: None,
             choices: Vec::new(),
         },
-        "/req/test".to_string(),
+        request_path.to_string(),
         base.keep(),
         crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
@@ -111,4 +115,35 @@ fn an_idle_chooser_does_not_follow_the_system_icons() {
     let window = window::Id::unique();
     daemon.windows.insert(window, session_with_title(None));
     assert!(daemon.icon_theme_in_use().is_some());
+}
+
+/// 两个程序各要一个：一个不要了，只关它的那个窗口。
+#[tokio::test]
+async fn a_request_taken_back_closes_only_its_own_window() {
+    use futures::StreamExt;
+    let mut daemon = test_daemon();
+    let [mine, other] = ["/req/mine", "/req/other"].map(|path| {
+        let window = window::Id::unique();
+        (daemon.windows).insert(window, session_asked_by(path, None));
+        window
+    });
+    let withdrawn = |path: &str| {
+        let request_path = path.to_owned();
+        Message::Bridge(std::sync::Arc::new(BridgeEvent::Withdrawn { request_path }))
+    };
+    let task = update(&mut daemon, withdrawn("/req/mine"));
+    let asked: Vec<_> = task.into_stream().expect("有事要做").collect().await;
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [task::Action::Request(task::PortalRequest::Window {
+                window,
+                action: task::WindowAction::Close,
+            })] if *window == mine
+        ),
+        "关的是它自己的那个"
+    );
+    drop(update(&mut daemon, Message::WindowClosed(mine)));
+    assert!(daemon.windows.keys().eq([&other]));
+    assert_eq!(update(&mut daemon, withdrawn("/req/mine")).units(), 0);
 }

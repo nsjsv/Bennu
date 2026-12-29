@@ -1,12 +1,13 @@
 //! `org.freedesktop.impl.portal.FileChooser` 后端接口（xdg-desktop-portal
-//! 1.22 同步式协议）：portal 预创建 Request 对象并把路径作为 `handle`
-//! 传入；后端阻塞至用户操作完成，直接返回 `(response, results)`。
+//! 1.22 同步式协议）：portal 把请求的对象路径作为 `handle` 传入，后端在那里放一个 [`PickerRequestObject`]，阻塞至用户
+//! 操作完成，直接返回 `(response, results)`。
 
 use std::collections::HashMap;
 
 use tokio::sync::{mpsc, oneshot};
 use tondo::Parent;
 use zbus::fdo;
+use zbus::object_server::{ObjectServer, SignalEmitter};
 use zbus::zvariant::{ObjectPath, Value};
 
 use crate::picker_request::{FilePattern, FilterRule, PickerKind, PickerRequestSpec};
@@ -29,7 +30,7 @@ pub(crate) enum PickerResolution {
 
 /// 一次待处理的选取请求（D-Bus → UI）。
 pub(crate) struct PickerInvocation {
-    /// portal 预创建的 Request 对象路径，同时充当窗口的唯一标识。
+    /// 请求的对象路径，同时充当窗口的唯一标识。
     pub(crate) request_path: String,
     pub(crate) spec: PickerRequestSpec,
     /// 调用方的窗口（`parent_window`）：选择窗挂在它下面；没给、认不出就是独立窗口。
@@ -40,6 +41,40 @@ pub(crate) struct PickerInvocation {
 /// D-Bus 事件到 UI 的通道消息。
 pub(crate) enum BridgeEvent {
     Invocation(PickerInvocation),
+    /// 别的程序不要了（它自己关了、取消了）：这个请求的窗口跟着关。
+    Withdrawn {
+        request_path: String,
+    },
+}
+
+/// 等着用户选的时候放在 `handle` 上的请求对象：别的程序不要了，前端叫它 `Close`。
+struct PickerRequestObject {
+    request_path: String,
+    bridge: mpsc::Sender<BridgeEvent>,
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Request")]
+impl PickerRequestObject {
+    async fn close(&self) -> fdo::Result<()> {
+        let request_path = self.request_path.clone();
+        send_to_window(&self.bridge, BridgeEvent::Withdrawn { request_path }).await
+    }
+
+    /// 放好了、可以叫 `Close` 了：前端等到这一声再转告，收回得再快也不会叫空。
+    #[zbus(signal)]
+    async fn created(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(property(emits_changed_signal = "const"))]
+    fn version(&self) -> u32 {
+        2
+    }
+}
+
+async fn send_to_window(bridge: &mpsc::Sender<BridgeEvent>, event: BridgeEvent) -> fdo::Result<()> {
+    bridge
+        .send(event)
+        .await
+        .map_err(|_| fdo::Error::Failed("the file chooser window is unavailable".to_string()))
 }
 
 /// 请求里的 `parent_window`：`wayland:<导出的句柄>`、`x11:<十六进制 XID>`。空的（调用方没有窗口，或在沙箱外拿不到）、
@@ -81,6 +116,7 @@ impl FileChooserInterface {
         title: &str,
         options: &HashMap<String, Value<'_>>,
         kind_seed: PickerKind,
+        server: &ObjectServer,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let (reply_sender, reply_receiver) = oneshot::channel();
         let invocation = PickerInvocation {
@@ -90,14 +126,19 @@ impl FileChooserInterface {
             reply: reply_sender,
         };
 
-        self.bridge
-            .send(BridgeEvent::Invocation(invocation))
-            .await
-            .map_err(|_| {
-                fdo::Error::Failed("the file chooser window is unavailable".to_string())
-            })?;
+        // 先交给窗口再放请求对象：收回的那一声总在开窗之后到。
+        send_to_window(&self.bridge, BridgeEvent::Invocation(invocation)).await?;
+        let request = PickerRequestObject {
+            request_path: handle.to_string(),
+            bridge: self.bridge.clone(),
+        };
+        server.at(handle, request).await?;
+        let exported = server.interface::<_, PickerRequestObject>(handle).await?;
+        PickerRequestObject::created(exported.signal_emitter()).await?;
+        let resolution = reply_receiver.await;
+        server.remove::<PickerRequestObject, _>(handle).await?;
 
-        match reply_receiver.await {
+        match resolution {
             Ok(PickerResolution::Confirmed(payload)) => {
                 Ok((RESPONSE_SUCCESS, response_results(&payload)))
             }
@@ -117,12 +158,13 @@ impl FileChooserInterface {
         parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let kind_seed = PickerKind::OpenFile {
             multiple: false,
             directory: false,
         };
-        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed, server)
             .await
     }
 
@@ -135,9 +177,10 @@ impl FileChooserInterface {
         parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let kind_seed = PickerKind::SaveFile { default_name: None };
-        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed, server)
             .await
     }
 
@@ -150,11 +193,12 @@ impl FileChooserInterface {
         parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let kind_seed = PickerKind::SaveFiles {
             default_names: Vec::new(),
         };
-        self.begin_invocation(&handle, parent_window, title, &options, kind_seed)
+        self.begin_invocation(&handle, parent_window, title, &options, kind_seed, server)
             .await
     }
 }
@@ -214,6 +258,10 @@ pub(crate) fn path_to_file_uri(path: &std::path::Path) -> Option<String> {
         .ok()
         .map(|url| url.to_string())
 }
+
+#[cfg(test)]
+#[path = "dbus_file_chooser_bus_tests.rs"]
+mod bus_tests;
 
 #[cfg(test)]
 mod tests {

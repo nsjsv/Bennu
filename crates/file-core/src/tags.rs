@@ -480,8 +480,9 @@ fn rewrite_file_tags(
     if names_after != names_value(&before, &foreign) {
         write_attribute(path, TAGS_ATTRIBUTE, names_after.as_deref())?;
     }
+    // 和存着的原文比：别的程序去掉了名字，颜色还留在那里，不清掉的话同名的加回来又是那个颜色。
     let colors_after = colors_value(&after);
-    if colors_after != colors_value(&before) {
+    if colors_after != read_attribute(path, TAG_COLORS_ATTRIBUTE)? {
         write_attribute(path, TAG_COLORS_ATTRIBUTE, colors_after.as_deref())?;
     }
     Ok(Some(FileTagChange {

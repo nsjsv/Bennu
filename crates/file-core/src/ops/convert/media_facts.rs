@@ -58,8 +58,8 @@ fn read_facts(listing: &str) -> MediaFacts {
     let size = |name| field(name).and_then(|value| value.parse::<u32>().ok());
     let duration = field("duration")
         .and_then(|value| value.parse::<f64>().ok())
-        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-        .map(Duration::from_secs_f64);
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .filter(|duration| !duration.is_zero());
     let picture = size("width").zip(size("height")).map(|(width, height)| {
         let tag = |name| field(name).filter(|value| !matches!(*value, "unknown" | "reserved"));
         let transfer = tag("color_transfer");

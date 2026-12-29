@@ -1,4 +1,4 @@
-//! 文件夹里每个条目的 git 状态。用系统的 `git`：用户自己的配置（fsmonitor、safe.directory）照样生效，
+//! 文件夹里每个条目的 git 状态。用系统的 `git`：用户自己的配置（忽略规则、safe.directory）照样生效，
 //! 不常驻、不占内存；不在仓库里时只往上找 `.git`，不起进程。
 
 use std::collections::HashMap;

@@ -116,7 +116,7 @@ impl Iterator for EntryNameCandidates {
     }
 }
 
-/// 主名（`report.pdf` → `report`）：重命名时先选中的那一段，和派生名、编号同一条拆法。
+/// 主名（`report.pdf` → `report`）：重命名时先选中的那一段，和派生名、编号同一条拆法。`name` 是一个名字，不能是路径。
 pub fn entry_stem(name: &str, kind: EntryNameKind) -> &str {
     let (stem, _) = split_entry_name(OsStr::new(name), kind);
     // 主名是名字开头的一段，在点（单字节）前断开，切在字符边界上。

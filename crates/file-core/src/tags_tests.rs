@@ -166,6 +166,18 @@ fn removing_needs_the_same_color_and_gray_tags_store_no_color() {
     assert_eq!(raw_colors(&path), None);
 }
 
+/// 别的程序只去掉名字，颜色那一行还留着：之后再加上同名灰色的，不会变回原来的颜色。
+#[test]
+fn a_color_left_behind_by_another_program_does_not_come_back() {
+    for names in [&b""[..], b"home"] {
+        let (_directory, path) = file_with(names, Some("work\tred"));
+
+        change(&path, &[TagEdit::Add(gray("work"))]);
+
+        assert!(read_tags(&path).unwrap().contains(&gray("work")));
+    }
+}
+
 /// 只在一部分文件上的标签换颜色：带着的换，没带的不多出来，同名别的颜色不动。
 #[test]
 fn recoloring_changes_only_files_that_carry_that_tag() {

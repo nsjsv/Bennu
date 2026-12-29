@@ -710,3 +710,52 @@ fn a_password_input_shows_dots_and_keeps_the_secret_in() {
     harness.settle();
     assert_eq!(harness.runtime.app().0, "pß");
 }
+
+/// 一个有时候点不了的开关。
+struct Lockable {
+    unlocked: bool,
+}
+
+impl App for Lockable {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let toggle = switch("切换文件时关闭", true);
+        let toggle = match self.unlocked {
+            true => toggle.on_toggle(|_: &mut Lockable, _| {}),
+            false => toggle,
+        };
+        column![toggle].into()
+    }
+}
+
+/// 开关变得能点、不能点时淡过去，不跳；一开始就点不了的直接是淡的。
+#[test]
+fn a_switch_fades_between_locked_and_unlocked() {
+    let mut harness = Harness::new(Lockable { unlocked: false }, 200, 60);
+    // 开着的开关，圆钮在右头：轨道左头是强调色，蓝的那一份最看得出淡没淡。
+    let blue = |harness: &Harness<Lockable>| {
+        let bounds = harness.bounds_at(100.0, 20.0);
+        let [_, _, blue, _] = harness.pixel(bounds.right() - 38, bounds.y + bounds.height / 2);
+        blue
+    };
+    harness.frame();
+    let locked = blue(&harness);
+    harness.settle();
+    assert_eq!(blue(&harness), locked, "一开始就点不了：第一帧就是淡的");
+
+    let mut seen = Vec::new();
+    for unlocked in [true, false] {
+        harness.change(|app| app.unlocked = unlocked);
+        let from = blue(&harness);
+        harness.frames(4);
+        let halfway = blue(&harness);
+        harness.settle();
+        let to = blue(&harness);
+        assert!(
+            halfway > from.min(to) && halfway < from.max(to),
+            "{from} → {halfway} → {to}"
+        );
+        seen.push(to);
+    }
+    assert!(seen[0] > locked);
+    assert_eq!(seen[1], locked);
+}

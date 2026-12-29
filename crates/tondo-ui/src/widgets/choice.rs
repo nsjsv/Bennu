@@ -27,6 +27,8 @@ const HALO: f32 = 17.0;
 const CHECKBOX_HALO: f32 = 7.0;
 /// 打勾时勾选框的底块从多小长出来：从 1 减去这么多开始，冲过头约这么多的一成。
 const CHECK_POP: f32 = 0.4;
+/// 点不了的淡到几成。
+const LOCKED: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -86,6 +88,9 @@ pub struct Choice<S: 'static> {
     /// 开关圆钮的左右两头（按 `motion` 的单位，圆钮直径和走的距离差不多长）：滑的时候拉长，到了晃一下。
     knob: JellySpan,
     painted_knob: (i32, i32),
+    /// 0 是点不了（没给动作）、1 是能点：点不了的整个淡下去，变的时候淡过去。
+    unlocked: Spring,
+    painted_unlocked: i32,
 }
 
 fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<S> {
@@ -102,6 +107,8 @@ fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<
         painted_motion: quantize(start),
         knob: JellySpan::new(start, start),
         painted_knob: (quantize(start), quantize(start)),
+        unlocked: Spring::new(0.0, SpringParams::FADE),
+        painted_unlocked: quantize(0.0),
     }
 }
 
@@ -137,6 +144,8 @@ impl<S: 'static> Choice<S> {
     /// 换状态时做什么，参数是新状态。不给就是不能点。
     pub fn on_toggle(mut self, action: impl Fn(&mut S, bool) + 'static) -> Self {
         self.action = Some(Rc::new(action));
+        self.unlocked = Spring::new(1.0, SpringParams::FADE);
+        self.painted_unlocked = quantize(1.0);
         self
     }
 
@@ -406,7 +415,9 @@ impl<S: 'static> Widget<S> for Choice<S> {
             change |= Change::ANIMATE;
         }
         if self.action.is_some() != incoming.action.is_some() {
-            change |= Change::PAINT;
+            let target = f64::from(u8::from(incoming.action.is_some()));
+            self.unlocked.set_target(target);
+            change |= Change::ANIMATE;
         }
         self.label = incoming.label;
         self.on = incoming.on;
@@ -479,11 +490,8 @@ impl<S: 'static> Widget<S> for Choice<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        // 点不了的（没给动作）整个淡下去：还看得出开着关着，又一眼看出改不了。
-        let opacity = match self.action {
-            Some(_) => 1.0,
-            None => 0.4,
-        };
+        // 点不了的整个淡下去：还看得出开着关着，又一眼看出改不了。
+        let opacity = LOCKED + (1.0 - LOCKED) * self.painted_unlocked as f32 / 4096.0;
         painter.faded(cx.bounds, opacity, |painter| match self.kind {
             Kind::Switch => self.paint_switch(painter, cx),
             Kind::Checkbox => self.paint_checkbox(painter, cx),
@@ -570,13 +578,29 @@ impl<S: 'static> Widget<S> for Choice<S> {
         let pressed = self.pressable.animate(seconds);
         self.motion.step(seconds);
         self.knob.step(seconds);
-        let look = (quantize(self.motion.value()), self.knob.look());
-        let change =
-            pressed.change | Change::paint_if(&(self.painted_motion, self.painted_knob), &look);
-        (self.painted_motion, self.painted_knob) = look;
+        self.unlocked.step(seconds);
+        let look = (
+            quantize(self.motion.value()),
+            self.knob.look(),
+            quantize(self.unlocked.value()),
+        );
+        let painted = (
+            self.painted_motion,
+            self.painted_knob,
+            self.painted_unlocked,
+        );
+        let change = pressed.change | Change::paint_if(&painted, &look);
+        (
+            self.painted_motion,
+            self.painted_knob,
+            self.painted_unlocked,
+        ) = look;
         Animation {
             change,
-            running: pressed.running || !self.motion.is_settled() || !self.knob.is_settled(),
+            running: pressed.running
+                || !self.motion.is_settled()
+                || !self.knob.is_settled()
+                || !self.unlocked.is_settled(),
             ..Animation::IDLE
         }
     }

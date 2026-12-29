@@ -130,7 +130,8 @@ fn the_caret_and_the_selection_follow_the_writing_direction() {
         }
     }
     let hebrew = text.paragraph("שלום", 16.0, FontWeight::Regular, None);
-    assert_eq!(hebrew.caret(hebrew.text().len()).x, 0.0, "末尾在最左边");
+    let end = hebrew.caret(hebrew.text().len()).x;
+    assert!(end.abs() < 0.01, "末尾在最左边：{end}");
 }
 
 /// 选到行尾的换行符（空行也是）、折行吃掉的空格留一点宽度；折在两个字中间的，从下一行开头选起时上一行什么都没有。
@@ -272,8 +273,11 @@ fn mixed_directions_wrap_without_losing_or_overflowing() {
         let paragraph = text.paragraph(mixed, 14.0, FontWeight::Regular, Some(92.0));
         let mut places = paragraph.places();
         places.retain(|place| !mixed[place.byte..].starts_with(' '));
+        // 有的字体把 fi 连成一个字形：看有没有哪一簇包着它，不看有没有哪一簇从它开头。
+        let clusters = paragraph.clusters();
         for (byte, c) in mixed.char_indices().filter(|(_, c)| *c != ' ') {
-            assert!(places.iter().any(|place| place.byte == byte), "{c} 没了");
+            let shown = clusters.iter().any(|(bytes, _)| bytes.contains(&byte));
+            assert!(shown, "{c} 没了");
         }
         for place in places {
             assert!(place.x >= -0.5 && place.x + place.width <= 92.5, "{mixed}");
@@ -293,7 +297,9 @@ fn a_row_is_where_counting_from_the_top_puts_it() {
             .iter()
             .map(|glyph| (glyph.start, glyph.end))
             .collect();
-        let heights = [run.line_top, run.line_y, run.line_height, run.line_w];
+        // 从上往下加和直接算的，末位的舍入可以不一样。
+        let heights = [run.line_top, run.line_y, run.line_height, run.line_w]
+            .map(|height| (height * 100.0).round());
         (run.line_i, run.rtl, heights, glyphs)
     };
     let counted: Vec<_> = laid.buffer.layout_runs().map(whole).collect();

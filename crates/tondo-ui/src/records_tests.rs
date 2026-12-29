@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use tondo::{Application, Axis, InputEvent, Rect, ScrollDelta, MAIN_WINDOW};
+use tondo::{
+    Application, Axis, InputEvent, Key, KeyInput, Modifiers, Rect, ScrollDelta, MAIN_WINDOW,
+};
 
 use super::harness::Harness;
 use crate::{records, App, Element, Records, WindowId};
@@ -103,6 +105,44 @@ fn the_header_stays_while_the_rows_scroll_and_goes_along_sideways() {
     scroll(&mut harness, Axis::Horizontal, 1000.0);
     let last = area_of(&mut harness, "100:19").expect("滚到头看得见最后一格");
     assert!(last.right() <= WIDTH as i32 && last.bottom() <= HEIGHT as i32);
+}
+
+/// 按一下，返回表头下面露着的头一格。
+fn press(harness: &mut Harness<Sheet>, key: Key) -> String {
+    harness.send(InputEvent::Key(KeyInput {
+        key,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+    let mut shown = cells(harness).into_iter().map(|(words, _)| words);
+    shown
+        .find(|words| !words.starts_with("0:"))
+        .expect("总有一行露着")
+}
+
+/// 点了表以后键盘归它：方向键挪一行、一点，翻页键一次一屏，Home、End 到头。
+#[test]
+fn the_keys_move_through_the_sheet_once_it_is_clicked() {
+    let mut harness = opened(&grid(100, 20));
+    assert_eq!(press(&mut harness, Key::Down), "1:0", "没点它以前不归它");
+
+    harness.click(40.0, 100.0);
+    assert_eq!(press(&mut harness, Key::Down), "2:0");
+    assert_eq!(press(&mut harness, Key::Up), "1:0");
+    let paged = press(&mut harness, Key::PageDown);
+    let row: usize = paged.split(':').next().unwrap().parse().unwrap();
+    assert!((3..8).contains(&row), "一屏五行多，翻过去还接得上：{paged}");
+    assert_eq!(press(&mut harness, Key::PageUp), "1:0");
+    press(&mut harness, Key::End);
+    assert!(area_of(&mut harness, "100:0").is_some(), "到了最后一行");
+    assert_eq!(press(&mut harness, Key::Home), "1:0");
+
+    let before = area_of(&mut harness, "0:1").expect("表头").x;
+    press(&mut harness, Key::Right);
+    assert!(area_of(&mut harness, "0:1").expect("还露着").x < before);
+    press(&mut harness, Key::Left);
+    assert_eq!(area_of(&mut harness, "0:1").expect("表头").x, before);
 }
 
 #[test]

@@ -598,7 +598,7 @@ fn rendered_keys<H: PreviewHost>(content: impl Into<Element<H>>, bar_open: bool)
 
 /// CSV、TSV 渲染成表；只读了前面一部分时下面一行说明。
 fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
-    let mut parts = vec![tondo_ui::records(Arc::clone(&table.records))];
+    let mut parts = vec![tondo_ui::records(Arc::clone(&table.records)).keyboard_target()];
     if table.truncated {
         parts.push(caption(tr!(
             "Only the first %1 rows are shown.",

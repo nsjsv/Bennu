@@ -435,6 +435,13 @@ impl Scroller {
         self.offset.set_target(wanted);
     }
 
+    /// 从正要去的地方再走 `distance`（逻辑像素），滑过去：滚轮一格、方向键一下。
+    pub(crate) fn step(&mut self, distance: f64) {
+        self.inertia = None;
+        let wanted = self.offset.target() + distance;
+        self.offset.set_target(wanted.clamp(0.0, self.max_offset));
+    }
+
     /// 翻页键翻一屏（留一点上一屏的，接得上），Home、End 到头。返回是不是这几个键。
     pub(crate) fn page(&mut self, key: Key) -> bool {
         let page = self.viewport * PAGE_SHARE;
@@ -523,11 +530,7 @@ impl Scroller {
     fn scroll(&mut self, delta: ScrollDelta, step: f64, now: Instant) {
         let max = self.max_offset;
         match delta {
-            ScrollDelta::Steps(steps) => {
-                self.inertia = None;
-                self.offset
-                    .set_target((self.offset.target() + steps * step).clamp(0.0, max));
-            }
+            ScrollDelta::Steps(steps) => self.step(steps * step),
             ScrollDelta::Pixels(pixels) => {
                 let distance = pixels / f64::from(self.scale);
                 self.inertia = None;

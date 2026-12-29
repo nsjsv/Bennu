@@ -463,6 +463,19 @@ fn a_csv_file_is_shown_as_a_table() {
         panel.find("Only the first").is_none(),
         "读全了不说只显示前几行"
     );
+    // 点进表里拿到焦点，外面那层的键才收得到。
+    panel.click((name_x, row_y));
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    panel.key(Key::Other, Some("f"), ctrl);
+    assert!(matches!(
+        panel.runtime.app().sent[..],
+        [PreviewMessage::TextViewer(TextViewerEvent::Find(
+            FindEvent::OpenSearch { seed: None }
+        ))]
+    ));
 }
 
 fn archive_entry(

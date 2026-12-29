@@ -8,7 +8,7 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    context_menu, list, menu_item, row, text, App, Element, Selection, WindowId, MAIN_WINDOW,
+    context_menu, list, menu_item, row, swap, text, App, Element, Selection, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 400;
@@ -399,4 +399,47 @@ fn keyboard_asked_for_after_background_work_goes_to_the_marked_widget() {
     harness.send(down());
     harness.settle();
     assert_eq!(harness.runtime.app().cursor.cursor(), Some(0));
+}
+
+/// 换内容的同时要键盘：新的一页排版时才生出来，生出来以后归它，不是要的那一刻没有就算了；换走的那一页也不算。
+#[test]
+fn keyboard_asked_for_while_the_page_changes_goes_to_the_new_page() {
+    #[derive(Default)]
+    struct Preview {
+        page: usize,
+        wants: bool,
+        cursors: [Selection; 2],
+    }
+    impl App for Preview {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let page = self.page;
+            let rows: Element<Self> = list(5, ROW as f32, |_: &Preview, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .selection(self.cursors[page].clone())
+            .on_select(move |app: &mut Preview, cursor| app.cursors[page] = cursor)
+            .into();
+            swap(rows.keyboard_target().key(page)).into()
+        }
+
+        fn take_keyboard(&mut self, _window: WindowId) -> bool {
+            std::mem::take(&mut self.wants)
+        }
+    }
+    let mut harness = Harness::new(Preview::default(), WIDTH, HEIGHT);
+    harness.settle();
+    for (page, cursors) in [(1, [None, Some(0)]), (0, [Some(0), Some(0)])] {
+        harness.change(|app| (app.page, app.wants) = (page, true));
+        let mut requests = tondo::WindowRequests::default();
+        harness.runtime.window_requests(MAIN_WINDOW, &mut requests);
+        harness.settle();
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Down,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+        let app = harness.runtime.app();
+        assert_eq!([0, 1].map(|page| app.cursors[page].cursor()), cursors);
+    }
 }

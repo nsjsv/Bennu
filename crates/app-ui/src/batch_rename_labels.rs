@@ -16,10 +16,7 @@ pub(crate) fn rule_summary(rule: &BatchRenameRule) -> String {
         BatchRenameRuleParams::Slice(_) => label,
         BatchRenameRuleParams::Remove(params) => format!("{label}: {}", params.text),
         BatchRenameRuleParams::Case(params) => format!("{label}: {}", params.label()),
-        BatchRenameRuleParams::Sequence(params) => {
-            let padding = params.padding_input.trim().parse::<usize>().unwrap_or(2);
-            format!("{label}: {}{:0padding$}+", params.prefix, 1)
-        }
+        BatchRenameRuleParams::Sequence(params) => format!("{label}: {}+", params.numbered(0)),
         BatchRenameRuleParams::Random(params) => format!("{label}: {}", params.mode.label()),
         BatchRenameRuleParams::Extension(params) => {
             format!("{label}: {}", params.mode.label())

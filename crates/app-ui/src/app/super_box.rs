@@ -340,7 +340,6 @@ impl FileBrowser {
                 .as_ref()
                 .is_some_and(|directory| self.entry_for_path(&directory.join(name)).is_some())
         };
-        let selected = self.selected_paths_for_operation();
         let devices: Vec<SendTarget> = self
             .send_targets()
             .into_iter()
@@ -354,7 +353,7 @@ impl FileBrowser {
             home: &self.home_dir,
             cannot_create,
             taken: &taken,
-            selected: &selected,
+            selected: self.operation_targets(),
             devices: &devices,
         })
     }

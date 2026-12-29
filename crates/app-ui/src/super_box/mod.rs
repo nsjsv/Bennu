@@ -35,7 +35,7 @@ pub(crate) const MOST_PICKED: usize = 1000;
 pub(crate) use shell::shell_invocation;
 pub(crate) use targets::NewEntry;
 
-use crate::model::InputHistory;
+use crate::model::{InputHistory, OperationTargets};
 use crate::terminal_panel::session::SessionId;
 
 pub(crate) type SuperBoxHistory = InputHistory<100>;
@@ -50,7 +50,7 @@ pub(crate) struct BoxContext<'a> {
     /// 当前文件夹里是不是已经有这个名字（按已经列出的条目回答）。
     pub(crate) taken: &'a dyn Fn(&str) -> bool,
     /// 主窗口里选中的项（改名、发送用）。
-    pub(crate) selected: &'a [PathBuf],
+    pub(crate) selected: OperationTargets,
     /// 现在能发的设备（`@`）。
     pub(crate) devices: &'a [SendTarget],
 }
@@ -656,8 +656,8 @@ impl SuperBox {
     /// 没有再看候选。
     fn compute_suggestion(&self, context: &BoxContext<'_>) -> Option<String> {
         // 改名一项时：它现在的名字（→ 接受了再改）。
-        if let (BoxMode::Rename, [only]) = (self.mode, context.selected) {
-            let name = only.file_name()?.to_str()?;
+        if self.mode == BoxMode::Rename && context.selected.len() == 1 {
+            let name = context.selected.get(0)?.name().to_str()?;
             return name
                 .strip_prefix(self.input.as_str())
                 .filter(|rest| !rest.is_empty())

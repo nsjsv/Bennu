@@ -12,7 +12,7 @@ use tondo_ui::{
     TextSize, Tone,
 };
 
-use super::dialogs::actions;
+use super::dialogs::{actions, error};
 use super::MainShell;
 use crate::batch_rename_labels::{diff_name_display, rule_summary, PREVIEW_NAME_MAX_CHARS};
 use crate::formatting::format_middle_ellipsized_text;
@@ -60,7 +60,7 @@ pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Eleme
     asked.extend(
         state
             .selected_rule()
-            .map(|rule| rule_editor(rule).key("规则")),
+            .map(|rule| rule_editor(rule, state.rule_trouble(rule.id)).key("规则")),
     );
     let mut apply = button(tr!("Apply")).primary();
     if state.can_apply() {
@@ -107,7 +107,7 @@ fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
                 .draft
                 .rules
                 .iter()
-                .map(|rule| rule_row(shell, rule, state.selected_rule == Some(rule.id)))
+                .map(|rule| rule_row(shell, state, rule))
                 .collect(),
         )
         .gap(2.0)
@@ -124,13 +124,20 @@ fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
     .into()
 }
 
-/// 规则一行：拖的把手、算不算它、概要（点了在下面改它）、删掉。点开的那条垫一层强调色的淡底，勾掉的淡下去。
-fn rule_row(shell: &MainShell, rule: &BatchRenameRule, selected: bool) -> Element<MainShell> {
+/// 规则一行：拖的把手、算不算它、概要（点了在下面改它）、删掉。点开的那条垫一层强调色的淡底，勾掉的淡下去，写错了的
+/// 标红。
+fn rule_row(
+    shell: &MainShell,
+    state: &BatchRenameState,
+    rule: &BatchRenameRule,
+) -> Element<MainShell> {
     let id = rule.id;
-    let tone = match (rule.enabled, selected) {
-        (false, _) => Tone::Faint,
-        (true, true) => Tone::OnAccentSoft,
-        (true, false) => Tone::Text,
+    let selected = state.selected_rule == Some(id);
+    let tone = match (rule.enabled, state.rule_trouble(id), selected) {
+        (false, _, _) => Tone::Faint,
+        (true, Some(_), _) => Tone::Danger,
+        (true, None, true) => Tone::OnAccentSoft,
+        (true, None, false) => Tone::Text,
     };
     let line = row![
         icon(shell.pictures.symbol(IconSymbol::GripVertical))
@@ -177,10 +184,10 @@ fn rule_row(shell: &MainShell, rule: &BatchRenameRule, selected: bool) -> Elemen
     .into()
 }
 
-/// 点开的那条规则的各项。
-fn rule_editor(rule: &BatchRenameRule) -> Element<MainShell> {
+/// 点开的那条规则的各项，写错了的在下面说错在哪儿。
+fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShell> {
     let id = rule.id;
-    let fields = match &rule.params {
+    let mut fields = match &rule.params {
         BatchRenameRuleParams::Template(params) => vec![row![
             field(tr!("Template"), &params.template, move |value| {
                 BatchRenameMessage::TemplateChanged(id, value)
@@ -265,9 +272,10 @@ fn rule_editor(rule: &BatchRenameRule) -> Element<MainShell> {
         .gap(4.0)
         .into()],
     };
+    fields.extend(trouble.map(|words| error(words.to_owned())));
     column![
         heading(rule.params.kind().label()),
-        tondo_ui::column(fields).gap(10.0),
+        gathering(fields).gap(10.0),
     ]
     .gap(8.0)
     .into()

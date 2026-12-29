@@ -1,30 +1,33 @@
-use std::path::Path;
-
+use file_core::{entry_stem, EntryNameKind};
 use regex::Regex;
 
 use super::{
     BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameRandomMode,
     BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameReplaceScope, BatchRenameRule,
-    BatchRenameRuleParams, BatchRenameSliceMode, BatchRenameSource, BatchRenameTemplateToken,
+    BatchRenameRuleParams, BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSource,
+    BatchRenameTemplateToken,
 };
+use crate::regex_trouble::regex_trouble;
 
 /// 每轮预览只做一次的准备工作：正则编译与列表名单解析按规则 id 缓存。
 pub(super) struct PreparedBatchRenameRules {
-    regexes: Vec<(u64, Result<Regex, String>)>,
+    /// 写错了的不在里面，写在 `troubles` 里。
+    regexes: Vec<(u64, Regex)>,
+    troubles: Vec<(u64, String)>,
     list_names: Vec<(u64, Vec<String>)>,
 }
 
 impl PreparedBatchRenameRules {
     pub(super) fn new(rules: &[BatchRenameRule]) -> Self {
         let mut regexes = Vec::new();
+        let mut troubles = Vec::new();
         let mut list_names = Vec::new();
         for rule in rules {
             match &rule.params {
-                BatchRenameRuleParams::Regex(params) if !params.pattern.trim().is_empty() => {
-                    let compiled = Regex::new(&params.pattern)
-                        .map_err(|error| format!("invalid regex: {error}"));
-                    regexes.push((rule.id, compiled));
-                }
+                BatchRenameRuleParams::Regex(params) => match Regex::new(&params.pattern) {
+                    Ok(regex) => regexes.push((rule.id, regex)),
+                    Err(_) => troubles.push((rule.id, regex_trouble(&params.pattern))),
+                },
                 BatchRenameRuleParams::List(params) => {
                     list_names.push((rule.id, parse_list_names(&params.names)));
                 }
@@ -33,37 +36,41 @@ impl PreparedBatchRenameRules {
         }
         Self {
             regexes,
+            troubles,
             list_names,
         }
     }
 
-    fn regex_for(&self, id: u64) -> Option<&Result<Regex, String>> {
-        self.regexes
-            .iter()
-            .find(|(rule_id, _)| *rule_id == id)
-            .map(|(_, compiled)| compiled)
+    pub(super) fn into_troubles(self) -> Vec<(u64, String)> {
+        self.troubles
     }
 
-    fn list_for(&self, id: u64) -> Option<&[String]> {
-        self.list_names
-            .iter()
-            .find(|(rule_id, _)| *rule_id == id)
-            .map(|(_, names)| names.as_slice())
+    fn regex_for(&self, id: u64) -> Option<&Regex> {
+        let mut regexes = self.regexes.iter();
+        let found = regexes.find(|(rule_id, _)| *rule_id == id);
+        found.map(|(_, regex)| regex)
+    }
+
+    fn list_for(&self, id: u64) -> &[String] {
+        let mut lists = self.list_names.iter();
+        let found = lists.find(|(rule_id, _)| *rule_id == id);
+        &found.expect("每条名单规则都拆过").1
     }
 }
 
 /// 规则管道求值：按用户排列的顺序逐条应用，每条规则以上一条的输出为输入。
+/// 有一条规则写错了就没有。
 pub(super) fn rename_with_rules(
     prepared: &PreparedBatchRenameRules,
     rules: &[BatchRenameRule],
     item: &BatchRenameSource,
     preview_index: usize,
-) -> Result<String, String> {
+) -> Option<String> {
     let mut name = item.name.clone();
     for rule in rules.iter().filter(|rule| rule.enabled) {
         name = apply_rule(prepared, rule.id, &rule.params, name, item, preview_index)?;
     }
-    Ok(name)
+    Some(name)
 }
 
 fn apply_rule(
@@ -73,76 +80,60 @@ fn apply_rule(
     name: String,
     item: &BatchRenameSource,
     preview_index: usize,
-) -> Result<String, String> {
-    match params {
+) -> Option<String> {
+    let with_stem = |change: &dyn Fn(&str) -> String| {
+        let (stem, extension) = split_file_name(&name, item.kind);
+        join_stem_extension(change(stem), extension)
+    };
+    Some(match params {
         BatchRenameRuleParams::Template(params) => {
-            let canonical = canonical_template(&params.template);
             let random_text = deterministic_random_text(
                 &item.name,
                 preview_index,
                 6,
                 "abcdefghijklmnopqrstuvwxyz0123456789",
             );
-            Ok(render_custom_template(
-                &canonical,
+            render_template(
+                &canonical_template(&params.template),
                 &name,
                 item,
                 preview_index.saturating_add(1),
-                0,
                 &random_text,
-            ))
+            )
         }
-        BatchRenameRuleParams::Replace(params) => {
-            if params.find.is_empty() {
-                return Ok(name);
-            }
-            let (stem, extension) = split_file_name(&name);
-            let stem = replace_text(
-                &stem,
+        BatchRenameRuleParams::Replace(params) if params.find.is_empty() => name,
+        BatchRenameRuleParams::Replace(params) => with_stem(&|stem| {
+            replace_text(
+                stem,
                 &params.find,
                 &params.replacement,
                 params.scope,
                 parse_optional_usize(&params.range_start_input),
                 parse_optional_usize(&params.range_length_input),
                 params.ignore_case,
-            );
-            Ok(join_stem_extension(&stem, extension.as_deref()))
-        }
+            )
+        }),
         BatchRenameRuleParams::Insert(params) => {
-            if params.text.is_empty() {
-                return Ok(name);
-            }
             let position = parse_usize_or_default(&params.position_input, 0);
-            if params.ignore_extension {
-                let (stem, extension) = split_file_name(&name);
-                let stem = insert_text(&stem, params, position);
-                Ok(join_stem_extension(&stem, extension.as_deref()))
-            } else {
-                Ok(insert_text(&name, params, position))
+            match params.ignore_extension {
+                true => with_stem(&|stem| insert_text(stem, params, position)),
+                false => insert_text(&name, params, position),
             }
         }
         BatchRenameRuleParams::Slice(params) => {
             let start = parse_optional_usize(&params.start_input);
             let length = parse_optional_usize(&params.length_input);
             if start.is_none() && length.is_none() {
-                return Ok(name);
+                return Some(name);
             }
-            let (stem, extension) = split_file_name(&name);
-            let stem = slice_text(&stem, params, start.unwrap_or(0), length);
-            Ok(join_stem_extension(&stem, extension.as_deref()))
+            with_stem(&|stem| slice_text(stem, params, start.unwrap_or(0), length))
         }
         BatchRenameRuleParams::Remove(params) => {
-            let start = parse_optional_usize(&params.start_input);
+            let start = parse_usize_or_default(&params.start_input, 0);
             let length = parse_optional_usize(&params.length_input);
-            let (stem, extension) = split_file_name(&name);
-            let stem = remove_text(&stem, params, start.unwrap_or(0), length);
-            Ok(join_stem_extension(&stem, extension.as_deref()))
+            with_stem(&|stem| remove_text(stem, params, start, length))
         }
-        BatchRenameRuleParams::Case(case) => {
-            let (stem, extension) = split_file_name(&name);
-            let stem = apply_case_rule(&stem, *case);
-            Ok(join_stem_extension(&stem, extension.as_deref()))
-        }
+        BatchRenameRuleParams::Case(case) => with_stem(&|stem| apply_case_rule(stem, *case)),
         BatchRenameRuleParams::Random(params) => {
             let random_text = deterministic_random_text(
                 &item.name,
@@ -150,66 +141,46 @@ fn apply_rule(
                 parse_usize_or_default(&params.length_input, 6).min(64),
                 &params.alphabet,
             );
-            let (stem, extension) = split_file_name(&name);
-            let stem = apply_random_rule(stem, &random_text, params.mode);
-            Ok(join_stem_extension(&stem, extension.as_deref()))
+            with_stem(&|stem| apply_random_rule(stem, &random_text, params.mode))
         }
         BatchRenameRuleParams::Sequence(params) => {
-            let start = parse_usize_or_default(&params.start_input, 1);
-            let step = parse_usize_or_default(&params.step_input, 1);
-            let padding = parse_usize_or_default(&params.padding_input, 0);
-            let sequence_number = start.saturating_add(preview_index.saturating_mul(step));
-            let (stem, extension) = split_file_name(&name);
-            let stem = apply_sequence_rule(stem, sequence_number, padding, params);
-            let extension = params.preserve_extension.then_some(extension).flatten();
-            Ok(join_stem_extension(&stem, extension.as_deref()))
-        }
-        BatchRenameRuleParams::Extension(params) => {
-            let (stem, extension) = split_file_name(&name);
-            let extension = apply_extension_rule(extension, params);
-            Ok(join_stem_extension(&stem, extension.as_deref()))
-        }
-        BatchRenameRuleParams::Regex(params) => {
-            let compiled = prepared
-                .regex_for(rule_id)
-                .ok_or_else(|| "regex pattern is empty".to_owned())?;
-            let regex = compiled.clone()?;
-            Ok(regex
-                .replace_all(&name, params.replacement.as_str())
-                .to_string())
-        }
-        BatchRenameRuleParams::List(params) => {
-            if params.names.trim().is_empty() {
-                return Ok(name);
+            let (stem, extension) = split_file_name(&name, item.kind);
+            let mut numbered = params.numbered(preview_index);
+            if params.include_original_stem && !stem.is_empty() {
+                numbered.push(' ');
+                numbered.push_str(stem);
             }
-            let names = prepared
-                .list_for(rule_id)
-                .ok_or_else(|| "list rule is missing".to_owned())?;
-            Ok(names
-                .get(preview_index)
-                .cloned()
-                .unwrap_or_else(|| name.clone()))
+            join_stem_extension(numbered, extension.filter(|_| params.preserve_extension))
         }
-    }
+        // 文件夹没有扩展名，也不给它添一个。
+        BatchRenameRuleParams::Extension(_) if item.kind == EntryNameKind::Directory => name,
+        BatchRenameRuleParams::Extension(params) => {
+            let (stem, extension) = split_file_name(&name, item.kind);
+            let changed = apply_extension_rule(extension, params);
+            join_stem_extension(stem.to_owned(), changed.as_deref())
+        }
+        BatchRenameRuleParams::Regex(params) if params.pattern.is_empty() => name,
+        BatchRenameRuleParams::Regex(params) => prepared
+            .regex_for(rule_id)?
+            .replace_all(&name, params.replacement.as_str())
+            .into_owned(),
+        BatchRenameRuleParams::List(params) if params.names.trim().is_empty() => name,
+        BatchRenameRuleParams::List(_) => {
+            let names = prepared.list_for(rule_id);
+            names.get(preview_index).cloned().unwrap_or(name)
+        }
+    })
 }
 
-fn apply_sequence_rule(
-    stem: String,
-    sequence_number: usize,
-    padding: usize,
-    params: &super::BatchRenameSequenceRule,
-) -> String {
-    if params.prefix.is_empty() && params.include_original_stem {
-        return stem;
+impl BatchRenameSequenceRule {
+    /// 第 `index` 个编成什么：前缀和补了零的数。补到比任何名字都长就够了。
+    pub(crate) fn numbered(&self, index: usize) -> String {
+        let start = parse_usize_or_default(&self.start_input, 1);
+        let step = parse_usize_or_default(&self.step_input, 1);
+        let digits = parse_usize_or_default(&self.padding_input, 0).min(255);
+        let number = start.saturating_add(index.saturating_mul(step));
+        format!("{}{number:0digits$}", self.prefix)
     }
-
-    let number = padded_number(sequence_number, padding);
-    let mut name = format!("{}{}", params.prefix, number);
-    if params.include_original_stem && !stem.is_empty() {
-        name.push(' ');
-        name.push_str(&stem);
-    }
-    name
 }
 
 fn replace_text(
@@ -289,21 +260,21 @@ fn remove_text(
 }
 
 fn apply_extension_rule(
-    extension: Option<String>,
+    extension: Option<&str>,
     params: &super::BatchRenameExtensionRule,
 ) -> Option<String> {
     match params.mode {
-        BatchRenameExtensionMode::Preserve => extension,
+        BatchRenameExtensionMode::Preserve => extension.map(str::to_owned),
         BatchRenameExtensionMode::Remove => None,
         BatchRenameExtensionMode::Replace => normalize_extension(&params.replacement),
-        BatchRenameExtensionMode::Lowercase => extension.map(|extension| extension.to_lowercase()),
-        BatchRenameExtensionMode::Uppercase => extension.map(|extension| extension.to_uppercase()),
+        BatchRenameExtensionMode::Lowercase => extension.map(str::to_lowercase),
+        BatchRenameExtensionMode::Uppercase => extension.map(str::to_uppercase),
     }
 }
 
-fn apply_random_rule(stem: String, random_text: &str, mode: BatchRenameRandomMode) -> String {
+fn apply_random_rule(stem: &str, random_text: &str, mode: BatchRenameRandomMode) -> String {
     match mode {
-        BatchRenameRandomMode::Off => stem,
+        BatchRenameRandomMode::Off => stem.to_owned(),
         BatchRenameRandomMode::ReplaceStem => random_text.to_owned(),
         BatchRenameRandomMode::Prefix => format!("{random_text}{stem}"),
         BatchRenameRandomMode::Suffix => format!("{stem}{random_text}"),
@@ -320,31 +291,56 @@ fn canonical_template(template: &str) -> String {
     canonical
 }
 
-fn render_custom_template(
+fn render_template(
     template: &str,
     current_name: &str,
     item: &BatchRenameSource,
-    sequence_number: usize,
-    padding: usize,
+    number: usize,
     random_text: &str,
 ) -> String {
-    let (current_stem, current_extension) = split_file_name(current_name);
-    let (original_stem, original_extension) = split_file_name(&item.name);
-    template
-        .replace("{name}", current_name)
-        .replace("{stem}", &current_stem)
-        .replace("{ext}", current_extension.as_deref().unwrap_or(""))
-        .replace("{index}", &sequence_number.to_string())
-        .replace("{n}", &padded_number(sequence_number, padding))
-        .replace("{n2}", &padded_number(sequence_number, 2))
-        .replace("{n3}", &padded_number(sequence_number, 3))
-        .replace("{original}", &item.name)
-        .replace("{original_stem}", &original_stem)
-        .replace(
-            "{original_ext}",
-            original_extension.as_deref().unwrap_or(""),
-        )
-        .replace("{random}", random_text)
+    let current = split_file_name(current_name, item.kind);
+    let original = split_file_name(&item.name, item.kind);
+    fill_name_template(template, |token| {
+        Some(match token {
+            "name" => current_name.to_owned(),
+            "stem" => current.0.to_owned(),
+            "ext" => current.1.unwrap_or_default().to_owned(),
+            "index" | "n" => number.to_string(),
+            "n2" => format!("{number:02}"),
+            "n3" => format!("{number:03}"),
+            "original" => item.name.clone(),
+            "original_stem" => original.0.to_owned(),
+            "original_ext" => original.1.unwrap_or_default().to_owned(),
+            "random" => random_text.to_owned(),
+            _ => return None,
+        })
+    })
+}
+
+/// 名字的模板里 `{变量}` 换成 `value` 给的字，不认得的原样留着。换上去的字不再当模板看：名字里本来就能有 `{n}`。
+/// 没有扩展名的，写在扩展名前面的那个点一起去掉。
+pub(crate) fn fill_name_template(template: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut name = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        name.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let filled = rest
+            .find('}')
+            .and_then(|end| Some((&rest[1..end], value(&rest[1..end])?)));
+        let Some((token, text)) = filled else {
+            name.push('{');
+            rest = &rest[1..];
+            continue;
+        };
+        if text.is_empty() && token.ends_with("ext") && name.ends_with('.') {
+            name.pop();
+        }
+        name.push_str(&text);
+        rest = &rest[token.len() + 2..];
+    }
+    name.push_str(rest);
+    name
 }
 
 fn parse_list_names(input: &str) -> Vec<String> {
@@ -372,25 +368,18 @@ fn normalize_extension(input: &str) -> Option<String> {
     }
 }
 
-fn split_file_name(name: &str) -> (String, Option<String>) {
-    let path = Path::new(name);
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(ToOwned::to_owned);
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(name)
-        .to_owned();
-    (stem, extension)
+/// 主名和扩展名（不带点），和单个改名、起不重名的名字同一条拆法。
+pub(crate) fn split_file_name(name: &str, kind: EntryNameKind) -> (&str, Option<&str>) {
+    let stem = entry_stem(name, kind);
+    (stem, name[stem.len()..].strip_prefix('.'))
 }
 
-fn join_stem_extension(stem: &str, extension: Option<&str>) -> String {
-    match extension {
-        Some(extension) if !extension.is_empty() => format!("{stem}.{extension}"),
-        _ => stem.to_owned(),
+fn join_stem_extension(mut stem: String, extension: Option<&str>) -> String {
+    if let Some(extension) = extension {
+        stem.push('.');
+        stem.push_str(extension);
     }
+    stem
 }
 
 fn insert_text_at_char_position(source: &str, text: &str, position: usize) -> String {
@@ -704,14 +693,6 @@ fn deterministic_random_text(name: &str, index: usize, length: usize, alphabet: 
         output.push(character);
     }
     output
-}
-
-fn padded_number(number: usize, padding: usize) -> String {
-    if padding == 0 {
-        number.to_string()
-    } else {
-        format!("{number:0padding$}")
-    }
 }
 
 fn parse_usize_or_default(input: &str, default: usize) -> usize {

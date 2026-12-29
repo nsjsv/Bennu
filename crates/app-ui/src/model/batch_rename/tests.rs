@@ -18,6 +18,10 @@ fn file(path: PathBuf, modified_secs: Option<u64>) -> DirectoryEntry {
     DirectoryEntry::new(path, FileKind::File, metadata, false)
 }
 
+fn directory(path: PathBuf) -> DirectoryEntry {
+    DirectoryEntry::new(path, FileKind::Directory, EntryMetadata::default(), false)
+}
+
 /// `folder` 里的 `chosen` 一起改名，`others` 也在里面、没选。
 fn sources(
     folder: &Path,
@@ -149,6 +153,11 @@ fn preview_names(state: &BatchRenameState) -> Vec<&str> {
         .collect()
 }
 
+fn preview_names_now(state: &mut BatchRenameState) -> Vec<&str> {
+    state.preview = state.draft.preview();
+    preview_names(state)
+}
+
 fn preview_original_names(state: &BatchRenameState) -> Vec<&str> {
     (0..state.draft.count())
         .map(|row| state.shown(row).original_name)
@@ -214,6 +223,84 @@ fn batch_rename_sequence_prefixes_number_and_preserves_extension() {
     assert_eq!(
         preview_names(&state),
         vec!["File 003 report.txt", "File 004 notes.txt"]
+    );
+}
+
+/// 文件夹没有扩展名：名字里的点后面也是名字，规则照样改得到；改扩展名的规则不动文件夹。
+#[test]
+fn a_dot_in_a_folder_name_does_not_start_an_extension() {
+    let parent = Path::new("/tmp");
+    let chosen = vec![
+        directory(parent.join("v1.2 draft")),
+        file(parent.join("v1.2 draft.txt"), None),
+    ];
+    let mut state = BatchRenameState::new(sources(parent, chosen, Vec::new()).unwrap());
+    let replace = add_rule(&mut state, BatchRenameRuleKind::Replace);
+    let params = replace_params_mut(&mut state, replace);
+    params.find = "draft".to_owned();
+    params.replacement = "final".to_owned();
+    let extension = add_rule(&mut state, BatchRenameRuleKind::Extension);
+    let params = extension_params_mut(&mut state, extension);
+    params.mode = BatchRenameExtensionMode::Replace;
+    params.replacement = "md".to_owned();
+    assert_eq!(
+        preview_names_now(&mut state),
+        ["v1.2 final", "v1.2 final.md"]
+    );
+    state.apply_update(BatchRenameMessage::RuleRemoved(replace));
+    state.apply_update(BatchRenameMessage::RuleRemoved(extension));
+    let sequence = add_rule(&mut state, BatchRenameRuleKind::Sequence);
+    let params = sequence_params_mut(&mut state, sequence);
+    params.prefix = "Trip ".to_owned();
+    params.include_original_stem = false;
+    assert_eq!(preview_names_now(&mut state), ["Trip 01", "Trip 02.txt"]);
+}
+
+/// 位数随便填多大，都只是一个长得用不了的名字。
+#[test]
+fn any_number_of_digits_can_be_asked_for() {
+    let mut state = state_for_names(&["a.txt", "b.txt"]);
+    let sequence = add_rule(&mut state, BatchRenameRuleKind::Sequence);
+    for digits in ["70000", "99999999999999999999", "18446744073709551615"] {
+        sequence_params_mut(&mut state, sequence).padding_input = digits.to_owned();
+        assert_eq!(preview_names_now(&mut state).len(), 2);
+        crate::batch_rename_labels::rule_summary(&state.draft.rules[0]);
+    }
+}
+
+/// 刚加上、还没填的规则不改也不报错；「编号」一加上就编。只写一个空格的正则也照样算。
+#[test]
+fn a_rule_just_added_is_never_an_error() {
+    for kind in BatchRenameRuleKind::ALL {
+        let mut state = state_for_names(&["my report.txt"]);
+        let id = add_rule(&mut state, kind);
+        let expected = match kind {
+            BatchRenameRuleKind::Sequence => "01 my report.txt",
+            _ => "my report.txt",
+        };
+        assert_eq!(preview_names_now(&mut state), [expected], "{kind:?}");
+        assert_ne!(
+            state.preview.rows[0].status,
+            BatchRenamePreviewStatus::RuleError
+        );
+        if kind == BatchRenameRuleKind::Regex {
+            let params = regex_params_mut(&mut state, id);
+            params.pattern = " ".to_owned();
+            params.replacement = "_".to_owned();
+            assert_eq!(preview_names_now(&mut state), ["my_report.txt"]);
+        }
+    }
+}
+
+/// 没有扩展名的不留一个光秃秃的点；名字里本来就写着的 `{n2}` 是名字，不当成变量。
+#[test]
+fn a_template_fills_in_names_as_they_are() {
+    let mut state = state_for_names(&["README", "{n2}.txt", "ends."]);
+    let template = add_rule(&mut state, BatchRenameRuleKind::Template);
+    template_params_mut(&mut state, template).template = "{stem}-{n2}.{ext}".to_owned();
+    assert_eq!(
+        preview_names_now(&mut state),
+        ["README-01", "{n2}-02.txt", "ends-03"]
     );
 }
 
@@ -755,6 +842,7 @@ fn batch_rename_invalid_regex_blocks_apply() {
         .iter()
         .all(|row| row.status == BatchRenamePreviewStatus::RuleError));
     assert!(!state.can_apply());
+    assert!(state.rule_trouble(regex).unwrap().contains('1'));
 }
 
 #[test]

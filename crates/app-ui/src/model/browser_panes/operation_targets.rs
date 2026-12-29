@@ -16,6 +16,14 @@ pub(crate) struct OperationTargets {
 }
 
 impl OperationTargets {
+    /// `listing` 里的全部。
+    #[cfg(test)]
+    pub(crate) fn all_of(listing: &DirectoryEntrySnapshot) -> Self {
+        let mut targets = Self::default();
+        targets.push(listing, 0..listing.len());
+        targets
+    }
+
     /// 接在最后面：`listing` 里的这一段。
     pub(crate) fn push(&mut self, listing: &DirectoryEntrySnapshot, indices: Range<usize>) {
         if indices.is_empty() {
@@ -48,6 +56,17 @@ impl OperationTargets {
         self.runs.iter().flat_map(|(listing, run)| {
             &self.listings[*listing as usize][run.start as usize..run.end as usize]
         })
+    }
+
+    /// 按显示的先后第 `index` 个。
+    pub(crate) fn get(&self, mut index: usize) -> Option<&DirectoryEntry> {
+        for (listing, run) in &self.runs {
+            if index < run.len() {
+                return Some(&self.listings[*listing as usize][run.start as usize + index]);
+            }
+            index -= run.len();
+        }
+        None
     }
 
     pub(crate) fn paths(&self) -> Vec<PathBuf> {

@@ -14,7 +14,7 @@ fn context<'a>(taken: &'a dyn Fn(&str) -> bool) -> BoxContext<'a> {
         home: Path::new("/home/me"),
         cannot_create: None,
         taken,
-        selected: &[],
+        selected: Default::default(),
         devices: &[],
     }
 }

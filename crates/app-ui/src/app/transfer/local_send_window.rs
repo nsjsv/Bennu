@@ -5,6 +5,7 @@
 //! 标签发一段文字。待发列表、文字、"按 IP 添加"表单都在 [`LocalSendWindow`] 里，随窗口：
 //! 关窗整个丢掉（还在测的大小跟着停），进行中的直推不受影响。
 
+use bennu_localization::io_error_text;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -214,7 +215,7 @@ fn staged_file_sizes(
                 bytes: metadata.len(),
                 complete: true,
             }),
-            Err(error) => StagedSize::Unreadable(error.to_string()),
+            Err(error) => StagedSize::Unreadable(io_error_text(&error)),
         };
         files.insert(path, size);
     }
@@ -227,7 +228,7 @@ async fn staged_folder_size(folder: &Path, measuring: &CancellationToken) -> Sta
         Ok(usage) => StagedSize::Measured(usage.into()),
         // 被取消的结果到达时该项已不在列表里，回填时会被丢弃。
         Err(MeasureFailure::Cancelled) => StagedSize::Measuring,
-        Err(MeasureFailure::Unreadable(_, error)) => StagedSize::Unreadable(error),
+        Err(MeasureFailure::Unreadable(_, error)) => StagedSize::Unreadable(io_error_text(&error)),
     }
 }
 

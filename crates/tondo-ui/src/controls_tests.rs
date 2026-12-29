@@ -5,8 +5,8 @@ use tondo::{Application, Color, InputEvent, PointerButton};
 
 use super::harness::Harness;
 use crate::{
-    checkbox, chip, column, progress, radio, row, segmented, slider, switch, App, Element,
-    WindowId, MAIN_WINDOW,
+    checkbox, chip, column, mixed_chip, progress, radio, row, segmented, slider, switch, App,
+    Element, WindowId, MAIN_WINDOW,
 };
 
 #[derive(Default)]
@@ -221,6 +221,54 @@ fn a_chosen_chip_stands_out_from_an_unchosen_one() {
             "浅色 {light}：选中 {on:?}、没选 {off:?} 对比度只有 {contrast:.2}"
         );
     }
+}
+
+/// 好几样东西，有的开着有的关着；点过以后都一样。
+#[derive(Default)]
+struct Several {
+    all: Option<bool>,
+}
+
+impl App for Several {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let each = match self.all {
+            Some(on) => chip("写入", on),
+            None => mixed_chip("写入"),
+        };
+        column![each.on_toggle(|app: &mut Several, on| app.all = Some(on))]
+            .padding(16)
+            .into()
+    }
+}
+
+/// 只有一部分开着的标签和开着、关着的都分得出；点一下全开，再点一下全关。
+#[test]
+fn a_mixed_chip_looks_like_neither_and_turns_all_on_first() {
+    let mut harness = Harness::new(Several::default(), 160, 64);
+    harness.settle();
+    let tree = &harness.tree();
+    let root = tree.hit(crate::tree::Surface::Window, 1.0, 1.0)[0];
+    let chip = tree.bounds(tree.children(root)[0]);
+    let middle = chip.y + chip.height / 2;
+    // 边上和右边内边距里，都不碰字。
+    let look = |harness: &Harness<Several>| {
+        [chip.right() - 1, chip.right() - 6].map(|x| harness.pixel(x, middle))
+    };
+    let click = |harness: &mut Harness<Several>| {
+        harness.click(f64::from(chip.right() - 6), f64::from(middle));
+        harness.send(InputEvent::PointerLeft);
+        harness.settle();
+        (harness.runtime.app().all, look(harness))
+    };
+    let mixed = look(&harness);
+
+    let (all, on) = click(&mut harness);
+    assert_eq!(all, Some(true));
+    let (all, off) = click(&mut harness);
+    assert_eq!(all, Some(false));
+    assert_eq!(mixed[0], on[0], "边是强调色的");
+    assert_ne!(mixed[1], on[1], "里面不是实底");
+    assert_ne!(mixed[0], off[0]);
 }
 
 #[test]

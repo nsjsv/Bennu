@@ -32,15 +32,15 @@ pub struct DirectoryUsage {
     pub unreadable: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum UsageProgress {
     Running,
     Finished,
     /// 文件夹本身读不了。
-    Failed(String),
+    Failed(Arc<std::io::Error>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct UsageSnapshot {
     pub usage: DirectoryUsage,
     pub progress: UsageProgress,
@@ -70,7 +70,7 @@ impl UsageMeasurement {
             // 先登记再看状态：两步之间算完发出的通知也收得到。
             let notified = self.job.settled.notified();
             let snapshot = self.job.snapshot();
-            if snapshot.progress != UsageProgress::Running {
+            if !matches!(snapshot.progress, UsageProgress::Running) {
                 return snapshot;
             }
             notified.await;
@@ -148,7 +148,7 @@ impl Job {
         let entries = match std::fs::read_dir(directory) {
             Ok(entries) => entries,
             Err(error) if directory == self.root => {
-                self.settle(UsageProgress::Failed(error.to_string()));
+                self.settle(UsageProgress::Failed(Arc::new(error)));
                 return Vec::new();
             }
             Err(_) => {
@@ -205,7 +205,7 @@ impl Job {
             .progress
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *progress == UsageProgress::Running {
+        if matches!(*progress, UsageProgress::Running) {
             *progress = outcome;
             drop(progress);
             self.settled.notify_waiters();

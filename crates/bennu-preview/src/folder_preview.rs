@@ -471,7 +471,7 @@ fn poll_nodes(nodes: &mut [FolderNode]) {
     {
         if let Some(measurement) = &state.measurement {
             let snapshot = measurement.snapshot();
-            if snapshot.progress != UsageProgress::Running {
+            if !matches!(snapshot.progress, UsageProgress::Running) {
                 state.measurement = None;
             }
             state.measured = Some(snapshot);

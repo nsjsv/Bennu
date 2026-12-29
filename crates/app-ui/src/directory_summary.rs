@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use std::os::unix::fs::MetadataExt;
 
@@ -35,7 +36,7 @@ pub(crate) fn count_directory_children(path: &Path) -> std::io::Result<usize> {
 pub(crate) enum MeasureFailure {
     Cancelled,
     /// 这个文件夹本身读不了。
-    Unreadable(PathBuf, String),
+    Unreadable(PathBuf, Arc<std::io::Error>),
 }
 
 /// 几个文件夹里面全部层的总用量加起来（多线程测量，几个同时测）；等的时候按节拍

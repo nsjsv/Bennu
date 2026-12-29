@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use bennu_localization::io_error_text;
+
 use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
@@ -24,14 +26,14 @@ async fn load_list_directory_summary(
     let direct_child_count =
         tokio::task::spawn_blocking(move || count_directory_children(&direct_path))
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+            .expect("数文件的线程不会崩")
+            .map_err(|error| io_error_text(&error))?;
     let recursive_total_size = if include_recursive_total_size {
         let usage = measure_directories(&[path], &CancellationToken::new(), |_| {})
             .await
             .map_err(|failure| match failure {
-                MeasureFailure::Cancelled => "operation cancelled".to_owned(),
-                MeasureFailure::Unreadable(_, error) => error,
+                MeasureFailure::Cancelled => tr!("Canceled"),
+                MeasureFailure::Unreadable(_, error) => io_error_text(&error),
             })?;
         Some(usage.into())
     } else {

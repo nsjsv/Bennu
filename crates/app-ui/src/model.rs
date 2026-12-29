@@ -147,7 +147,7 @@ pub(crate) use properties::{
     FilePropertiesPermissionUpdate, FilePropertiesPermissionWriteOutcome,
     FilePropertiesPermissions, FilePropertiesPresentation, FilePropertiesRequest,
     FilePropertiesReread, FilePropertiesSnapshot, FilePropertiesState, FilePropertiesTargetSet,
-    PermissionBatchOutcome, PermissionBatchPathFailure,
+    PermissionBatchOutcome, PermissionChange, PermissionHolders, PermissionSpread,
 };
 // 纯搬移：SQLite 预览模型类型已下沉 bennu-preview，此处 re-export 维持
 // crate::model::SqlitePreviewMessage 等既有调用路径不变。

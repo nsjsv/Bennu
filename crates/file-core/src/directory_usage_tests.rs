@@ -44,7 +44,7 @@ async fn counts_everything_inside_including_folder_sizes() {
         .finished()
         .await;
 
-    assert_eq!(snapshot.progress, UsageProgress::Finished);
+    assert!(matches!(snapshot.progress, UsageProgress::Finished));
     assert_eq!(snapshot.usage.files, 5);
     assert_eq!(snapshot.usage.folders, 3);
     assert_eq!(
@@ -117,7 +117,7 @@ async fn unreadable_subfolders_are_skipped_and_counted_but_an_unreadable_root_fa
     std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     if blocked_for_us {
-        assert_eq!(partial.progress, UsageProgress::Finished);
+        assert!(matches!(partial.progress, UsageProgress::Finished));
         assert_eq!(
             (
                 partial.usage.folders,
@@ -167,7 +167,7 @@ async fn measurements_running_at_once_keep_their_own_counts() {
     for (index, measurement) in measurements.iter().enumerate() {
         let levels = (index % 5 + 1) as u64;
         let snapshot = measurement.finished().await;
-        assert_eq!(snapshot.progress, UsageProgress::Finished);
+        assert!(matches!(snapshot.progress, UsageProgress::Finished));
         assert_eq!(snapshot.usage.folders, levels, "folder-{index}");
         assert_eq!(
             snapshot.usage.files,

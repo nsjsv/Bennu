@@ -1,3 +1,4 @@
+use bennu_localization::io_error_text;
 use std::path::{Path, PathBuf};
 
 use std::os::unix::fs::MetadataExt;
@@ -15,12 +16,13 @@ use crate::model::{
     FilePropertiesDirectoryContentsState, FilePropertiesFileDetails, FilePropertiesIdentity,
     FilePropertiesKindDetails, FilePropertiesLookup, FilePropertiesMessage, FilePropertiesOwner,
     FilePropertiesPermissionBaseline, FilePropertiesPermissions, FilePropertiesPresentation,
-    FilePropertiesRequest, FilePropertiesReread, FilePropertiesSnapshot, Message,
+    FilePropertiesRequest, FilePropertiesReread, FilePropertiesSnapshot, Message, PermissionChange,
+    PermissionSpread,
 };
 use file_core::DirectoryUsage;
 
 use permissions::{
-    apply_file_properties_permissions_to_enclosed_items, metadata_properties_permissions,
+    apply_file_properties_permissions_to_enclosed_items, metadata_permissions,
     set_file_properties_permissions,
 };
 
@@ -242,10 +244,10 @@ fn aggregate_file_properties_command(
 pub(crate) fn set_file_properties_permissions_command(
     request: FilePropertiesRequest,
     targets: FilePropertiesPermissionTargets,
-    permissions: FilePropertiesPermissions,
+    change: PermissionChange,
 ) -> Task<Message> {
     Task::perform(
-        set_file_properties_permissions(targets, permissions),
+        set_file_properties_permissions(targets, change),
         move |permissions_outcome| {
             Message::FileProperties(FilePropertiesMessage::PermissionsUpdated(
                 request.clone(),
@@ -287,7 +289,7 @@ async fn load_file_properties(
 fn read_file_properties(
     path: PathBuf,
 ) -> Result<(FilePropertiesSnapshot, SlowPropertyLookups), String> {
-    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| io_error_text(&error))?;
     let name = path
         .file_name()
         .map(|name| name.to_os_string())
@@ -330,13 +332,13 @@ fn read_file_properties(
             ))
         }
         FileKind::Symlink => FilePropertiesKindDetails::Symlink(
-            std::fs::read_link(&path).map_err(|error| error.to_string()),
+            std::fs::read_link(&path).map_err(|error| io_error_text(&error)),
         ),
         FileKind::Other => FilePropertiesKindDetails::Other,
     };
     // 文件夹可能自己就是挂载点；其余条目（链接本身也是）在所在文件夹的磁盘上。
     let volume = file_core::volume_usage(if metadata.is_dir() { &path } else { &location })
-        .map_err(|error| error.to_string());
+        .map_err(|error| io_error_text(&error));
 
     Ok((
         FilePropertiesSnapshot {
@@ -354,7 +356,7 @@ fn read_file_properties(
                 group: file_core::group_name(metadata.gid()),
             },
             volume,
-            permissions: metadata_properties_permissions(&metadata, metadata.is_symlink()),
+            permissions: (!metadata.is_symlink()).then(|| metadata_permissions(&metadata)),
             tags: file_core::read_tags(&path),
             folder_style,
         },
@@ -373,7 +375,7 @@ async fn read_aggregate_file_properties(
         let mut inspected = Vec::with_capacity(inspection_paths.len());
         for path in inspection_paths {
             if inspection_cancellation.is_cancelled() {
-                return Err("operation cancelled".to_owned());
+                return Err(tr!("Canceled"));
             }
             inspected.push(inspect_aggregate_target(path)?);
         }
@@ -393,9 +395,13 @@ async fn read_aggregate_file_properties(
     })
     .await
     .map_err(|failure| match failure {
-        MeasureFailure::Cancelled => "operation cancelled".to_owned(),
+        MeasureFailure::Cancelled => tr!("Canceled"),
         MeasureFailure::Unreadable(path, error) => {
-            format!("could not read directory contents for {path:?}: {error}")
+            tr!(
+                "Could not read the folder “%1”: %2",
+                path.display(),
+                io_error_text(&error)
+            )
         }
     })?;
     let snapshot = with_directory_usage(&snapshot, usage);
@@ -412,7 +418,9 @@ struct InspectedAggregateTarget {
 
 fn inspect_aggregate_target(path: PathBuf) -> Result<InspectedAggregateTarget, String> {
     let metadata = std::fs::symlink_metadata(&path)
-        .map_err(|error| format!("could not inspect {:?}: {error}", path))?;
+        .map_err(|error| {
+            tr!("Could not read “%1”: %2", path.display(), io_error_text(&error))
+        })?;
     let kind = file_kind_for_metadata(&metadata);
     Ok(InspectedAggregateTarget {
         path,
@@ -440,8 +448,7 @@ fn aggregate_snapshot_for_targets(
     let mut common_modified = first.metadata.modified().ok();
     let mut common_accessed = first.metadata.accessed().ok();
     let mut common_changed = file_core::status_changed(&first.metadata);
-    let mut common_permissions =
-        metadata_properties_permissions(&first.metadata, first.metadata.file_type().is_symlink());
+    let mut permissions = PermissionSpread::of(metadata_permissions(&first.metadata));
     let mut permission_baselines = Vec::with_capacity(targets.len());
 
     for target in targets {
@@ -470,27 +477,11 @@ fn aggregate_snapshot_for_targets(
             &mut common_changed,
             file_core::status_changed(&target.metadata),
         );
-        let permissions = metadata_properties_permissions(
-            &target.metadata,
-            target.metadata.file_type().is_symlink(),
-        );
-        if permissions != common_permissions {
-            common_permissions = None;
-        }
-        if let (Some(permissions), Some(identity)) =
-            (permissions, metadata_properties_identity(&target.metadata))
-        {
-            permission_baselines.push(FilePropertiesPermissionBaseline {
-                path: target.path.clone(),
-                identity,
-                permissions,
-            });
-        }
-    }
-
-    if permission_baselines.len() != targets.len() {
-        common_permissions = None;
-        permission_baselines.clear();
+        permissions.include(metadata_permissions(&target.metadata));
+        permission_baselines.push(FilePropertiesPermissionBaseline {
+            path: target.path.clone(),
+            identity: metadata_properties_identity(&target.metadata),
+        });
     }
 
     Ok(FilePropertiesAggregateSnapshot {
@@ -514,7 +505,7 @@ fn aggregate_snapshot_for_targets(
         common_modified,
         common_accessed,
         common_changed,
-        permissions: common_permissions,
+        permissions: (symlink_count == 0).then_some(permissions),
         permission_baselines,
     })
 }
@@ -558,12 +549,12 @@ fn file_kind_for_metadata(metadata: &std::fs::Metadata) -> FileKind {
     }
 }
 
-fn metadata_properties_identity(metadata: &std::fs::Metadata) -> Option<FilePropertiesIdentity> {
-    Some(FilePropertiesIdentity {
+fn metadata_properties_identity(metadata: &std::fs::Metadata) -> FilePropertiesIdentity {
+    FilePropertiesIdentity {
         device: metadata.dev(),
         inode: metadata.ino(),
         kind: file_kind_for_metadata(metadata),
-    })
+    }
 }
 
 async fn load_directory_properties_contents(
@@ -585,8 +576,8 @@ async fn load_directory_properties_contents(
     .await
     .map(FilePropertiesDirectoryContents::from)
     .map_err(|failure| match failure {
-        MeasureFailure::Cancelled => "operation cancelled".to_owned(),
-        MeasureFailure::Unreadable(_, error) => error,
+        MeasureFailure::Cancelled => tr!("Canceled"),
+        MeasureFailure::Unreadable(_, error) => io_error_text(&error),
     })
 }
 

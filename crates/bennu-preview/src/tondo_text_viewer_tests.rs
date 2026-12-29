@@ -12,7 +12,7 @@ use tondo::{
 };
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
-use super::text_viewer;
+use super::{text_viewer, BAR_WIDTH};
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
@@ -124,6 +124,14 @@ impl Viewer {
     }
 
     fn hosted(document: TextPreviewDocument, reading: Option<Vec<TextRead>>) -> Self {
+        Self::hosted_in(WIDTH, document, reading)
+    }
+
+    fn hosted_in(
+        width: u32,
+        document: TextPreviewDocument,
+        reading: Option<Vec<TextRead>>,
+    ) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.text_preview_document = Some(document);
         let mut runtime = Runtime::new(Host {
@@ -134,18 +142,29 @@ impl Viewer {
         runtime.configure(
             MAIN_WINDOW,
             Size {
-                width: WIDTH,
+                width,
                 height: HEIGHT,
             },
             1.0,
         );
         let mut viewer = Self {
             runtime,
-            canvas: Canvas::new(WIDTH, HEIGHT),
+            canvas: Canvas::new(width, HEIGHT),
             now: Instant::now(),
         };
         viewer.settle();
         viewer
+    }
+
+    /// 窗口变成这么宽，画到不动。
+    fn resize(&mut self, width: u32) {
+        let size = Size {
+            width,
+            height: HEIGHT,
+        };
+        self.runtime.configure(MAIN_WINDOW, size, 1.0);
+        self.canvas = Canvas::new(width, HEIGHT);
+        self.settle();
     }
 
     fn frame(&mut self) {
@@ -480,4 +499,63 @@ fn a_right_click_opens_the_copy_menu() {
         button: PointerButton::Secondary,
     });
     assert_eq!(viewer.runtime.popups(MAIN_WINDOW).len(), 1, "弹出了菜单");
+}
+
+/// 拉宽、拉窄以后和本来就这么宽的画得一样：在画面里的行也按新的宽重新折。
+#[test]
+fn a_new_width_wraps_the_lines_in_sight_again() {
+    let text = format!("{}\n", "several words that need wrapping ".repeat(6)).repeat(3);
+    let document = || document_from_bytes(text.clone().into_bytes(), TextJump::Start);
+    let mut viewer = Viewer::with(document());
+    for width in [700, 250, WIDTH] {
+        viewer.resize(width);
+        let fresh = Viewer::hosted_in(width, document(), None);
+        // 右边的滚动条不比：滑块多长看量过几段的高，拉过的量得多。
+        let words = width - BAR_WIDTH as u32;
+        let stale = (0..HEIGHT)
+            .filter(|&y| {
+                (0..words).any(|x| viewer.canvas.rgba_at(x, y) != fresh.canvas.rgba_at(x, y))
+            })
+            .count();
+        assert_eq!(stale, 0, "宽 {width} 时有 {stale} 行像素还是照旧的宽折的");
+    }
+}
+
+/// 一段很长的字看到中间时拉宽、拉窄：顶上还是原来那几个字，不跳到别处。
+#[test]
+fn a_new_width_keeps_the_words_being_read_at_the_top() {
+    let text: String = (1000..3000).map(|word| format!("{word} ")).collect();
+    let mut viewer = Viewer::showing(text.into_bytes());
+    viewer.send(InputEvent::Scroll {
+        x: 200.0,
+        y: 100.0,
+        axis: tondo::Axis::Vertical,
+        delta: tondo::ScrollDelta::Steps(40.0),
+    });
+    // 顶上那一行里划过去选几个数，第一个可能只划到一半，看第二个。
+    let top_word = |viewer: &mut Viewer| -> i32 {
+        // 先在别处点一下，不和上一回的连成双击、三击。
+        viewer.press(60.0, 200.0);
+        viewer.release(60.0, 200.0);
+        viewer.press(60.0, 30.0);
+        viewer.send(InputEvent::PointerMoved { x: 200.0, y: 30.0 });
+        viewer.release(200.0, 30.0);
+        match viewer.ctrl("c").copy {
+            Some(Transfer::Text(words)) => {
+                let word = words.split(' ').nth(1).expect("划过了好几个数");
+                word.parse().expect("字全是数")
+            }
+            _ => panic!("没选中"),
+        }
+    };
+    let before = top_word(&mut viewer);
+    assert!(before > 1100, "先滚到这一段的中间：{before}");
+    for width in [700, 250, WIDTH] {
+        viewer.resize(width);
+        let after = top_word(&mut viewer);
+        assert!(
+            (after - before).abs() < 30,
+            "宽 {width}：{before} → {after}"
+        );
+    }
 }

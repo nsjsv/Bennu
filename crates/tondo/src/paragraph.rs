@@ -17,7 +17,7 @@ use crate::text::{
 };
 use crate::{Color, Painter, Rect};
 
-/// 排好、折好行的一段字。宽度变了要重新排（[`TextSystem::paragraph`]）。
+/// 排好、折好行的一段字。宽度变了重新折行（[`Self::rewrap`]）。
 pub struct Paragraph {
     buffer: Buffer,
     text: String,
@@ -80,6 +80,29 @@ impl Paragraph {
         self.resize(system, width.max(self.width));
     }
 
+    /// 改按 `width` 折行，和一开始就按它排的一样。字形接着用，只重新断行：拖着改窗口的宽时每一帧都要来一遍，
+    /// 满屏的字从头塑形一帧排不完。
+    pub fn rewrap(&mut self, system: &mut TextSystem, width: f32) {
+        let width = wrap_width(width);
+        self.buffer.set_size(system.fonts(), Some(width), None);
+        self.measure();
+    }
+
+    /// 照排好的行量整段多宽多高、每一行从多高开始。
+    fn measure(&mut self) {
+        let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
+        self.tops.clear();
+        for line in &self.buffer.lines {
+            self.tops.push(bottom);
+            for row in line.layout_opt().expect(LAID) {
+                widest = widest.max(row.w);
+                bottom += row.line_height_opt.unwrap_or(self.line_height);
+            }
+        }
+        self.width = widest;
+        self.height = bottom.max(self.line_height);
+    }
+
     fn resize(&mut self, system: &mut TextSystem, width: f32) {
         let fonts = system.fonts();
         // 比最宽那行多一点点：浮点误差不让最宽那行折下来。
@@ -131,24 +154,17 @@ impl TextSystem {
             pieces = slanted_upright(&pieces, &missing, spans);
             buffer = self.shape(&text, &starts, &pieces, metrics, width);
         }
-        let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
-        let mut tops = Vec::with_capacity(starts.len());
-        for line in &buffer.lines {
-            tops.push(bottom);
-            for row in line.layout_opt().expect(LAID) {
-                widest = widest.max(row.w);
-                bottom += row.line_height_opt.unwrap_or(metrics.line_height);
-            }
-        }
-        Paragraph {
+        let mut paragraph = Paragraph {
             buffer,
             text,
             starts,
-            tops,
-            width: widest,
-            height: bottom.max(metrics.line_height),
+            tops: Vec::new(),
+            width: 0.0,
+            height: 0.0,
             line_height: metrics.line_height,
-        }
+        };
+        paragraph.measure();
+        paragraph
     }
 
     /// 按 `width` 折行、最多 `lines` 行的一段字（图标下面的文件名）。排不下时前几行不动，最后一行去掉中间换成省略号：
@@ -281,11 +297,16 @@ impl TextSystem {
         let mut buffer = Buffer::new(fonts, metrics);
         buffer.set_tab_width(fonts, TAB_WIDTH);
         buffer.set_wrap(fonts, Wrap::WordOrGlyph);
-        buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
+        buffer.set_size(fonts, width.map(wrap_width), None);
         buffer.lines = starts.iter().enumerate().map(line).collect();
         buffer.shape_until_scroll(fonts, false);
         buffer
     }
+}
+
+/// 按 `width` 折行时交给排版库的宽：没有地方时也留一点，一行一个字地排。
+fn wrap_width(width: f32) -> f32 {
+    width.max(1.0)
 }
 
 /// 一个字大概几个字号宽：汉字、表情一个，字母半个，叠在别的字上的不占。

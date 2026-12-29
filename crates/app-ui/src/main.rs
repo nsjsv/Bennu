@@ -60,6 +60,7 @@ mod search_result_text;
 mod selection_summary;
 mod shortcuts;
 mod sidebar_devices;
+mod sole_process;
 mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;

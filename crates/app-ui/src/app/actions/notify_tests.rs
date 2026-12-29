@@ -40,7 +40,7 @@ fn standard_notices_follow_the_other_notifications() {
     assert_eq!(shown.body, tr!("%1 and %2 more", "a.m4a", 1));
 
     let with_failures = finished(ActionNotice::Standard, None, &["c.mp4: broken"]);
-    let shown = action_notification(&with_failures, false).unwrap();
+    let shown = action_notification(&with_failures, true).unwrap();
     assert!(shown.body.ends_with("c.mp4: broken"), "{}", shown.body);
 }
 
@@ -72,5 +72,36 @@ fn failures_always_show_and_cancels_and_silence_never_do() {
             action_notification(&finished(ActionNotice::Silent, stop, &[]), false),
             None
         );
+    }
+}
+
+#[test]
+fn runs_of_a_rule_told_together_count_everything_once() {
+    let failed = |reason: &str| {
+        let stop = Some(RunStop::Failed(reason.to_owned()));
+        FinishedRun {
+            results: Vec::new(),
+            ..finished(ActionNotice::Standard, stop, &[])
+        }
+    };
+    let done = || finished(ActionNotice::Standard, None, &[]);
+    let told = |run: &FinishedRun| action_notification(run, false).unwrap();
+
+    let all_done = told(&done().joined_by(done()));
+    assert_eq!(all_done.summary, tr!("%1 completed", "提取音频"));
+    assert_eq!(all_done.body, tr!("%1 and %2 more", "a.m4a", 3));
+
+    // 磁盘满了，来的几个都没做成：原因说一次。
+    let none_done = told(&failed("disk full").joined_by(failed("disk full")));
+    assert_eq!(none_done.summary, tr!("%1 failed", "提取音频"));
+    assert_eq!(none_done.body, "disk full");
+
+    for mixed in [
+        done().joined_by(failed("disk full")),
+        failed("disk full").joined_by(done()),
+    ] {
+        let mixed = told(&mixed);
+        assert_eq!(mixed.summary, tr!("%1 completed", "提取音频"));
+        assert!(mixed.body.ends_with("disk full"), "{}", mixed.body);
     }
 }

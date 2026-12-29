@@ -13,7 +13,9 @@ use file_core::{
 };
 use file_operations::{CommandInvocation, QueuedFileOperation, QueuedTransfer};
 
-use crate::actions::{ActionStep, ConvertFormat, PathTemplate, RunValues, TrashScope};
+use crate::actions::{
+    ActionStep, ConvertFormat, PathTemplate, RunValues, TemplateItem, TrashScope,
+};
 use crate::app::archive_creation::{archive_target_directory, default_archive_name};
 use crate::app::convert::classify_convert_sources;
 use crate::model::{ConversionSettings, ConvertInputError};
@@ -78,35 +80,6 @@ pub(crate) async fn prepare_step(
     }
     let prepared = match step {
         ActionStep::Convert(format) => prepare_convert(format, input).await,
-        ActionStep::Run(command) => {
-            let invocations = match command.invocations(&input, &context.values) {
-                Ok(invocations) => invocations,
-                Err(refused) => return PreparedStep::Failed(refused.reason()),
-            };
-            let invocations = invocations
-                .into_iter()
-                .filter_map(|mut words| {
-                    let arguments = words.split_off(1);
-                    let program = words.pop()?;
-                    Some(CommandInvocation {
-                        program,
-                        arguments,
-                        working_directory: context.working_directory.clone(),
-                    })
-                })
-                .collect::<Vec<_>>();
-            if invocations.is_empty() {
-                return PreparedStep::Failed(tr!("There is nothing left to work on"));
-            }
-            Ok(StepPlan {
-                work: vec![StepWork {
-                    operation: QueuedFileOperation::RunCommands { invocations },
-                    then: None,
-                }],
-                passed_through: input,
-                skipped: Vec::new(),
-            })
-        }
         ActionStep::Trash(scope) => {
             let paths = match scope {
                 TrashScope::Current => input,
@@ -225,12 +198,35 @@ fn prepare_on_disk(
                 .collect();
             Ok(plan)
         }
+        ActionStep::Run(command) => {
+            let items = input
+                .iter()
+                .cloned()
+                .map(TemplateItem::on_disk)
+                .collect::<Vec<_>>();
+            let invocations = command
+                .invocations(&items, &context.values)
+                .map_err(|refused| refused.reason())?
+                .into_iter()
+                .map(|mut words| {
+                    let arguments = words.split_off(1);
+                    CommandInvocation {
+                        program: words.remove(0),
+                        arguments,
+                        working_directory: context.working_directory.clone(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            if invocations.is_empty() {
+                return Err(tr!("There is nothing left to work on"));
+            }
+            let mut plan = plan(vec![QueuedFileOperation::RunCommands { invocations }]);
+            plan.passed_through = input;
+            Ok(plan)
+        }
         ActionStep::CopyTo(folder) => prepare_transfer(&folder, input, context, Transfer::Copy),
         ActionStep::MoveTo(folder) => prepare_transfer(&folder, input, context, Transfer::Move),
-        ActionStep::Convert(_)
-        | ActionStep::Run(_)
-        | ActionStep::Trash(_)
-        | ActionStep::CopyPaths => {
+        ActionStep::Convert(_) | ActionStep::Trash(_) | ActionStep::CopyPaths => {
             unreachable!("prepared without reading the disk")
         }
     }
@@ -287,11 +283,11 @@ fn prepare_transfer(
     transfer: Transfer,
 ) -> Result<StepPlan, String> {
     let mut by_folder = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
-    for item in input {
+    for item in input.into_iter().map(TemplateItem::on_disk) {
         by_folder
             .entry(folder.resolve(&item, &context.values))
             .or_default()
-            .push(item);
+            .push(item.path);
     }
     let mut plan = plan(Vec::new());
     for (target, items) in by_folder {

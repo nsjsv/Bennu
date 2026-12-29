@@ -4,7 +4,9 @@
 //! 别的程序的一行命令时（`sh -c '… {file}'`），那个程序会再解析一遍，见 `handed_on`。
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use file_core::EntryNameKind;
 
 use super::handed_on::{unsafe_character, UnsafeName};
 
@@ -23,6 +25,24 @@ impl RunValues {
             date: chrono::Local::now().format("%Y-%m-%d").to_string(),
             home: file_core::app_dirs::home_dir(),
         }
+    }
+}
+
+/// 模板对着的一项。`{stem}`、`{ext}` 怎么拆要看它是不是文件夹：文件夹名字里的点不是扩展名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TemplateItem {
+    pub(crate) path: PathBuf,
+    pub(crate) kind: EntryNameKind,
+}
+
+impl TemplateItem {
+    /// 看一眼盘上是什么，别在界面线程上调。已经没了的当文件：接着用它的那一步自己会报。
+    pub(crate) fn on_disk(path: PathBuf) -> Self {
+        let kind = match path.is_dir() {
+            true => EntryNameKind::Directory,
+            false => EntryNameKind::File,
+        };
+        Self { path, kind }
     }
 }
 
@@ -59,17 +79,20 @@ impl Variable {
         )
     }
 
-    /// 一项的值。`{dir}` 是这一项所在的文件夹（根目录就是它自己）；`{stem}` / `{ext}` 按最后
+    /// 一项的值。`{dir}` 是这一项所在的文件夹（根目录就是它自己）；文件的 `{stem}` / `{ext}` 按最后
     /// 一个点分开，`{ext}` 不带点。
-    fn item_value(self, item: &Path) -> OsString {
-        match self {
-            Self::File => item.as_os_str().to_owned(),
-            Self::Name => item.file_name().unwrap_or_default().to_owned(),
-            Self::Stem => item.file_stem().unwrap_or_default().to_owned(),
-            Self::Ext => item.extension().unwrap_or_default().to_owned(),
-            Self::Dir => item.parent().unwrap_or(item).as_os_str().to_owned(),
-            Self::Files | Self::Date => OsString::new(),
-        }
+    fn item_value(self, item: &TemplateItem) -> OsString {
+        let path = &item.path;
+        let part = match (self, item.kind) {
+            (Self::File, _) => Some(path.as_os_str()),
+            (Self::Name, _) | (Self::Stem, EntryNameKind::Directory) => path.file_name(),
+            (Self::Stem, EntryNameKind::File) => path.file_stem(),
+            (Self::Ext, EntryNameKind::File) => path.extension(),
+            (Self::Ext, EntryNameKind::Directory) => None,
+            (Self::Dir, _) => Some(path.parent().unwrap_or(path).as_os_str()),
+            (Self::Files | Self::Date, _) => None,
+        };
+        part.unwrap_or_default().to_owned()
     }
 }
 
@@ -134,7 +157,7 @@ pub(super) fn parse_segments<V>(
     Ok(segments)
 }
 
-fn fill(segments: &[Segment<Variable>], item: Option<&Path>, run: &RunValues) -> OsString {
+fn fill(segments: &[Segment<Variable>], item: Option<&TemplateItem>, run: &RunValues) -> OsString {
     let mut value = OsString::new();
     for segment in segments {
         match segment {
@@ -196,7 +219,7 @@ impl PathTemplate {
     }
 
     /// 这一项的目标文件夹。
-    pub(crate) fn resolve(&self, item: &Path, run: &RunValues) -> PathBuf {
+    pub(crate) fn resolve(&self, item: &TemplateItem, run: &RunValues) -> PathBuf {
         let rest = fill(&self.segments, Some(item), run);
         if !self.from_home {
             return PathBuf::from(rest);
@@ -288,15 +311,15 @@ impl CommandTemplate {
     /// 要执行的每一次：程序和它的参数。有一项的名字不能交给另一层命令行时一次都不执行。
     pub(crate) fn invocations(
         &self,
-        items: &[PathBuf],
+        items: &[TemplateItem],
         run: &RunValues,
     ) -> Result<Vec<Vec<OsString>>, UnsafeName> {
-        let invocation = |item: Option<&Path>| {
+        let invocation = |item: Option<&TemplateItem>| {
             let mut words = Vec::with_capacity(self.arguments.len());
             for argument in &self.arguments {
                 match argument {
                     Argument::Files => {
-                        words.extend(items.iter().map(|item| item.as_os_str().to_owned()))
+                        words.extend(items.iter().map(|item| item.path.clone().into_os_string()))
                     }
                     Argument::Pieces { pieces, handed_on } => {
                         if let (true, Some(item)) = (*handed_on, item) {
@@ -309,10 +332,7 @@ impl CommandTemplate {
             Ok(words)
         };
         match self.invocations {
-            Invocations::EachItem => items
-                .iter()
-                .map(|item| invocation(Some(item.as_path())))
-                .collect(),
+            Invocations::EachItem => items.iter().map(|item| invocation(Some(item))).collect(),
             Invocations::AllItems | Invocations::Once => Ok(vec![invocation(None)?]),
         }
     }
@@ -324,12 +344,12 @@ fn uses_item_variable(pieces: &[Segment<Variable>]) -> bool {
         .any(|piece| matches!(piece, Segment::Variable(variable) if variable.is_per_item()))
 }
 
-fn check_handed_on(pieces: &[Segment<Variable>], item: &Path) -> Result<(), UnsafeName> {
+fn check_handed_on(pieces: &[Segment<Variable>], item: &TemplateItem) -> Result<(), UnsafeName> {
     for piece in pieces {
         if let Segment::Variable(variable) = piece {
             if let Some(character) = unsafe_character(&variable.item_value(item)) {
                 return Err(UnsafeName {
-                    path: item.to_path_buf(),
+                    path: item.path.clone(),
                     character,
                 });
             }

@@ -3,6 +3,7 @@
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 规则（[watch]）
     ("Rule “%1” stopped", "规则“%1”停下了"),
+    ("Rules are not running: %1", "规则没有在跑：%1"),
     (
         "More than %1 files came in a minute; it runs again after Bennu restarts",
         "一分钟里来了超过 %1 个文件；重启 Bennu 后再接着跑",
@@ -57,6 +58,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     (
         "%1 items could not be processed, for example %2",
         "有 %1 项没处理成，比如 %2",
+    ),
+    (
+        "%1 items could not be processed, so the originals were kept out of the trash. %2",
+        "有 %1 项没处理成，原件都留着，没有移到回收站。%2",
     ),
     // 动作文件写错时的说明
     (

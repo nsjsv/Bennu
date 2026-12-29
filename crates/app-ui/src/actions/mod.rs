@@ -28,4 +28,4 @@ pub(crate) use library::{
 };
 pub(crate) use notice::{ActionNotice, NoticeValues};
 pub(crate) use service_menu::ServiceMenuAction;
-pub(crate) use template::{PathTemplate, RunValues};
+pub(crate) use template::{PathTemplate, RunValues, TemplateItem};

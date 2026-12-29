@@ -144,6 +144,34 @@ async fn copying_into_a_new_folder_copies_into_the_folder_actually_made() {
     assert_eq!(browser.operation_history.undo_depth(), 1);
 }
 
+/// 没转成的那几项只剩原件了：有一项没做成，「原件移到回收站」就一个都不扔。
+#[test]
+fn originals_are_not_trashed_when_some_items_could_not_be_processed() {
+    for (skipped, trashes) in [(Vec::new(), true), (vec!["坏图：打不开".to_owned()], false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let photo = directory.path().join("photo.png");
+        let mut browser = browser_in(directory.path());
+        drop(browser.start_action_run(
+            action(vec![
+                move_to("{dir}/a"),
+                ActionStep::Trash(crate::actions::TrashScope::Selected),
+            ]),
+            vec![photo.clone()],
+        ));
+
+        drop(browser.accept_action_step(
+            0,
+            PreparedStep::Ready(StepPlan {
+                work: Vec::new(),
+                passed_through: vec![photo],
+                skipped,
+            }),
+        ));
+
+        assert_eq!(browser.action_runs.has_active(), trashes, "接着做回收站那一步");
+    }
+}
+
 #[test]
 fn action_tasks_are_labeled_in_the_queue_panel() {
     let directory = tempfile::tempdir().unwrap();

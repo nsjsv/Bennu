@@ -32,7 +32,7 @@ impl FileBrowser {
     }
 }
 
-/// 默认的和其他通知一样只在窗口不在前台时弹；自己写的和失败的总是弹；用户取消的不弹。
+/// 默认的和其他通知一样只在窗口不在前台时弹；自己写的、失败的、有几项没做成的总是弹；用户取消的不弹。
 pub(super) fn action_notification(
     run: &FinishedRun,
     window_in_front: bool,
@@ -44,7 +44,7 @@ pub(super) fn action_notification(
             summary: tr!("%1 failed", name),
             body: bounded_notification_failure_reason(reason),
         }),
-        (ActionNotice::Standard, None) if window_in_front => None,
+        (ActionNotice::Standard, None) if window_in_front && run.failures.is_empty() => None,
         (ActionNotice::Standard, None) => Some(ActionNotification {
             summary: tr!("%1 completed", name),
             body: standard_body(run),

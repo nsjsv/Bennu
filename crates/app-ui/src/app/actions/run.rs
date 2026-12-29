@@ -12,7 +12,9 @@ use crate::task::Task;
 
 use super::steps::{prepare_step, FollowUp, PreparedStep, StepContext, StepPlan};
 use super::ActionMessage;
-use crate::actions::{ActionDefinition, ActionNotice, ActionStep, RunValues, ServiceMenuAction};
+use crate::actions::{
+    ActionDefinition, ActionId, ActionNotice, ActionStep, RunValues, ServiceMenuAction, TrashScope,
+};
 use crate::app::FileBrowser;
 use crate::model::Message;
 use crate::operation_history::TaskEnd;
@@ -34,7 +36,7 @@ pub(crate) struct RunPlan {
     /// 各步都做完后把结果交给它启动（管道的最后一段是服务菜单时）。
     pub(crate) then: Option<Arc<ServiceMenuAction>>,
     /// 规则自己跑的：做出来的文件记成这条规则处理过的。
-    pub(crate) rule: Option<crate::actions::ActionId>,
+    pub(crate) rule: Option<ActionId>,
 }
 
 impl From<&ActionDefinition> for RunPlan {
@@ -74,6 +76,7 @@ pub(super) enum RunStop {
 }
 
 /// 运行结束时交给通知的东西。
+#[derive(Debug)]
 pub(super) struct FinishedRun {
     pub(super) plan: RunPlan,
     pub(super) results: Vec<PathBuf>,
@@ -81,7 +84,30 @@ pub(super) struct FinishedRun {
     pub(super) stop: Option<RunStop>,
 }
 
+impl FinishedRun {
+    /// 同一条规则的另一次也做完了，一起说。都没做成的只说头一次的原因；有做成的，没做成的那次算没做成的一项。
+    pub(super) fn joined_by(mut self, later: FinishedRun) -> FinishedRun {
+        self.results.extend(later.results);
+        self.failures.extend(later.failures);
+        self.stop = match (self.stop, later.stop) {
+            (Some(RunStop::Canceled), other) | (other, Some(RunStop::Canceled)) => other,
+            (Some(RunStop::Failed(reason)), None) | (None, Some(RunStop::Failed(reason))) => {
+                self.failures.push(reason);
+                None
+            }
+            (failed, _) => failed,
+        };
+        self
+    }
+}
+
 impl ActionRuns {
+    pub(super) fn working_for(&self, rule: &ActionId) -> bool {
+        self.runs
+            .values()
+            .any(|run| run.plan.rule.as_ref() == Some(rule))
+    }
+
     pub(crate) fn owns(&self, task_id: u64) -> bool {
         self.run_waiting_for(task_id).is_some()
     }
@@ -176,6 +202,17 @@ impl FileBrowser {
         let Some(step) = run.current_step().cloned() else {
             return self.finish_action_run(run_id);
         };
+        if let (ActionStep::Trash(TrashScope::Selected), Some(first)) =
+            (&step, run.failures.first())
+        {
+            // 没做成的那几项只剩原件了。中间隔着几步，说不准是哪几个，就一个都不扔。
+            run.stop = Some(RunStop::Failed(tr!(
+                "%1 items could not be processed, so the originals were kept out of the trash. %2",
+                run.failures.len(),
+                first
+            )));
+            return self.finish_action_run(run_id);
+        }
         if step == ActionStep::CopyPaths {
             // 只写剪贴板，不用等：这一批原样交给下一步。
             let paths = run.input.clone();
@@ -246,10 +283,18 @@ impl FileBrowser {
             .position(|(waiting, _)| *waiting == task_id)
             .expect("the run waits for this task");
         let (_, follow_up) = run.waiting.remove(position);
+        let (TaskEnd::Completed(done)
+        | TaskEnd::Failed { partial: done, .. }
+        | TaskEnd::Canceled(done)) = &end;
+        let made = produced_paths(done);
+        if let Some(rule) = &run.plan.rule {
+            // 不等整个动作做完：后面的步骤还在做，留在文件夹里的中间结果就写完了、该看了。
+            self.rules.remember_results(rule, &made);
+        }
         let mut follow_up_task = Task::none();
         match end {
             TaskEnd::Completed(outcome) => {
-                run.produced.extend(produced_paths(&outcome));
+                run.produced.extend(made);
                 if let FileOperationOutcome::Convert { failures, .. } = &outcome {
                     run.failures.extend(failures.iter().cloned());
                 }
@@ -333,8 +378,9 @@ impl FileBrowser {
             failures: run.failures,
             stop: run.stop,
         };
-        if let Some(rule) = &finished.plan.rule {
-            self.rules.remember_results(rule, &finished.results);
+        // 自己跑的不动选中：人可能正选着别的，紧接着按的删除会落到它头上。
+        if let Some(rule) = finished.plan.rule.clone() {
+            return self.announce_rule_run(rule, finished);
         }
         let mut tasks = vec![self.action_notification_command(&finished)];
         if finished.stop.is_none() {

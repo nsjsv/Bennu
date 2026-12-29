@@ -44,6 +44,7 @@ pub mod type_family;
 pub mod volume;
 pub mod watch;
 pub mod whole_file;
+pub mod writers;
 
 pub use archive::{
     create_archive_with_controls_and_progress, create_archive_with_progress,

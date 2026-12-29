@@ -68,8 +68,10 @@ pub(crate) enum ActionMessage {
     RuleFileSettled {
         rule: ActionId,
         path: PathBuf,
-        file: rules::SettledFile,
+        file: Option<rules::SettledFile>,
     },
+    /// 规则归这个进程跑了：在跑的那个 Bennu 进程退出了，或者本来就没有别的。
+    RulesTurnTaken(Result<std::sync::Arc<crate::sole_process::SoleProcessLock>, String>),
 }
 
 /// 按了动作的快捷键、它却不适用时，底栏显示一会儿的说明。不弹窗：不打断正在做的事。
@@ -90,6 +92,7 @@ impl FileBrowser {
             ActionMessage::RuleFileSettled { rule, path, file } => {
                 self.accept_rule_file_settled(rule, path, file)
             }
+            ActionMessage::RulesTurnTaken(lock) => self.accept_rules_turn(lock),
             ActionMessage::LibraryLoaded(library) => {
                 self.action_library = library;
                 Task::none()

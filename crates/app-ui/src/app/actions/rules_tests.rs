@@ -35,15 +35,15 @@ fn tidy() -> ActionId {
     ActionId::from_file_stem("tidy")
 }
 
-fn settled(path: &Path) -> SettledFile {
+fn settled(path: &Path) -> Option<SettledFile> {
     let metadata = std::fs::metadata(path).unwrap();
-    SettledFile {
+    Some(SettledFile {
         size: metadata.len(),
         modified: metadata.modified().ok(),
         accessed: metadata.accessed().ok(),
         created: metadata.created().ok(),
         tags: Vec::new(),
-    }
+    })
 }
 
 #[test]
@@ -86,12 +86,31 @@ async fn a_finished_matching_file_is_handled_once_and_the_result_is_not_handled_
     drive(&mut browser, again).await;
     assert!(photo.exists(), "handled once");
     // 跑出来的文件记成处理过。
-    assert!(browser.rules.handled.contains(&(tidy(), moved)));
+    assert!(browser.rules.handled.contains_key(&(tidy(), moved)));
 
     let text = folder.join("a.txt");
     let other = browser.accept_rule_file_settled(tidy(), text.clone(), settled(&text));
     drive(&mut browser, other).await;
     assert!(text.exists(), "not an image");
+}
+
+#[tokio::test]
+async fn files_that_come_together_are_announced_together() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().canonicalize().unwrap();
+    let mut browser = browser_with_rule(&folder);
+    let mut arrive = |name: &str| {
+        let photo = folder.join(name);
+        std::fs::write(&photo, b"jpeg").unwrap();
+        browser.accept_rule_file_settled(tidy(), photo.clone(), settled(&photo))
+    };
+    let (first, second) = (arrive("a.jpg"), arrive("b.jpg"));
+    drive(&mut browser, first).await;
+    let waiting = &browser.rules.unannounced[&tidy()];
+    assert_eq!(waiting.results, [folder.join("整理/a.jpg")]);
+    drive(&mut browser, second).await;
+    assert!(folder.join("整理/b.jpg").exists());
+    assert!(browser.rules.unannounced.is_empty(), "最后一个做完就说");
 }
 
 #[tokio::test]
@@ -114,12 +133,161 @@ async fn a_file_is_handled_only_after_it_stops_changing() {
     });
     drive(&mut browser, settle(tidy(), writing.clone())).await;
     writer.join().unwrap();
-    assert!(writing.exists(), "it was still being written");
+    assert_eq!(
+        std::fs::read(folder.join("整理/下载中.png")).unwrap().len(),
+        1 + 12 * 4,
+        "handled once all of it was there"
+    );
+}
 
-    drive(&mut browser, settle(tidy(), writing.clone())).await;
+fn change(browser: &mut FileBrowser, folder: &Path, change: ResolvedEntryChange) {
+    let changes = DirectoryEntryChanges {
+        directory: folder.to_path_buf(),
+        changes: vec![change],
+    };
+    drop(browser.accept_rule_folder_changes(tidy(), changes));
+}
+
+#[tokio::test]
+async fn a_new_file_with_a_handled_name_is_handled_and_the_same_one_coming_back_is_not() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().canonicalize().unwrap();
+    let mut browser = browser_with_rule(&folder);
+    let bill = folder.join("账单.jpg");
+    let tidied = folder.join("整理/账单.jpg");
+    std::fs::write(&bill, b"november").unwrap();
+    let ran = browser.accept_rule_file_settled(tidy(), bill.clone(), settled(&bill));
+    drive(&mut browser, ran).await;
+    assert!(tidied.exists());
+    let left = |path: &Path| ResolvedEntryChange::Removed {
+        path: path.to_path_buf(),
+    };
+    change(&mut browser, &folder, left(&bill));
+
+    // 撤销把它放回原处：还是那一份，不能又挪走。
+    std::fs::rename(&tidied, &bill).unwrap();
+    let undone = browser.accept_rule_file_settled(tidy(), bill.clone(), settled(&bill));
+    drive(&mut browser, undone).await;
+    assert!(bill.exists(), "undoing a rule sticks");
+
+    // 改个名字也还是那一份。
+    let renamed = folder.join("十一月.jpg");
+    std::fs::rename(&bill, &renamed).unwrap();
+    let entry = file_core::DiscoveredDirectoryEntry::with_complete_filesystem_metadata(
+        renamed.clone(),
+        "十一月.jpg".into(),
+        FileKind::File,
+        false,
+        &std::fs::metadata(&renamed).unwrap(),
+    );
+    change(
+        &mut browser,
+        &folder,
+        ResolvedEntryChange::Renamed {
+            from: bill.clone(),
+            to: entry,
+        },
+    );
+    let again = browser.accept_rule_file_settled(tidy(), renamed.clone(), settled(&renamed));
+    drive(&mut browser, again).await;
+    assert!(renamed.exists(), "a new name does not make it a new file");
+
+    // 下个月又来一份同名的：是新文件。
+    std::fs::write(&bill, b"december's bill").unwrap();
+    let next = browser.accept_rule_file_settled(tidy(), bill.clone(), settled(&bill));
+    drive(&mut browser, next).await;
+    assert_eq!(std::fs::read(&tidied).unwrap(), b"december's bill");
+}
+
+#[tokio::test]
+async fn what_a_middle_step_leaves_behind_is_not_handled_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().canonicalize().unwrap();
+    let mut browser = browser_with_rule(&folder);
+    let steps = vec![
+        ActionStep::CopyTo(PathTemplate::parse("{dir}").unwrap()),
+        ActionStep::Compress(file_core::ArchiveFormat::TarGz),
+    ];
+    let definition = ActionDefinition {
+        steps,
+        ..rule(&folder)
+    };
+    browser.action_library = ActionLibrary::from_definitions(vec![definition]);
+    let photo = folder.join("a.jpg");
+    std::fs::write(&photo, b"jpeg").unwrap();
+    let ran = browser.accept_rule_file_settled(tidy(), photo.clone(), settled(&photo));
+    drive(&mut browser, ran).await;
+    let names = || {
+        let entries = std::fs::read_dir(&folder).unwrap();
+        entries.map(|entry| entry.unwrap().path()).collect::<Vec<_>>()
+    };
+    let after_one_run = names();
+    assert_eq!(after_one_run.len(), 3, "{after_one_run:?}");
+
+    for made in after_one_run {
+        let again = browser.accept_rule_file_settled(tidy(), made.clone(), settled(&made));
+        drive(&mut browser, again).await;
+    }
+    assert_eq!(names().len(), 3, "{:?}", names());
+}
+
+#[tokio::test]
+async fn a_rule_leaves_what_is_selected_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().canonicalize().unwrap();
+    let mut browser = browser_with_rule(&folder);
+    browser.tab_mut().location = BrowserLocation::Directory(folder.join("整理"));
+    let chosen = folder.join("整理/要删的.jpg");
+    std::fs::create_dir(folder.join("整理")).unwrap();
+    std::fs::write(&chosen, b"").unwrap();
+    browser.tab_mut().selected_paths.extend([chosen.clone()]);
+    let photo = folder.join("a.jpg");
+    std::fs::write(&photo, b"jpeg").unwrap();
+    let ran = browser.accept_rule_file_settled(tidy(), photo.clone(), settled(&photo));
+    drive(&mut browser, ran).await;
+    let result = folder.join("整理/a.jpg");
+    assert!(result.exists());
+    let selected = &browser.tab().selected_paths;
+    assert!(selected.contains(&chosen) && !selected.contains(&result));
+}
+
+#[tokio::test]
+async fn a_file_held_open_for_writing_waits_until_it_is_closed() {
+    let directory = tempfile::tempdir().unwrap();
+    let recording = directory.path().join("录屏.png");
+    let writer = std::fs::File::create(&recording).unwrap();
+    // 开着、好几秒没写，也没录完。
+    let waiting = tokio::spawn(once_settled(recording.clone()));
+    tokio::time::sleep(SETTLE * 2 + SETTLE / 2).await;
+    assert!(!waiting.is_finished());
+
+    drop(writer);
+    assert_eq!(waiting.await.unwrap().unwrap().size, 0);
+}
+
+#[test]
+fn only_the_process_holding_the_lock_watches_the_folders() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut browser = browser_with_rule(directory.path());
+    let identities = |browser: &FileBrowser| -> Vec<u64> {
+        browser
+            .rule_watch_subscriptions()
+            .into_iter()
+            .flat_map(|subscription| subscription.into_streams())
+            .map(|(identity, _)| identity)
+            .collect()
+    };
+    let waiting = identities(&browser);
+    let lock = SoleProcessLock::for_test(&directory.path().join("rules.lock"));
+    drop(browser.accept_rules_turn(Ok(Arc::new(lock))));
+    let watching = identities(&browser);
+    assert_eq!((waiting.len(), watching.len()), (1, 1));
+    assert_ne!(waiting, watching);
+
+    browser.action_library = ActionLibrary::from_definitions(Vec::new());
     assert!(
-        folder.join("整理/下载中.png").exists(),
-        "handled once it settled"
+        identities(&browser).is_empty(),
+        "no rules, nothing to wait for"
     );
 }
 

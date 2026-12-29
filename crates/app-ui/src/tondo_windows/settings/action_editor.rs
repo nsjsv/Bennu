@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bennu_theme::icons::IconSymbol;
-use file_core::ArchiveExtractionPlacement;
+use file_core::{ArchiveExtractionPlacement, EntryNameKind};
 use tondo_ui::{
     button, checkbox, column, container, icon, icon_button, paragraph, reorder, reveal, row, space,
     tooltip, wrap, Align, Edges, Element, Tone,
@@ -19,7 +19,7 @@ use crate::actions::editor::{
     ActionEditor, DraftEdit, EditTarget, EditorStatus, NoticeChoice, StepDraft, StepKind,
     StepOption, TypeCategory,
 };
-use crate::actions::TrashScope;
+use crate::actions::{TemplateItem, TrashScope};
 use crate::app::actions::{ActionMessage, EditorMessage};
 use crate::app::FileBrowser;
 use crate::model::{ConvertibleMediaKind, Message};
@@ -87,7 +87,13 @@ impl EditorPage {
     pub(super) fn of(browser: &FileBrowser, editor: &ActionEditor) -> Self {
         let draft = &editor.draft;
         // 预览用主窗口当前标签页的焦点项。
-        let focused = browser.tab().selected.as_deref();
+        let focused = browser.tab().selected.as_ref().map(|path| TemplateItem {
+            path: path.clone(),
+            kind: match browser.entry_acts_as_directory(path) {
+                true => EntryNameKind::Directory,
+                false => EntryNameKind::File,
+            },
+        });
         let other = draft.types.other();
         let notice = &draft.notice;
         let custom_notice = (notice.choice() == NoticeChoice::Custom).then(|| {
@@ -129,7 +135,7 @@ impl EditorPage {
                 .steps
                 .iter()
                 .enumerate()
-                .map(|(index, step)| StepCard::of(editor, index, step, focused))
+                .map(|(index, step)| StepCard::of(editor, index, step, focused.as_ref()))
                 .collect(),
             notice: Choices::new(NoticeChoice::ALL, |choice| choice.label(), &notice.choice()),
             notice_explanation: match notice.choice() {
@@ -382,7 +388,12 @@ fn file_group(app: &WindowsApp, path: &Path, unsaved: bool) -> Element<WindowsAp
 }
 
 impl StepCard {
-    fn of(editor: &ActionEditor, index: usize, step: &StepDraft, focused: Option<&Path>) -> Self {
+    fn of(
+        editor: &ActionEditor,
+        index: usize,
+        step: &StepDraft,
+        focused: Option<&TemplateItem>,
+    ) -> Self {
         Self {
             kind: Choices::new(StepKind::ALL, |kind| kind.label(), &step.kind()),
             // 输入框自己的错写在框下面；这里只写「移到回收站要在最后」这种整步的错。
@@ -451,7 +462,7 @@ impl StepCard {
 
 impl StepValue {
     /// 这种步骤的值：下拉框，或者文件夹、命令的输入框。复制路径没有值。
-    fn of(editor: &ActionEditor, step: &StepDraft, focused: Option<&Path>) -> Option<Self> {
+    fn of(editor: &ActionEditor, step: &StepDraft, focused: Option<&TemplateItem>) -> Option<Self> {
         let choice = |title: String,
                       values: Vec<StepOption>,
                       label: fn(&StepOption) -> String,
@@ -501,7 +512,7 @@ impl StepValue {
                 let preview = folder.value().zip(focused).map(|(template, item)| {
                     tr!(
                         "For %1: %2",
-                        file_name(item),
+                        file_name(&item.path),
                         template.resolve(item, &editor.run_values).display()
                     )
                 });
@@ -518,10 +529,10 @@ impl StepValue {
             }
             StepDraft::Run(command) => {
                 let preview = command.value().zip(focused).map(|(template, item)| {
-                    match template.invocations(&[item.to_path_buf()], &editor.run_values) {
+                    match template.invocations(std::slice::from_ref(item), &editor.run_values) {
                         Ok(invocations) => Ok(tr!(
                             "For %1: %2",
-                            file_name(item),
+                            file_name(&item.path),
                             invocations
                                 .first()
                                 .map(|words| shell_line(words))

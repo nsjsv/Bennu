@@ -13,6 +13,15 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Unmount", "卸载"),
     ("Eject", "弹出"),
     ("Safely Remove", "安全移除"),
+    ("“%1” can be unplugged now", "“%1”可以拔了"),
+    ("“%1” has been ejected", "“%1”弹出了"),
+    ("Could not unlock “%1”: %2", "“%1”解不了锁：%2"),
+    ("Could not mount “%1”: %2", "“%1”挂载不了：%2"),
+    ("Could not unmount “%1”: %2", "“%1”卸载不了：%2"),
+    ("Could not eject “%1”: %2", "“%1”弹不出来：%2"),
+    ("a program is using it", "还有程序在用它"),
+    ("in use by %1", "%1 正在用它"),
+    ("the system did not allow it", "系统没有允许"),
     ("Connect", "连接"),
     ("Disconnect", "断开连接"),
     ("Save to Network", "保存到「网络」"),
@@ -145,6 +154,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     (
         "The saved password did not work: %1",
         "保存的密码解不开：%1",
+    ),
+    (
+        "Could not look for a saved password: %1",
+        "没能查有没有存过密码：%1",
     ),
     (
         "%1 is unlocked, but it has no filesystem that can be opened.",

@@ -11,7 +11,7 @@ use crate::storage_devices::{
 };
 
 #[derive(Debug, Error)]
-pub enum GvfsDeviceError {
+pub(crate) enum GvfsDeviceError {
     #[error(transparent)]
     Runtime(#[from] GioRuntimeError),
     #[error("GVfs volume {identity:?} is no longer available")]

@@ -76,12 +76,21 @@ async fn a_real_encrypted_volume_unlocks_mounts_and_locks_again_as_one_row() {
         .await
         .expect("unlock and remember");
     unmount_storage_device(id.clone()).await.expect("unmount");
+    let saved = unlock_storage_device_with_saved_passphrase(id.clone())
+        .await
+        .expect("no keyring is no reason to give up: the password can still be typed");
     match remembered.retention_failure {
-        Some(reason) => println!("no keyring here, password not saved: {reason}"),
+        Some(reason) => {
+            println!("no keyring here, password not saved: {reason}");
+            assert!(
+                matches!(
+                    saved,
+                    SavedPassphraseUnlock::NotSaved | SavedPassphraseUnlock::KeyringUnavailable(_)
+                ),
+                "{saved:?}"
+            );
+        }
         None => {
-            let saved = unlock_storage_device_with_saved_passphrase(id.clone())
-                .await
-                .expect("saved unlock");
             assert!(
                 matches!(saved, SavedPassphraseUnlock::Unlocked(Some(_))),
                 "{saved:?}"

@@ -9,6 +9,8 @@ use gio::glib::{self, Uri};
 use gio_unix::{ffi, MountPoint};
 use tokio::process::Command;
 
+use crate::mount_users::programs_using;
+
 use super::{
     gvfs_visibility_override, StorageDevice, StorageDeviceAccess, StorageDeviceError,
     StorageDeviceId, StorageDeviceMountState,
@@ -152,6 +154,10 @@ async fn unmount_current(
         Err(source) => return Err(StorageDeviceError::UnmountIo { path, source }),
     };
     if !output.status.success() {
+        let programs = programs_using(vec![path.clone()]).await;
+        if !programs.is_empty() {
+            return Err(StorageDeviceError::Busy { programs });
+        }
         return Err(StorageDeviceError::UnmountFailed {
             path,
             status: output.status,

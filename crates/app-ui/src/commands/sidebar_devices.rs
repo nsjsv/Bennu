@@ -4,20 +4,20 @@ use desktop_linux::{load_storage_devices, StorageDeviceSnapshot};
 
 use crate::app::encrypted_unlock::EncryptedUnlockMessage;
 use crate::model::Message;
-use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
+use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceEntry};
 
 pub(crate) fn sidebar_devices_command() -> Task<Message> {
     Task::perform(load_sidebar_devices(), Message::SidebarDevicesLoaded)
 }
 
 pub(crate) fn sidebar_device_action_command(
-    request: SidebarDeviceActionRequest,
+    device: SidebarDeviceEntry,
     action: SidebarDeviceAction,
 ) -> Task<Message> {
-    let task_request = request.clone();
+    let id = device.id.clone();
     Task::perform(
-        perform_sidebar_device_action(request.id.clone(), action),
-        move |outcome| Message::SidebarDeviceActionFinished(task_request, action, outcome),
+        perform_sidebar_device_action(device, action),
+        move |outcome| Message::SidebarDeviceActionFinished(id, outcome),
     )
 }
 
@@ -25,12 +25,10 @@ async fn load_sidebar_devices() -> StorageDeviceSnapshot {
     load_storage_devices().await
 }
 
-/// 解锁框提交的一次解锁；`request` 让侧栏那一行在解锁时显示「处理中」。
-pub(crate) fn encrypted_unlock_command(
-    request: SidebarDeviceActionRequest,
-    attempt: UnlockAttempt,
-) -> Task<Message> {
+/// 解锁框提交的一次解锁。
+pub(crate) fn encrypted_unlock_command(attempt: UnlockAttempt) -> Task<Message> {
+    let id = attempt.device.clone();
     Task::perform(unlock_sidebar_device(attempt), move |outcome| {
-        Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(request, outcome))
+        Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(id, outcome))
     })
 }

@@ -128,8 +128,8 @@ pub(crate) fn apply_session_message(
         // 侧栏数据一次性加载（打开时读一次）。
         SessionEffect::LoadSidebarData => sidebar_bridge::sidebar_data_task(window_id),
         // 未挂载设备：挂载回信携带目标路径/错误。
-        SessionEffect::DeviceAction(id, action) => {
-            sidebar_bridge::device_action_task(window_id, id, action)
+        SessionEffect::DeviceAction(device, action) => {
+            sidebar_bridge::device_action_task(window_id, device, action)
         }
         SessionEffect::UnlockDevice(attempt) => {
             sidebar_bridge::unlock_device_task(window_id, attempt)

@@ -14,8 +14,9 @@ use udisks2::zbus::names::OwnedInterfaceName;
 use udisks2::zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use udisks2::{standard_options, Client};
 
+use crate::mount_users::programs_using;
 use crate::secret_tool::{password_from_lookup_stdout, stderr_text, SECRET_TOOL};
-use crate::storage_devices::{StorageDeviceError, FILESYSTEM_INTERFACE};
+use crate::storage_devices::{path_from_udisks_bytes, StorageDeviceError, FILESYSTEM_INTERFACE};
 
 const ENCRYPTED_INTERFACE: &str = "org.freedesktop.UDisks2.Encrypted";
 const BLOCK_INTERFACE: &str = "org.freedesktop.UDisks2.Block";
@@ -134,14 +135,30 @@ impl UdisksVolume {
         }
     }
 
+    /// 一块硬盘上所有的卷：断电、弹出要它们全都卸了、锁上。
+    pub(crate) async fn on_drive(
+        client: &Client,
+        drive: &OwnedObjectPath,
+    ) -> Result<Vec<Self>, StorageDeviceError> {
+        let objects = client.object_manager().get_managed_objects().await?;
+        let mut volumes = Vec::new();
+        for (path, interfaces) in &objects {
+            let on_drive = interface(interfaces, BLOCK_INTERFACE)
+                .and_then(|block| object_path_property(block, "Drive"));
+            if on_drive.as_ref() == Some(drive)
+                && udisks_row_kind(interfaces) != UdisksRowKind::Skipped
+            {
+                volumes.push(Self::resolve(client, path.to_string()).await?);
+            }
+        }
+        Ok(volumes)
+    }
+
     pub(crate) async fn mount(&self) -> Result<PathBuf, StorageDeviceError> {
         let content = self.content().ok_or(StorageDeviceError::Locked)?;
-        let filesystem = optional_filesystem(content)
+        mount_if_filesystem(content)
             .await?
-            .ok_or(StorageDeviceError::NoFilesystem)?;
-        Ok(PathBuf::from(
-            filesystem.mount(standard_options(false)).await?,
-        ))
+            .ok_or(StorageDeviceError::NoFilesystem)
     }
 
     /// 卸载文件系统；加密分区接着重新上锁——GVfs、Solid 卸载加密卷都这样，
@@ -149,10 +166,19 @@ impl UdisksVolume {
     pub(crate) async fn unmount(&self) -> Result<(), StorageDeviceError> {
         if let Some(content) = self.content() {
             if let Some(filesystem) = optional_filesystem(content).await? {
-                if !filesystem.mount_points().await?.is_empty() {
-                    match filesystem.unmount(standard_options(false)).await {
-                        Ok(()) | Err(udisks2::Error::NotMounted) => {}
-                        Err(error) => return Err(error.into()),
+                let mount_points = filesystem.mount_points().await?;
+                if !mount_points.is_empty() {
+                    match call_udisks(filesystem.inner(), "Unmount").await {
+                        Err(StorageDeviceError::Busy { .. }) => {
+                            let folders = mount_points
+                                .into_iter()
+                                .filter_map(path_from_udisks_bytes)
+                                .collect();
+                            return Err(StorageDeviceError::Busy {
+                                programs: programs_using(folders).await,
+                            });
+                        }
+                        unmounted => unmounted?,
                     }
                 }
             }
@@ -162,11 +188,7 @@ impl UdisksVolume {
             cleartext: Some(_),
         } = self
         {
-            encrypted
-                .encrypted()
-                .await?
-                .lock(standard_options(false))
-                .await?;
+            call_udisks::<()>(encrypted.encrypted().await?.inner(), "Lock").await?;
         }
         Ok(())
     }
@@ -194,13 +216,14 @@ impl UdisksVolume {
             } => encrypted,
         };
         let proxy = encrypted.encrypted().await?;
-        // 直接调方法：udisks2 crate 把 UDisks 的错误转成枚举时丢掉了原话，
-        // 「密码不对」和别的失败只有原话能看出来。
         let cleartext: OwnedObjectPath = proxy
             .inner()
             .call("Unlock", &(passphrase, standard_options(false)))
             .await
-            .map_err(unlock_error)?;
+            .map_err(|error| match udisks_error(error) {
+                StorageDeviceError::Refused(message) => StorageDeviceError::Unlock(message),
+                error => error,
+            })?;
         mount_if_filesystem(&client.object(cleartext)?).await
     }
 
@@ -241,17 +264,37 @@ async fn mount_if_filesystem(
     let Some(filesystem) = optional_filesystem(object).await? else {
         return Ok(None);
     };
-    Ok(Some(PathBuf::from(
-        filesystem.mount(standard_options(false)).await?,
-    )))
+    let path: String = call_udisks(filesystem.inner(), "Mount").await?;
+    Ok(Some(PathBuf::from(path)))
 }
 
-fn unlock_error(error: udisks2::zbus::Error) -> StorageDeviceError {
-    match error {
-        udisks2::zbus::Error::MethodError(_, Some(message), _) => {
-            StorageDeviceError::Unlock(message)
-        }
-        error => StorageDeviceError::Dbus(error),
+/// 让 UDisks 做一件只带标准选项的事。直接调方法：udisks2 crate 把错误转成枚举时丢掉了原话，
+/// 挂不上、弹不出的原因只有原话里有。
+pub(crate) async fn call_udisks<Reply>(
+    proxy: &udisks2::zbus::Proxy<'_>,
+    method: &'static str,
+) -> Result<Reply, StorageDeviceError>
+where
+    Reply: for<'d> udisks2::zbus::zvariant::DynamicDeserialize<'d>,
+{
+    proxy
+        .call(method, &(standard_options(false),))
+        .await
+        .map_err(udisks_error)
+}
+
+fn udisks_error(error: udisks2::zbus::Error) -> StorageDeviceError {
+    let udisks2::zbus::Error::MethodError(name, Some(message), _) = &error else {
+        return StorageDeviceError::Dbus(error);
+    };
+    match name.strip_prefix("org.freedesktop.UDisks2.Error.") {
+        Some("DeviceBusy") => StorageDeviceError::Busy {
+            programs: Vec::new(),
+        },
+        Some("NotAuthorizedDismissed") => StorageDeviceError::Dismissed,
+        Some("NotAuthorized" | "NotAuthorizedCanObtain") => StorageDeviceError::NotAuthorized,
+        Some(_) => StorageDeviceError::Refused(message.clone()),
+        None => StorageDeviceError::Dbus(error),
     }
 }
 
@@ -264,6 +307,8 @@ pub enum SavedPassphraseUnlock {
     Unlocked(Option<PathBuf>),
     /// 存的密码解不开（密码改过等），附 UDisks 的原话。
     Rejected(String),
+    /// 钥匙串读不了（没有在跑、用户没给它解锁），附原因；自己输密码照样能解。
+    KeyringUnavailable(String),
 }
 
 /// 解锁框里勾没勾「记住密码」。
@@ -285,8 +330,10 @@ pub(crate) async fn unlock_with_saved_passphrase(
     client: &Client,
     volume: &UdisksVolume,
 ) -> Result<SavedPassphraseUnlock, StorageDeviceError> {
-    let Some(passphrase) = lookup_passphrase(&volume.uuid().await?).await? else {
-        return Ok(SavedPassphraseUnlock::NotSaved);
+    let passphrase = match lookup_passphrase(&volume.uuid().await?).await {
+        Ok(Some(passphrase)) => passphrase,
+        Ok(None) => return Ok(SavedPassphraseUnlock::NotSaved),
+        Err(reason) => return Ok(SavedPassphraseUnlock::KeyringUnavailable(reason)),
     };
     match volume.unlock_and_mount(client, &passphrase).await {
         Ok(mount_path) => Ok(SavedPassphraseUnlock::Unlocked(mount_path)),
@@ -318,22 +365,27 @@ pub(crate) async fn unlock(
     })
 }
 
-async fn lookup_passphrase(uuid: &str) -> Result<Option<String>, StorageDeviceError> {
+async fn lookup_passphrase(uuid: &str) -> Result<Option<String>, String> {
     if uuid.is_empty() {
         return Ok(None);
     }
-    let output = Command::new(SECRET_TOOL)
+    let output = match Command::new(SECRET_TOOL)
         .args(["lookup", PASSPHRASE_UUID_ATTRIBUTE, uuid])
         .output()
         .await
-        .map_err(|error| StorageDeviceError::Keyring(error.to_string()))?;
+    {
+        Ok(output) => output,
+        // 没装 `secret-tool`（可选的依赖）就从来没存过。
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
     if !output.status.success() {
         // 没存过时 secret-tool 静默退出 1；有报错文字才是钥匙串本身出了问题。
         let stderr = stderr_text(&output);
         return if stderr.is_empty() {
             Ok(None)
         } else {
-            Err(StorageDeviceError::Keyring(stderr))
+            Err(stderr)
         };
     }
     Ok(password_from_lookup_stdout(&output.stdout))

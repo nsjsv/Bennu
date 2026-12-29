@@ -55,22 +55,15 @@ pub struct UnlockAttempt {
 }
 
 impl EncryptedUnlock {
-    pub fn new(device: &SidebarDeviceEntry) -> Self {
+    /// `problem`：没能用上钥匙串里存的密码时，先说清楚为什么又要输。
+    pub fn new(device: &SidebarDeviceEntry, problem: Option<String>) -> Self {
         Self {
             device: device.id.clone(),
             label: device.label.clone(),
             passphrase: Passphrase::default(),
             retention: PassphraseRetention::Forget,
             phase: UnlockPhase::Editing,
-            problem: None,
-        }
-    }
-
-    /// 钥匙串里存的密码解不开时开的框：先说清楚为什么又要输。
-    pub fn after_rejected_saved_passphrase(device: &SidebarDeviceEntry, reason: &str) -> Self {
-        Self {
-            problem: Some(tr!("The saved password did not work: %1", reason)),
-            ..Self::new(device)
+            problem,
         }
     }
 
@@ -162,7 +155,7 @@ mod tests {
 
     #[test]
     fn an_empty_passphrase_cannot_be_submitted() {
-        let mut unlock = EncryptedUnlock::new(&locked_device());
+        let mut unlock = EncryptedUnlock::new(&locked_device(), None);
 
         assert_eq!(unlock.submit(), None);
         assert!(!unlock.is_unlocking());
@@ -170,7 +163,7 @@ mod tests {
 
     #[test]
     fn submitting_locks_the_form_until_the_result_and_a_failure_reopens_it() {
-        let mut unlock = EncryptedUnlock::new(&locked_device());
+        let mut unlock = EncryptedUnlock::new(&locked_device(), None);
         unlock.set_passphrase(Passphrase::new("secret".to_owned()));
         unlock.set_retention(PassphraseRetention::Remember);
 
@@ -194,18 +187,8 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_saved_passphrase_explains_why_the_form_opened() {
-        let unlock = EncryptedUnlock::after_rejected_saved_passphrase(&locked_device(), "wrong");
-
-        assert!(unlock
-            .problem()
-            .is_some_and(|problem| problem.contains("wrong")));
-        assert!(!unlock.remembers());
-    }
-
-    #[test]
     fn the_passphrase_never_shows_in_debug_output() {
-        let mut unlock = EncryptedUnlock::new(&locked_device());
+        let mut unlock = EncryptedUnlock::new(&locked_device(), None);
         unlock.set_passphrase(Passphrase::new("hunter2".to_owned()));
 
         assert!(!format!("{unlock:?}").contains("hunter2"));

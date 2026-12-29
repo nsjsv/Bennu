@@ -642,8 +642,9 @@ impl TextPreviewDocument {
                 self.rows.pop_back();
             }
             self.at_end = false;
-            self.revision += 1;
         }
+        // 窗口没到文件尾时行没变，文件变长了滑块也要跟着变。
+        self.revision += 1;
         let mut reads = self.extension_reads();
         if self.index_run.is_none() {
             reads.extend(self.start_counting());

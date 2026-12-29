@@ -1,7 +1,6 @@
 //! Tondo 画的文本查看器（[`super::text_viewer`]）：画出看得见的行和行号，滚轮滚、把看得见的范围报给引擎。
 //! 不连显示服务器，画到不再动。
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bennu_theme::file_icons::FileIconStyle;
@@ -11,7 +10,7 @@ use tondo::{
     Size, Transfer, WindowRequests,
 };
 use tondo_ui::readable::check_readable;
-use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
+use tondo_ui::{space, App, Element, Handle, Runtime, WindowId, MAIN_WINDOW};
 
 use super::text_viewer;
 use crate::engine::test_support::test_engine;
@@ -32,6 +31,7 @@ struct Host {
     view: TextViewSettings,
     /// 像引擎那样替文档读：在读的那些，下一件事来的时候读完（读得没有拖得快）。`None` 是只记消息。
     reading: Option<Vec<TextRead>>,
+    elsewhere: Option<Handle<Self>>,
 }
 
 impl PreviewHost for Host {
@@ -83,6 +83,10 @@ impl PreviewHost for Host {
 }
 
 impl App for Host {
+    fn started(&mut self, handle: Handle<Self>) {
+        self.elsewhere = Some(handle);
+    }
+
     fn view(&self, _window: WindowId) -> Element<Self> {
         let document = self
             .engine
@@ -90,15 +94,13 @@ impl App for Host {
             .as_ref()
             .expect("开着文档");
         let bar = crate::tondo_find_bar::find_bar(self, document);
-        let viewer = text_viewer(PathBuf::from(PATH), self.view).find_open(bar.is_some());
+        let viewer = text_viewer(document, self.view).find_open(bar.is_some());
         let mut parts: Vec<Element<Self>> = bar.into_iter().collect();
         parts.push(viewer.into());
         tondo_ui::column(parts).into()
     }
 }
 
-/// `document_from_bytes` 打开的文件都叫这个。
-const PATH: &str = "/tmp/text-preview-test.txt";
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 300;
 
@@ -136,6 +138,7 @@ impl Viewer {
             sent: Vec::new(),
             view,
             reading,
+            elsewhere: None,
         });
         runtime.configure(
             MAIN_WINDOW,
@@ -179,6 +182,21 @@ impl Viewer {
             }
         }
         panic!("一直在要帧");
+    }
+
+    /// 别处交来一件事 `change`（复制的进度、缩略图好了），下一帧画了哪些地方。
+    fn told(&mut self, change: impl FnOnce(&mut Host) + Send + 'static) -> Damage {
+        let handle = self.runtime.app().elsewhere.clone().expect("开始时给了");
+        handle.update(change);
+        self.runtime.woken();
+        let mut drawn = Damage::default();
+        let frame = FrameContext {
+            now: self.now,
+            previous_frame: Duration::ZERO,
+        };
+        self.runtime
+            .paint(MAIN_WINDOW, frame, &mut self.canvas, &mut drawn);
+        drawn
     }
 
     /// 发一个输入，画到不动，交回窗口要做的事（复制、主选区）。
@@ -342,6 +360,36 @@ fn a_double_click_selects_a_word() {
     viewer.release(65.0, y);
     let copied = viewer.ctrl("c").copy.expect("复制选中的词");
     assert_eq!(copied, Transfer::Text("hello".to_owned()));
+}
+
+/// 双击以后按着拖按词扩，三击按段扩：按下时选的那一个一直选着，往前拖也一样。
+#[test]
+fn dragging_after_a_double_or_triple_click_goes_by_words_or_lines() {
+    let copied = |clicks: usize, from: (f64, f64), to: (f64, f64)| {
+        let mut viewer = Viewer::showing(b"alpha beta gamma\nsecond line\nthird\n".to_vec());
+        let (y, height) = first_line(&viewer);
+        let at = |(x, row): (f64, f64)| (x, y + row * height);
+        let ((x, y), (to_x, to_y)) = (at(from), at(to));
+        for _ in 1..clicks {
+            viewer.press(x, y);
+            viewer.release(x, y);
+        }
+        viewer.press(x, y);
+        viewer.send(InputEvent::PointerMoved { x: to_x, y: to_y });
+        let primary = viewer.release(to_x, to_y).primary;
+        let copied = viewer.ctrl("c").copy;
+        assert_eq!(copied, primary.map(Transfer::Text), "松手写主选区");
+        copied
+    };
+    let text = |text: &str| Some(Transfer::Text(text.to_owned()));
+    let (alpha, beta) = ((60.0, 0.0), (105.0, 0.0));
+    assert_eq!(copied(2, alpha, beta), text("alpha beta"));
+    assert_eq!(copied(2, beta, alpha), text("alpha beta"));
+    assert_eq!(copied(2, beta, (60.0, 1.0)), text("beta gamma\nsecond"));
+    assert_eq!(
+        copied(3, (60.0, 1.0), beta),
+        text("alpha beta gamma\nsecond line")
+    );
 }
 
 #[test]
@@ -521,4 +569,59 @@ fn a_right_click_opens_the_copy_menu() {
         button: PointerButton::Secondary,
     });
     assert_eq!(viewer.runtime.popups(MAIN_WINDOW).len(), 1, "弹出了菜单");
+}
+
+/// 应用里每来一件事都重新描述一遍：文档没变，一屏的字就不重排、不重画。
+#[test]
+fn news_about_something_else_does_not_draw_the_text_again() {
+    let mut viewer = Viewer::showing(lines(1000));
+    assert!(viewer.told(|_| {}).is_empty());
+
+    let jumped = viewer.told(|host| {
+        let document = host.engine.text_preview_document.as_mut();
+        let document = document.expect("开着文档");
+        let reads = document.jump_to(TextJump::Offset(400));
+        crate::text_document::test_support::settle(document, reads);
+    });
+    assert!(!jumped.is_empty(), "文档变了照样画");
+}
+
+/// 滑着的时候不是每一帧都报，停下来的那一下总要报：状态栏上的行号、文件改写后回到哪都看最后一份。
+#[test]
+fn where_a_touchpad_glide_ends_is_reported() {
+    let document = document_from_bytes(lines(1000), TextJump::Start);
+    let mut viewer = Viewer::hosted(document, TextViewSettings::default(), Some(Vec::new()));
+    let touch = |viewer: &mut Viewer, delta| {
+        let event = InputEvent::Scroll {
+            x: 200.0,
+            y: 150.0,
+            axis: tondo::Axis::Vertical,
+            delta,
+        };
+        (viewer.runtime).input(MAIN_WINDOW, event, &mut WindowRequests::default());
+        viewer.frame();
+    };
+    for _ in 0..6 {
+        touch(&mut viewer, tondo::ScrollDelta::Pixels(25.0));
+    }
+    touch(&mut viewer, tondo::ScrollDelta::Released);
+    viewer.settle();
+    let glided = *viewer.reports().last().expect("报了");
+    // 点一下总要排一次版、报一次：报的除了光标都和停下时一样。
+    viewer.press(100.0, 100.0);
+    let there = *viewer.reports().last().expect("报了");
+    assert!(there.first_row > 0, "滑下去了：{there:?}");
+    assert_eq!(glided.first_row, there.first_row);
+}
+
+/// 全选也挪光标：状态栏跟着写最后一行，不等别的事来带一下。
+#[test]
+fn selecting_everything_reports_the_cursor() {
+    let mut viewer = Viewer::showing(lines(1000));
+    viewer.press(100.0, 20.0);
+    viewer.release(100.0, 20.0);
+    viewer.ctrl("a");
+    let cursor = viewer.reports().last().and_then(|viewport| viewport.cursor);
+    let len = document_from_bytes(lines(1000), TextJump::Start).len();
+    assert_eq!(cursor.map(|cursor| cursor.row), Some(len));
 }

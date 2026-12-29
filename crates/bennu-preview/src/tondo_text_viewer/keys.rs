@@ -141,7 +141,8 @@ pub(super) fn select_all(state: &mut State, document: &TextPreviewDocument, effe
         column: 0,
     });
     publish_primary(state, Some(document), effects);
-    effects.change |= Change::PAINT;
+    // 重排一次：光标挪了要报给引擎。
+    effects.change |= Change::LAYOUT | Change::PAINT;
 }
 
 /// 打开搜索时预先填上的：选区在一段之内、不太长时选的那几个字。

@@ -334,7 +334,7 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path, surface: PreviewLoadSurface)
         Some(document) => {
             // 搜索条、跳行条在文字上方；读不下去时下面一行说明。
             let bar = find_bar(host, document);
-            let viewer = text_viewer(path.to_path_buf(), host.text_view()).find_open(bar.is_some());
+            let viewer = text_viewer(document, host.text_view()).find_open(bar.is_some());
             let refusal = document.copy_refusal();
             let refused = toast(tr!("The selection is too large to copy."), refusal.shown)
                 .occurrence(refusal.occurrence)

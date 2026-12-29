@@ -4,7 +4,7 @@
 //! 位置见 [`RowPosition`]；滚轮、触控板的手感和滚动区一样（[`Glide`]）。代码按记号上色，颜色跟主题走；行号在左边，
 //! 只在原始行的第一段写，还没数到的先空着。全角文字（汉字、假名）用界面字体，其余等宽。
 //!
-//! 点一下放光标、拖着选、双击选词、三击选一段、Shift 点着扩选；选好的写进主选区（中键粘贴），Ctrl+C 复制（选到窗口
+//! 点一下放光标、拖着选、双击选词、三击选一段（接着拖按词、按段扩）、Shift 点着扩选；选好的写进主选区（中键粘贴），Ctrl+C 复制（选到窗口
 //! 外的交给引擎后台读）、Ctrl+A 全选（全选不把整篇读进来：选的是从文件头到文件尾两个位置）。键盘：上下滚一行、
 //! 翻页、Home/End 到头到尾，Ctrl+F 查找、Ctrl+G 跳行、F3 下一处，Ctrl+加减 0 改字号、Alt+Z 换行；Esc 先关查找条再
 //! 取消选区。查找条本身、右键菜单、拖滑块后面接着搬（见 `.trellis/tasks/12-14-tondo-preview-window/design.md`）。
@@ -28,7 +28,6 @@ use crate::text_document::{
     ClipboardTarget, JumpPlace, TextPosition, TextPreviewDocument, TextViewerEvent, TextViewport,
     ViewerJump,
 };
-use crate::text_preview_viewer::word_range;
 use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_panel::PreviewHost;
 
@@ -61,10 +60,14 @@ fn bottom_room(view: TextViewSettings) -> f32 {
     }
 }
 
-/// 停靠栏、预览窗口里的文本：`path` 是看的哪个文件（文档换成别的文件时不画旧的）。
-pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings) -> TextViewer<H> {
+/// 停靠栏、预览窗口里的文本。
+pub(crate) fn text_viewer<H: PreviewHost>(
+    document: &TextPreviewDocument,
+    view: TextViewSettings,
+) -> TextViewer<H> {
     TextViewer {
-        path,
+        path: document.path().to_path_buf(),
+        edition: (document.id(), document.revision()),
         view,
         find_open: false,
         state: State::default(),
@@ -73,7 +76,10 @@ pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings)
 }
 
 pub(crate) struct TextViewer<H> {
+    /// 看的哪个文件：文档换成别的文件时不画旧的。
     path: PathBuf,
+    /// 哪份文档、第几版：都没变就不用重排、重画。
+    edition: (u64, u64),
     view: TextViewSettings,
     /// 上面的查找条开着：关掉的那一下把键盘拿回来。
     find_open: bool,
@@ -139,12 +145,13 @@ struct Effects {
     capture: bool,
 }
 
-/// 按着主键：按在哪（窗口物理像素）、连着点了几下、挪够远开始拖了没有。
+/// 按着主键：按在哪（窗口物理像素）、连着点了几下、挪够远开始拖了没有、按下时选的那一段。
 #[derive(Clone, Copy)]
 struct Press {
     at: (f64, f64),
     clicks: u8,
     dragging: bool,
+    origin: (TextPosition, TextPosition),
 }
 
 /// 排好的一行：在文档里是哪段、排的时候有没有记号（记号后到要重排上色）、各截的颜色、离视口顶多远（逻辑像素）。
@@ -173,33 +180,9 @@ impl State {
         (self.gutter_width + GUTTER_GAP + PADDING, PADDING)
     }
 
-    /// 非空选区的两头，按先后排好。
-    fn selected(&self) -> Option<(TextPosition, TextPosition)> {
-        let (anchor, cursor) = self.anchor.zip(self.cursor)?;
-        (anchor != cursor).then(|| ordered(anchor, cursor))
-    }
-
-    /// 正文区里 `(x, y)`（逻辑像素，x 已经加上横着滚过的）落在哪个字前面。在最后一行下面算最后一行行尾。
-    fn hit(&self, x: f32, y: f32) -> Option<TextPosition> {
-        let mut last = None;
-        for row in &self.rows {
-            if y < row.y {
-                break;
-            }
-            let height = self.position.row_height(row.start);
-            if y < row.y + height {
-                let column = row.paragraph.hit(x * self.scale, (y - row.y) * self.scale);
-                return Some(TextPosition {
-                    row: row.start,
-                    column,
-                });
-            }
-            last = Some(TextPosition {
-                row: row.start,
-                column: row.paragraph.text().len(),
-            });
-        }
-        last
+    /// 自己在滚：滚轮、触控板滑行，拖着选到了边外。
+    fn scrolling(&self) -> bool {
+        self.vertical.moving() || self.horizontal.moving() || self.autoscroll != 0.0
     }
 
     /// 要引擎跳的还没跳完：没交出去的、交了还在读的。
@@ -287,9 +270,7 @@ impl<H: PreviewHost> TextViewer<H> {
         if state.reported == Some(viewport) {
             return;
         }
-        let scrolling =
-            state.vertical.moving() || state.horizontal.moving() || state.autoscroll != 0.0;
-        let due = !scrolling
+        let due = !state.scrolling()
             || state.reported.is_none_or(|reported| {
                 reported.at_bottom != viewport.at_bottom || reported.cursor != viewport.cursor
             })
@@ -361,26 +342,23 @@ fn apply_jump(state: &mut State, document: &TextPreviewDocument, jump: ViewerJum
     state.vertical.stop();
 }
 
-fn ordered(a: TextPosition, b: TextPosition) -> (TextPosition, TextPosition) {
-    if a <= b {
-        (a, b)
-    } else {
-        (b, a)
-    }
-}
-
 impl<H: PreviewHost> Widget<H> for TextViewer<H> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<H>>) -> Change {
         let incoming: TextViewer<H> = newer(newer_widget);
-        let find_closed = self.find_open && !incoming.find_open;
-        self.path = incoming.path;
-        self.view = incoming.view;
-        self.find_open = incoming.find_open;
-        // 文档的内容在应用里：每次重新描述都可能换了窗口、来了记号、跳了，排一次版对一对；字是自己画的，要一起重画。
-        let mut change = Change::LAYOUT | Change::PAINT;
-        if find_closed {
+        let mut change = Change::NONE;
+        // 滚动条拖到了哪不在文档里，是它记在 `thumb` 里的：排版时照着滚。
+        let dragged = self.state.thumb.get().or(self.state.thumb_across.get());
+        if (self.edition, self.view) != (incoming.edition, incoming.view) || dragged.is_some() {
+            // 字是自己画的，要一起重画。
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        if self.find_open && !incoming.find_open {
             change |= Change::FOCUS;
         }
+        self.path = incoming.path;
+        self.edition = incoming.edition;
+        self.view = incoming.view;
+        self.find_open = incoming.find_open;
         change
     }
 
@@ -432,7 +410,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
             if state.autoscroll != 0.0 && state.press.is_some_and(|press| press.dragging) {
                 let (x, y) = state.drag_at;
                 if let Some(at) = state.hit(x + state.scroll_x, y) {
-                    state.cursor = Some(at);
+                    state.stretch_to(at);
                 }
             }
         }
@@ -546,21 +524,24 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let state = &mut self.state;
+        let was_scrolling = state.scrolling();
         let autoscroll = state.autoscroll * seconds.min(0.05) as f32;
         let down = state.vertical.step(seconds) as f32 + autoscroll;
         let right = state.horizontal.step(seconds) as f32;
         state.pending.0 += down;
         state.pending.1 += right;
-        let moved = down != 0.0 || right != 0.0;
+        let running = state.scrolling();
+        let mut change = Change::NONE;
+        if down != 0.0 || right != 0.0 {
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        if was_scrolling && !running {
+            // 滚着的时候不是每一帧都报：停在哪，排一次版报给引擎。
+            change |= Change::LAYOUT;
+        }
         Animation {
-            change: if moved {
-                Change::LAYOUT | Change::PAINT
-            } else {
-                Change::NONE
-            },
-            running: state.vertical.moving()
-                || state.horizontal.moving()
-                || state.autoscroll != 0.0,
+            change,
+            running,
             wake: (!state.outbox.is_empty()).then_some(Duration::ZERO),
             ..Animation::IDLE
         }
@@ -661,47 +642,24 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                     _ => 1,
                 };
                 state.last_click = Some((now, x, y, clicks));
-                let hit = state.hit(text_x + state.scroll_x, text_y);
-                let extend = modifiers.shift && clicks == 1 && state.cursor.is_some();
-                match (hit, document) {
-                    (Some(at), _) if extend => {
-                        if state.anchor.is_none() {
-                            state.anchor = state.cursor;
-                        }
-                        state.cursor = Some(at);
-                    }
-                    (Some(at), Some(document)) => {
-                        // 点中的那一段是上次排版时窗口里的；这之间引擎可能换了窗口（还没重排），那一段不在了就
-                        // 当作空的一段，双击、三击只放光标。
-                        let text = document
-                            .row_index(at.row)
-                            .ok()
-                            .map_or("", |index| document.rows()[index].text.as_str());
-                        let (from, to) = match clicks {
-                            1 => (at.column, at.column),
-                            2 => word_range(text, at.column),
-                            // 三击选点中的那一段（超长行切开的段各自算一段）。
-                            _ => (0, text.len()),
-                        };
-                        state.anchor = Some(TextPosition {
-                            row: at.row,
-                            column: from,
+                match state.hit(text_x + state.scroll_x, text_y) {
+                    Some(at) => {
+                        let kept = state.anchor.or(state.cursor);
+                        let kept = kept.filter(|_| modifiers.shift && clicks == 1);
+                        state.press = Some(Press {
+                            at: (x, y),
+                            clicks,
+                            dragging: false,
+                            origin: kept
+                                .map_or_else(|| state.around(at, clicks), |kept| (kept, kept)),
                         });
-                        state.cursor = Some(TextPosition {
-                            row: at.row,
-                            column: to,
-                        });
+                        state.stretch_to(at);
                     }
-                    _ => {
+                    None => {
                         state.cursor = None;
                         state.anchor = None;
                     }
                 }
-                state.press = Some(Press {
-                    at: (x, y),
-                    clicks,
-                    dragging: false,
-                });
                 if clicks > 1 {
                     publish_primary(state, document, &mut effects);
                 }
@@ -711,7 +669,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                 Status::Handled
             }
             Event::PointerMoved { x, y } => {
-                let Some(mut press) = state.press.filter(|press| press.clicks == 1) else {
+                let Some(mut press) = state.press else {
                     return self.finish(cx, effects, Status::Ignored);
                 };
                 if !press.dragging {
@@ -721,9 +679,6 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                     }
                     press.dragging = true;
                     state.press = Some(press);
-                    if state.anchor.is_none() {
-                        state.anchor = state.cursor;
-                    }
                 }
                 let (text_x, text_y) = local(x, y);
                 let height = state.position.viewport_height;
@@ -741,7 +696,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                 );
                 let (at_x, at_y) = state.drag_at;
                 if let Some(at) = state.hit(at_x + state.scroll_x, at_y) {
-                    state.cursor = Some(at);
+                    state.stretch_to(at);
                 }
                 // 重排一次：光标挪了要报给引擎（状态栏写着第几行）。
                 effects.change |= Change::PAINT | Change::LAYOUT | Change::ANIMATE;
@@ -755,6 +710,8 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
                 state.autoscroll = 0.0;
                 if dragged {
                     publish_primary(state, document, &mut effects);
+                    // 可能正自动滚着：停在哪也要报。
+                    effects.change |= Change::LAYOUT;
                 }
                 Status::Handled
             }
@@ -783,6 +740,7 @@ impl<H: PreviewHost> From<TextViewer<H>> for Element<H> {
 }
 
 mod keys;
+mod selecting;
 mod shaping;
 #[cfg(test)]
 #[path = "tondo_text_viewer_tests.rs"]

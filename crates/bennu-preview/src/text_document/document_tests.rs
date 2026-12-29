@@ -256,6 +256,20 @@ fn appended_lines_follow_the_end_only_when_the_viewport_was_at_the_bottom() {
     );
 }
 
+/// 查看器没见到新的一版就不重排：文件变长了，看着开头也要让滑块跟着变小。
+#[test]
+fn growth_past_the_window_is_a_new_edition() {
+    let mut document = document_from_bytes(numbered_lines(200_000), TextJump::Start);
+    assert!(!document.at_end());
+    let before = document.revision();
+    let stamp = FileStamp {
+        len: document.len() + 9,
+        ..document.stamp().clone()
+    };
+    drop(document.accept_append(stamp));
+    assert_ne!(document.revision(), before);
+}
+
 #[test]
 fn copying_more_than_fifteen_megabytes_is_refused() {
     let from = TextPosition { row: 0, column: 0 };

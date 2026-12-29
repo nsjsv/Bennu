@@ -114,7 +114,7 @@ pub(crate) fn selection_text(
     Some(out)
 }
 
-fn ordered(a: TextPosition, b: TextPosition) -> (TextPosition, TextPosition) {
+pub(crate) fn ordered(a: TextPosition, b: TextPosition) -> (TextPosition, TextPosition) {
     if a <= b {
         (a, b)
     } else {

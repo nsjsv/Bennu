@@ -247,6 +247,35 @@ fn a_new_width_keeps_the_block_being_read_where_it_was() {
     }
 }
 
+/// 正好滚到两块之间：刚滚出去的那块变窄了长高，看着的不动。
+#[test]
+fn a_block_just_scrolled_out_does_not_push_what_is_being_read() {
+    let mut harness = reader(&article(12));
+    // 第三段的汉字。
+    let gone = 24;
+    // 头一下路上的块排出来，和估的不一样高；第二下就准了。
+    for _ in 0..2 {
+        let bottom = blocks(&mut harness)[gone].1.bottom();
+        harness.wheel(200.0, 150.0, f64::from(bottom) / 60.0);
+        harness.settle();
+    }
+    let before = blocks(&mut harness);
+    assert_eq!(before[gone].1.bottom(), 0, "正好贴着上沿");
+    let narrow = Size {
+        width: 300,
+        height: HEIGHT,
+    };
+    harness.runtime.configure(MAIN_WINDOW, narrow, 1.0);
+    harness.resize(narrow.width, HEIGHT);
+    harness.settle();
+    let after = blocks(&mut harness);
+    assert!(
+        after[gone].1.height > before[gone].1.height,
+        "长高了才试得出"
+    );
+    assert_eq!(after[gone + 1].1.y, before[gone + 1].1.y);
+}
+
 /// 看到一半改成编辑：停在同一处，光标在露全了的头一块上，不回到开头。
 #[test]
 fn turning_a_page_into_an_editor_stays_at_the_block_being_read() {

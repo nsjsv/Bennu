@@ -157,6 +157,14 @@ impl WindowsApp {
         if opened.is_some() && opened != opening(&self.snapshot) {
             self.typing = Some((InputField::IconSearch, String::new()));
         }
+        let menu_laid_out = |snapshot: &WindowsSnapshot| {
+            let settings = snapshot.contents.settings.as_ref();
+            settings.and_then(SettingsSnapshot::menu_laid_out)
+        };
+        if menu_laid_out(&snapshot) != menu_laid_out(&self.snapshot) {
+            // 拖到一半那一页收掉了，不会再报松手。
+            self.lifted_button = None;
+        }
         self.snapshot = snapshot;
         // 名字交了、不要了，框就收掉，不会再报失焦：草稿跟着丢，下次打开不带着上次的字。
         let settings = self.snapshot.contents.settings.as_ref();
@@ -178,6 +186,15 @@ impl WindowsApp {
     /// 交给主窗口处理；主窗口已经没了（程序在退出）就算了。
     pub(super) fn send(&self, message: Message) {
         let _ = self.messages.send(message);
+    }
+
+    /// 正打着字的那一步换了位置：草稿跟着它走。
+    pub(super) fn typing_moved(&mut self, from: InputField, to: InputField) {
+        if let Some((typing, _)) = &mut self.typing {
+            if *typing == from {
+                *typing = to;
+            }
+        }
     }
 
     /// 一个输入框：正在打字时显示自己的草稿，不然显示主窗口那边的 `value`。改了发 `changed`，回车发

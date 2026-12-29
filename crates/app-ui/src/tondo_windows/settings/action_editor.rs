@@ -286,6 +286,7 @@ impl EditorPage {
                             page.steps.insert(to, moved);
                         }
                     });
+                    app.typing_moved(InputField::StepText(from), InputField::StepText(to));
                     app.send(edit(DraftEdit::StepMoved { from, to }));
                 })
                 .into(),

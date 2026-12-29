@@ -19,7 +19,7 @@ use super::transfer::TransferPage;
 use super::SettingsWindow;
 use crate::app::tags::TagNamingTarget;
 use crate::app::FileBrowser;
-use crate::model::{SettingsCategory, SettingsSubpage};
+use crate::model::{ContextMenuSettingsPage, SettingsCategory, SettingsSubpage};
 use crate::tondo_windows::app::WindowsApp;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +93,14 @@ impl SettingsSnapshot {
             return None;
         };
         page.naming()
+    }
+
+    /// 「右键菜单」一页里正摆着哪个菜单。
+    pub(in crate::tondo_windows) fn menu_laid_out(&self) -> Option<ContextMenuSettingsPage> {
+        match &self.page {
+            Page::ContextMenus(page) => Some(page.menu()),
+            _ => None,
+        }
     }
 }
 

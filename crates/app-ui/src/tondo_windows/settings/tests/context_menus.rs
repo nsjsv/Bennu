@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use tondo::accesskit::Role;
-use tondo::{Application, InputEvent, WindowRequests};
+use tondo::{Application, InputEvent, Key, Modifiers, WindowRequests};
 use tondo_ui::PullGrid;
 
 use super::{browser_on, open_at, snapshot_of, WIDTH};
@@ -86,6 +86,51 @@ fn an_item_dragged_to_the_top_becomes_a_button_and_a_button_dragged_out_goes_awa
     let landed = buttons_sent(&mut browser, &mut window);
     assert_eq!(landed, [Copy, Paste, Rename, Open]);
     assert_eq!(window.words("Open").0.round(), strip[3].0.round());
+}
+
+/// 拖到一半这一页没了（按 Esc 关了窗口、换了一页）：再回来时那一排是原来的样子，接着拖别的，放上去的就是别的。
+#[test]
+fn a_drag_cut_short_by_leaving_the_page_is_forgotten() {
+    use FileAreaMenuItem::{Copy, Delete, Move, Paste, Rename};
+    let _running = executor().enter();
+    let (mut browser, mut window) = opened();
+    let top = window.words("Copy");
+    let (open, delete) = (window.words("Open"), window.words("Delete"));
+    drag(&mut window, open, top);
+    for category in [SettingsCategory::General, SettingsCategory::ContextMenu] {
+        browser.selected_settings_category = category;
+        // 旧的一页还在淡出，指针还按着在动。
+        window.hand_over(&browser);
+        window.send(InputEvent::PointerMoved {
+            x: top.0 + 4.0,
+            y: top.1,
+        });
+        window.release(top);
+    }
+    assert_eq!(window.words("Copy"), top);
+    drag(&mut window, delete, top);
+    window.release(top);
+    let landed = buttons_sent(&mut browser, &mut window);
+    assert_eq!(landed, [Move, Delete, Copy, Paste, Rename]);
+}
+
+/// 拖着时按 Esc 只是放回去，窗口还开着；没在拖时才交给主窗口（它来关）。
+#[test]
+fn escape_puts_a_dragged_item_back_before_it_closes_the_window() {
+    let (_, mut window) = opened();
+    let (open, top) = (window.words("Open"), window.words("Copy"));
+    drag(&mut window, open, top);
+    assert_ne!(window.words("Copy"), top);
+    window.key(Key::Escape, None, Modifiers::default());
+    assert_eq!(window.words("Copy"), top);
+    window.release(top);
+    assert!(window.sent().is_empty());
+    window.key(Key::Escape, None, Modifiers::default());
+    let sent = window.sent();
+    assert!(
+        matches!(sent.as_slice(), [Message::SideWindowKey(..)]),
+        "{sent:?}"
+    );
 }
 
 /// 不写名字时那几个挨着排在左边，拖上去也照那几格算；拖到右边空着的地方放最后一格。

@@ -108,6 +108,10 @@ impl ContextMenusPage {
         }
     }
 
+    pub(super) fn menu(&self) -> ContextMenuSettingsPage {
+        self.menu
+    }
+
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         let menu = self.menu;
         let mut top = vec![setting(
@@ -171,7 +175,7 @@ impl ContextMenusPage {
                 let landed = landing(app, &before, named);
                 match pull {
                     Pull::At(..) => app.lift_menu_button(item),
-                    Pull::Back => unreachable!("格子拖起来了就一直跟着指针"),
+                    Pull::Back => app.lifted_button = None,
                     Pull::Dropped => {
                         app.lifted_button = None;
                         // 拖出去在哪松手都是拿掉。

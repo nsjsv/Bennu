@@ -653,6 +653,52 @@ fn closing_on_a_file_switch_is_a_choice_only_without_closing_on_focus_loss() {
     }
 }
 
+/// 正在一步的框里打字时按 Alt+↑：那一步挪上去，焦点、打到一半的字都跟着它，接着打的还是它。
+#[test]
+fn a_step_moved_with_the_keyboard_takes_what_is_being_typed_along() {
+    use crate::actions::editor::{DraftEdit, StepKind};
+    use crate::app::actions::{ActionMessage, EditorMessage};
+    let mut browser = browser_on(SettingsCategory::Actions);
+    let types = browser.action_library.types();
+    let values = RunValues::starting_now();
+    let mut editor = ActionEditor::from_template(ActionTemplate::ALL[0], types, values);
+    editor.draft.steps.clear();
+    for edit in [
+        DraftEdit::StepAdded,
+        DraftEdit::StepAdded,
+        DraftEdit::StepKind(1, StepKind::Run),
+    ] {
+        editor.draft.apply(edit, types);
+    }
+    browser.settings_subpage = Some(SettingsSubpage::ActionEditor(Box::new(editor)));
+    let mut window = open_at(snapshot_of(&browser), (900, 1400));
+    let second = window.words("Step 2");
+    let fields = window.spots(Role::TextInput);
+    let command = fields.into_iter().find(|field| field.1 > second.1);
+    window.click(command.expect("命令的框在第二步里"));
+    window.type_text("ls");
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    window.key(Key::Up, None, alt);
+    window.type_text(" -a");
+    let edits: Vec<DraftEdit> = window
+        .sent()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::Action(ActionMessage::Editor(EditorMessage::Edit(edit))) => Some(edit),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        edits.contains(&DraftEdit::StepMoved { from: 1, to: 0 }),
+        "{edits:?}"
+    );
+    let typed = DraftEdit::StepText(0, "ls -a".to_owned());
+    assert_eq!(edits.last(), Some(&typed), "{edits:?}");
+}
+
 #[test]
 fn an_extension_tag_removes_itself() {
     let mut browser = browser_on(SettingsCategory::Preview);

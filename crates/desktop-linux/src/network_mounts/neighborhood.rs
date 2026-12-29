@@ -210,6 +210,7 @@ pub fn network_neighborhood_listings(
 
 #[cfg(test)]
 mod tests {
+    use super::super::InvalidNetworkAddress;
     use super::*;
     use crate::NetworkProtocol;
 
@@ -266,7 +267,7 @@ mod tests {
         // 认不出时说的是当网络位置的原因。
         assert!(matches!(
             NetworkTarget::parse("afp://mac/share"),
-            Err(NetworkMountError::InvalidUri { message, .. }) if message.contains("afp")
+            Err(NetworkMountError::InvalidUri { reason: InvalidNetworkAddress::UnknownScheme(scheme), .. }) if scheme == "afp"
         ));
     }
 }

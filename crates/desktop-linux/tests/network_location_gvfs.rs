@@ -80,6 +80,32 @@ async fn sftp_asks_its_questions_through_the_user_and_then_mounts() {
     panic!("did not mount after answering");
 }
 
+/// 服务器没开、名字找不到，和密码被拒是两回事：存着的密码靠这个留得住。只要有 GVfs 就能跑。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs GVfs, see the module docs"]
+async fn a_server_that_is_off_does_not_refuse_the_password() {
+    for address in [
+        "ftp://me@127.0.0.1:1/",
+        "ftp://me@nas.invalid/",
+        "sftp://me@127.0.0.1:1/",
+        "sftp://me@nas.invalid/",
+        "smb://me@127.0.0.1:1/share",
+        "davs://me@127.0.0.1:1/",
+    ] {
+        let answers = MountAnswers {
+            login: Some(user("right")),
+            question: None,
+        };
+        let location = NetworkLocation::parse(address).unwrap();
+        let error = mount_network_location(location, answers).await.unwrap_err();
+        println!("{address}: {error:?}");
+        assert!(matches!(
+            error,
+            NetworkMountError::MountFailed { .. } | NetworkMountError::BackendUnavailable { .. }
+        ));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs GVfs and a Samba server in the test VM, see the module docs"]
 async fn a_computer_lists_its_shares_and_a_guest_share_opens() {

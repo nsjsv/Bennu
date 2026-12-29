@@ -8,6 +8,7 @@ pub mod device_actions;
 pub mod encrypted_unlock;
 pub mod entries;
 pub mod locations;
+pub mod network_errors;
 pub mod order;
 pub mod saved_connections;
 pub mod stored;
@@ -29,6 +30,7 @@ pub use locations::{
     home_sidebar_location, sidebar_favorite_configs, sidebar_locations, SidebarLocation,
     SidebarLocationKind,
 };
+pub use network_errors::network_mount_error_text;
 pub use order::{SidebarOrder, SidebarSection, TRASH_KEY};
 pub use saved_connections::SavedNetworkConnection;
 pub use stored::{

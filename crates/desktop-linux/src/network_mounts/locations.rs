@@ -9,7 +9,7 @@ use super::answers::MountAnswers;
 use super::uri::parse_network_uri;
 use super::{
     mount_enclosing_volume, network_connection_label_from_uri, normalize_network_connection_uri,
-    NetworkMountError, NetworkProtocol,
+    InvalidNetworkAddress, NetworkMountError, NetworkProtocol,
 };
 use crate::gio_runtime::run_on_gio_thread;
 
@@ -26,7 +26,7 @@ impl NetworkLocation {
         let protocol = NetworkProtocol::for_scheme(&parts.scheme).ok_or_else(|| {
             NetworkMountError::InvalidUri {
                 uri: text.trim().to_owned(),
-                message: format!("{}:// is not a network location", parts.scheme),
+                reason: InvalidNetworkAddress::UnknownScheme(parts.scheme),
             }
         })?;
         Ok(Self {

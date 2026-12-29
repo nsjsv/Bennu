@@ -242,6 +242,18 @@ impl NetworkMountCredentials {
     }
 }
 
+/// 存下的连接有自己的钥匙串条目，不让 GVfs 再记一份。
+impl From<NetworkMountCredentials> for MountLogin {
+    fn from(credentials: NetworkMountCredentials) -> Self {
+        Self::User {
+            username: credentials.username,
+            domain: None,
+            password: credentials.password,
+            retention: PassphraseRetention::Forget,
+        }
+    }
+}
+
 impl fmt::Debug for NetworkMountCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -259,12 +271,34 @@ impl fmt::Debug for NetworkMountCredentials {
     }
 }
 
+/// 地址哪里写得不对。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidNetworkAddress {
+    #[error("missing scheme")]
+    NoScheme,
+    #[error("{0}:// is not a network location")]
+    UnknownScheme(String),
+    #[error("scheme is not valid for {}", .0.config_value())]
+    OtherProtocol(NetworkProtocol),
+    #[error("host is empty")]
+    NoHost,
+    #[error("SMB URI must include a share name")]
+    NoShare,
+    #[error("passwords must not be stored in network connection URIs")]
+    PasswordInAddress,
+    #[error("username is required when a password is provided")]
+    UsernameNeeded,
+}
+
 /// 挂载失败按 GIO 错误码分类，与系统界面语言无关；`source` 的消息由 GVfs 按系统语言给出，
 /// 原样留给用户看。
 #[derive(Debug, Error)]
 pub enum NetworkMountError {
-    #[error("invalid network URI {uri:?}: {message}")]
-    InvalidUri { uri: String, message: String },
+    #[error("invalid network URI {uri:?}: {reason}")]
+    InvalidUri {
+        uri: String,
+        reason: InvalidNetworkAddress,
+    },
     #[error(transparent)]
     Runtime(#[from] GioRuntimeError),
     #[error("{uri:?} cannot be mounted: GVfs is not running for Bennu; install gvfs and start Bennu again")]
@@ -377,12 +411,7 @@ pub async fn mount_network_connection_with_credentials(
         uri: mount_uri_for_credentials(&connection, credentials.as_ref())?,
     };
     let answers = MountAnswers {
-        login: credentials.map(|credentials| MountLogin::User {
-            username: credentials.username,
-            domain: None,
-            password: credentials.password,
-            retention: PassphraseRetention::Forget,
-        }),
+        login: credentials.map(MountLogin::from),
         question: None,
     };
     let mount_path = mount_network_location(location, answers).await?;
@@ -484,7 +513,7 @@ fn mount_uri_for_credentials(
     {
         return Err(NetworkMountError::InvalidUri {
             uri: connection.uri.clone(),
-            message: "username is required when a password is provided".to_owned(),
+            reason: InvalidNetworkAddress::UsernameNeeded,
         });
     }
     Ok(parts.to_uri_with_username(parts.canonical_scheme(), username.as_deref()))
@@ -505,25 +534,25 @@ pub fn normalize_network_connection_uri(
     let Some(mount_scheme) = protocol.mount_scheme(&parts.scheme) else {
         return Err(NetworkMountError::InvalidUri {
             uri: uri.to_owned(),
-            message: format!("scheme is not valid for {}", protocol.config_value()),
+            reason: InvalidNetworkAddress::OtherProtocol(protocol),
         });
     };
     if parts.host.is_empty() {
         return Err(NetworkMountError::InvalidUri {
             uri: uri.to_owned(),
-            message: "host is empty".to_owned(),
+            reason: InvalidNetworkAddress::NoHost,
         });
     }
     if parts.has_password {
         return Err(NetworkMountError::InvalidUri {
             uri: uri.to_owned(),
-            message: "passwords must not be stored in network connection URIs".to_owned(),
+            reason: InvalidNetworkAddress::PasswordInAddress,
         });
     }
     if protocol == NetworkProtocol::Smb && parts.path_segments.is_empty() {
         return Err(NetworkMountError::InvalidUri {
             uri: uri.to_owned(),
-            message: "SMB URI must include a share name".to_owned(),
+            reason: InvalidNetworkAddress::NoShare,
         });
     }
     Ok(parts.to_uri(mount_scheme))

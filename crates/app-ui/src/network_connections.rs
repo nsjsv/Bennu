@@ -6,6 +6,8 @@ use desktop_linux::{
     NetworkMountState, NetworkProtocol,
 };
 
+use crate::app::network_address::NetworkAddressFailure;
+
 #[derive(Debug, Clone)]
 pub(crate) enum NetworkConnectionMessage {
     AddRequested,
@@ -16,7 +18,6 @@ pub(crate) enum NetworkConnectionMessage {
     StoredCredentialsLoaded(
         NetworkConnection,
         NetworkConnectionMountCompletion,
-        NetworkConnectionCredentialFallback,
         Result<Option<NetworkMountCredentials>, String>,
     ),
     StoredCredentialsSaved(NetworkConnectionId, Result<(), String>),
@@ -24,7 +25,7 @@ pub(crate) enum NetworkConnectionMessage {
     MountFinished(
         NetworkConnection,
         NetworkConnectionMountCompletion,
-        Result<MountedNetworkConnection, String>,
+        Result<MountedNetworkConnection, NetworkAddressFailure>,
     ),
     UnmountFinished(NetworkConnection, Result<(), String>),
     UnsavedDisconnectRequested(desktop_linux::NetworkLocation),
@@ -44,12 +45,6 @@ pub(crate) enum NetworkConnectionMessage {
 pub(crate) enum NetworkConnectionMountCompletion {
     NavigateToMount,
     RefreshOnly,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NetworkConnectionCredentialFallback {
-    OpenEditor,
-    MountWithoutCredentials,
 }
 
 // 纯搬移：SavedNetworkConnection / SidebarNetworkConnectionEntry /
@@ -305,22 +300,18 @@ impl NetworkConnectionState {
         }
     }
 
-    pub(crate) fn accept_mount_error(
-        &mut self,
-        expected: &NetworkConnection,
-        error: String,
-    ) -> bool {
-        let id = &expected.id;
-        let Some(entry) = self.entries.iter_mut().find(|entry| entry.id() == id) else {
-            return false;
-        };
-        if !network_connections_share_remote_identity(&entry.connection, expected) {
-            return false;
-        }
+    /// 没在连了：没连成，或者停下来问用户（用户不答就是没连）。
+    pub(crate) fn stop_connecting(&mut self, id: &NetworkConnectionId, state: NetworkMountState) {
         self.pending_actions.remove(id);
-        entry.state = NetworkMountState::Error(error);
-        entry.remembered_credentials = None;
-        true
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id() == id) {
+            entry.state = state;
+        }
+    }
+
+    pub(crate) fn forget_credentials(&mut self, id: &NetworkConnectionId) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id() == id) {
+            entry.remembered_credentials = None;
+        }
     }
 
     pub(crate) fn accept_unmounted(&mut self, expected: &NetworkConnection) -> bool {

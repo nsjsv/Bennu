@@ -1,8 +1,11 @@
 use crate::task::Task;
+use bennu_sidebar::network_mount_error_text;
 use desktop_linux::{
-    NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkProtocol,
+    NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkMountState,
+    NetworkProtocol,
 };
 
+use super::network_address::NetworkAddressFailure;
 use super::FileBrowser;
 use crate::commands::{
     network_connection_credentials_clear_command, network_connection_credentials_lookup_command,
@@ -12,9 +15,8 @@ use crate::commands::{
 };
 use crate::model::{Message, NavigationMode};
 use crate::network_connections::{
-    NetworkConnectionCredentialFallback, NetworkConnectionEditorMode, NetworkConnectionEditorState,
-    NetworkConnectionMessage, NetworkConnectionMountCompletion, SavedNetworkConnection,
-    SidebarNetworkConnectionAction,
+    NetworkConnectionEditorMode, NetworkConnectionEditorState, NetworkConnectionMessage,
+    NetworkConnectionMountCompletion, SavedNetworkConnection, SidebarNetworkConnectionAction,
 };
 
 impl FileBrowser {
@@ -48,10 +50,9 @@ impl FileBrowser {
 
         let mut commands = Vec::new();
         for connection in connections {
-            commands.push(self.start_network_connection_mount_after_credential_lookup(
+            commands.push(self.connect_network_connection(
                 connection,
                 NetworkConnectionMountCompletion::RefreshOnly,
-                NetworkConnectionCredentialFallback::MountWithoutCredentials,
             ));
         }
         Task::batch(commands)
@@ -89,14 +90,9 @@ impl FileBrowser {
             NetworkConnectionMessage::ActionSelected(id, action) => {
                 self.perform_network_connection_action(id, action)
             }
-            NetworkConnectionMessage::StoredCredentialsLoaded(
-                connection,
-                completion,
-                fallback,
-                result,
-            ) => self.accept_network_connection_credentials_loaded(
-                connection, completion, fallback, result,
-            ),
+            NetworkConnectionMessage::StoredCredentialsLoaded(connection, completion, result) => {
+                self.accept_network_connection_credentials_loaded(connection, completion, result)
+            }
             NetworkConnectionMessage::StoredCredentialsSaved(id, result) => {
                 self.accept_network_connection_credentials_saved(id, result)
             }
@@ -166,22 +162,10 @@ impl FileBrowser {
         let Some(connection) = self.network_connections.connection(&id).cloned() else {
             return rename_command;
         };
-        let credentials = self.network_connections.remembered_credentials(&id);
-        if credentials.is_none() && network_connection_needs_credentials_editor(&connection) {
-            return Task::batch([
-                rename_command,
-                self.start_network_connection_mount_after_credential_lookup(
-                    connection,
-                    NetworkConnectionMountCompletion::NavigateToMount,
-                    NetworkConnectionCredentialFallback::OpenEditor,
-                ),
-            ]);
-        }
         Task::batch([
             rename_command,
-            self.start_network_connection_mount(
+            self.connect_network_connection(
                 connection,
-                credentials,
                 NetworkConnectionMountCompletion::NavigateToMount,
             ),
         ])
@@ -229,7 +213,7 @@ impl FileBrowser {
                 ])
             }
             Err(error) => {
-                self.show_global_error(error.to_string());
+                self.show_global_error(network_mount_error_text(&error));
                 Task::none()
             }
         }
@@ -245,18 +229,8 @@ impl FileBrowser {
                 let Some(connection) = self.network_connections.connection(&id).cloned() else {
                     return Task::none();
                 };
-                let credentials = self.network_connections.remembered_credentials(&id);
-                if credentials.is_none() && network_connection_needs_credentials_editor(&connection)
-                {
-                    return self.start_network_connection_mount_after_credential_lookup(
-                        connection,
-                        NetworkConnectionMountCompletion::NavigateToMount,
-                        NetworkConnectionCredentialFallback::OpenEditor,
-                    );
-                }
-                self.start_network_connection_mount(
+                self.connect_network_connection(
                     connection,
-                    credentials,
                     NetworkConnectionMountCompletion::NavigateToMount,
                 )
             }
@@ -286,7 +260,6 @@ impl FileBrowser {
         &mut self,
         expected_connection: NetworkConnection,
         completion: NetworkConnectionMountCompletion,
-        fallback: NetworkConnectionCredentialFallback,
         result: Result<Option<NetworkMountCredentials>, String>,
     ) -> Task<Message> {
         let id = expected_connection.id.clone();
@@ -300,44 +273,11 @@ impl FileBrowser {
             self.network_connections.pending_actions.remove(&id);
             return Task::none();
         };
-        match result {
-            Ok(Some(credentials)) => {
-                self.start_network_connection_mount(connection, Some(credentials), completion)
-            }
-            Ok(None) => self.handle_missing_network_connection_credentials(
-                connection, completion, fallback, None,
-            ),
-            Err(error) => self.handle_missing_network_connection_credentials(
-                connection,
-                completion,
-                fallback,
-                Some(tr!("Could not load saved network password: %1", error)),
-            ),
-        }
-    }
-
-    fn handle_missing_network_connection_credentials(
-        &mut self,
-        connection: NetworkConnection,
-        completion: NetworkConnectionMountCompletion,
-        fallback: NetworkConnectionCredentialFallback,
-        error: Option<String>,
-    ) -> Task<Message> {
-        if let Some(error) = error {
-            self.show_global_error(error);
-        }
-        match fallback {
-            NetworkConnectionCredentialFallback::OpenEditor => {
-                self.network_connections
-                    .pending_actions
-                    .remove(&connection.id);
-                self.open_network_connection_credentials_editor(&connection);
-                Task::none()
-            }
-            NetworkConnectionCredentialFallback::MountWithoutCredentials => {
-                self.start_network_connection_mount(connection, None, completion)
-            }
-        }
+        let credentials = result.unwrap_or_else(|error| {
+            self.show_global_error(tr!("Could not load saved network password: %1", error));
+            None
+        });
+        self.start_network_connection_mount(connection, credentials, completion)
     }
 
     fn accept_network_connection_credentials_saved(
@@ -346,8 +286,9 @@ impl FileBrowser {
         result: Result<(), String>,
     ) -> Task<Message> {
         if let Err(error) = result {
-            self.show_global_error(format!(
-                "Connected, but could not save network password: {error}"
+            self.show_global_error(tr!(
+                "Connected, but could not save the network password: %1",
+                error
             ));
         }
         Task::none()
@@ -364,11 +305,11 @@ impl FileBrowser {
         Task::none()
     }
 
-    fn accept_network_connection_mounted(
+    pub(super) fn accept_network_connection_mounted(
         &mut self,
         expected_connection: NetworkConnection,
         completion: NetworkConnectionMountCompletion,
-        result: Result<desktop_linux::MountedNetworkConnection, String>,
+        result: Result<desktop_linux::MountedNetworkConnection, NetworkAddressFailure>,
     ) -> Task<Message> {
         let id = expected_connection.id.clone();
         if !self
@@ -401,30 +342,64 @@ impl FileBrowser {
                     }
                 }
             }
-            Err(error) => {
-                let clear_command = if self
-                    .network_connections
-                    .remembered_credentials(&id)
-                    .is_some()
-                {
-                    self.network_connections
-                        .connection(&id)
-                        .cloned()
-                        .map(network_connection_credentials_clear_command)
-                        .unwrap_or_else(Task::none)
-                } else {
-                    Task::none()
-                };
-                if !self
-                    .network_connections
-                    .accept_mount_error(&expected_connection, error.clone())
-                {
-                    return Task::none();
-                }
-                self.show_global_error(tr!("Could not connect network location: %1", error));
-                clear_command
+            Err(failure) => {
+                self.accept_network_connection_failure(expected_connection, completion, failure)
             }
         }
+    }
+
+    fn accept_network_connection_failure(
+        &mut self,
+        connection: NetworkConnection,
+        completion: NetworkConnectionMountCompletion,
+        failure: NetworkAddressFailure,
+    ) -> Task<Message> {
+        let credentials = self
+            .network_connections
+            .remembered_credentials(&connection.id);
+        let refused = match &failure {
+            NetworkAddressFailure::Login(prompt) => prompt.rejected,
+            NetworkAddressFailure::Refused(_) => true,
+            NetworkAddressFailure::Question(_) | NetworkAddressFailure::Failed(_) => false,
+        };
+        // 被拒的密码才忘掉：对方没开机、没网时，存着的还是对的。
+        let forget = match refused && credentials.is_some() {
+            true => {
+                self.network_connections.forget_credentials(&connection.id);
+                network_connection_credentials_clear_command(connection.clone())
+            }
+            false => Task::none(),
+        };
+        let by_hand = completion == NetworkConnectionMountCompletion::NavigateToMount;
+        let error = match failure {
+            NetworkAddressFailure::Question(question) if by_hand => {
+                self.network_connections
+                    .stop_connecting(&connection.id, NetworkMountState::Disconnected);
+                self.ask_for_network_connection(connection, credentials, question);
+                return forget;
+            }
+            NetworkAddressFailure::Login(_) if by_hand => {
+                self.network_connections
+                    .stop_connecting(&connection.id, NetworkMountState::Disconnected);
+                self.prepare_network_connection_editor_surface();
+                self.network_connection_editor = Some(NetworkConnectionEditorState {
+                    error: refused.then(|| tr!("The user name or password was not accepted.")),
+                    ..NetworkConnectionEditorState::connect(&connection)
+                });
+                return forget;
+            }
+            // 开机时自己连的不弹框来问。
+            NetworkAddressFailure::Question(question) => question.message,
+            NetworkAddressFailure::Login(_) if refused => {
+                tr!("The user name or password was not accepted.")
+            }
+            NetworkAddressFailure::Login(_) => tr!("It needs a user name and password."),
+            NetworkAddressFailure::Refused(error) | NetworkAddressFailure::Failed(error) => error,
+        };
+        self.network_connections
+            .stop_connecting(&connection.id, NetworkMountState::Error(error.clone()));
+        self.show_global_error(tr!("Could not connect network location: %1", error));
+        forget
     }
 
     fn accept_network_connection_unmounted(
@@ -472,11 +447,6 @@ impl FileBrowser {
         command
     }
 
-    fn open_network_connection_credentials_editor(&mut self, connection: &NetworkConnection) {
-        self.prepare_network_connection_editor_surface();
-        self.network_connection_editor = Some(NetworkConnectionEditorState::connect(connection));
-    }
-
     fn prepare_network_connection_editor(&mut self) -> Task<Message> {
         let rename_command = self.commit_rename_if_active();
         self.prepare_network_connection_editor_surface();
@@ -517,14 +487,24 @@ impl FileBrowser {
         network_connection_mount_command(connection, credentials, completion)
     }
 
-    fn start_network_connection_mount_after_credential_lookup(
+    /// 连一个存下的连接，密码用这次记着的，没有就查钥匙串。都没有也照样去连：要不要登录服务器说了算，它要才问
+    /// （用密钥登录的、GVfs 自己记着密码的都不用问）。
+    fn connect_network_connection(
         &mut self,
         connection: NetworkConnection,
         completion: NetworkConnectionMountCompletion,
-        fallback: NetworkConnectionCredentialFallback,
     ) -> Task<Message> {
-        self.network_connections.set_connecting(&connection.id);
-        network_connection_credentials_lookup_command(connection, completion, fallback)
+        let id = &connection.id;
+        if self.network_connections.pending_actions.contains(id) {
+            return Task::none();
+        }
+        let remembered = self.network_connections.remembered_credentials(id);
+        // 密码只和用户名一起存。
+        if remembered.is_some() || connection.username().is_none() {
+            return self.start_network_connection_mount(connection, remembered, completion);
+        }
+        self.network_connections.set_connecting(id);
+        network_connection_credentials_lookup_command(connection, completion)
     }
 
     fn save_network_connection_editor(&mut self) -> Task<Message> {
@@ -542,7 +522,7 @@ impl FileBrowser {
                 Ok(connection) => connection,
                 Err(error) => {
                     if let Some(editor) = &mut self.network_connection_editor {
-                        editor.error = Some(error.to_string());
+                        editor.error = Some(network_mount_error_text(&error));
                     }
                     return Task::none();
                 }
@@ -646,13 +626,6 @@ fn network_mount_credentials_from_editor(
     } else {
         None
     }
-}
-
-fn network_connection_needs_credentials_editor(connection: &NetworkConnection) -> bool {
-    matches!(
-        connection.protocol,
-        NetworkProtocol::WebDav | NetworkProtocol::Sftp
-    ) || connection.username().is_some()
 }
 
 #[cfg(test)]

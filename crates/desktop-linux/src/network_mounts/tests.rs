@@ -126,8 +126,10 @@ fn mount_uri_for_credentials_requires_username_when_password_is_provided() {
 
     assert!(matches!(
         error,
-        NetworkMountError::InvalidUri { message, .. }
-            if message == "username is required when a password is provided"
+        NetworkMountError::InvalidUri {
+            reason: InvalidNetworkAddress::UsernameNeeded,
+            ..
+        }
     ));
 }
 

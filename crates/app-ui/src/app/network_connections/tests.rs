@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 
 use desktop_linux::{
-    MountedNetworkConnection, NetworkConnection, NetworkMountState,
+    LoginPrompt, MountQuestion, MountedNetworkConnection, NetworkConnection, NetworkMountState,
 };
 
 use super::*;
+use crate::app::network_address::{
+    NetworkAddressFailure, NetworkAddressMessage, NetworkAddressStep, NetworkArrival,
+};
 use crate::config;
 use crate::model::BrowserLocation;
-use crate::network_connections::{
-    NetworkConnectionCredentialFallback, NetworkConnectionEditorMode,
-    NetworkConnectionMountCompletion,
-};
+use crate::network_connections::{NetworkConnectionEditorMode, NetworkConnectionMountCompletion};
 
 fn connection() -> NetworkConnection {
     NetworkConnection::new(
@@ -86,16 +86,54 @@ fn mounted_connection(connection: NetworkConnection, mount_path: &str) -> Mounte
     }
 }
 
-fn open_missing_credentials_editor(browser: &mut FileBrowser, id: &NetworkConnectionId) {
+/// 点了连接，挂载的结果回来了。
+fn mount_finished(
+    browser: &mut FileBrowser,
+    id: &NetworkConnectionId,
+    completion: NetworkConnectionMountCompletion,
+    failure: NetworkAddressFailure,
+) {
     let connection = browser.network_connections.connection(id).unwrap().clone();
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::StoredCredentialsLoaded(
+    drop(
+        browser.handle_network_connection_message(NetworkConnectionMessage::MountFinished(
             connection,
-            NetworkConnectionMountCompletion::NavigateToMount,
-            NetworkConnectionCredentialFallback::OpenEditor,
-            Ok(None),
-        ),
+            completion,
+            Err(failure),
+        )),
+    );
+}
+
+/// 服务器说要登录；`rejected` 是刚给的那个密码不对。
+fn login_wanted(rejected: bool) -> NetworkAddressFailure {
+    NetworkAddressFailure::Login(LoginPrompt {
+        message: "Password required for nas".to_owned(),
+        default_user: String::new(),
+        default_domain: String::new(),
+        needs_username: true,
+        needs_domain: false,
+        anonymous_supported: false,
+        saving_supported: true,
+        rejected,
+    })
+}
+
+fn open_missing_credentials_editor(browser: &mut FileBrowser, id: &NetworkConnectionId) {
+    let completion = NetworkConnectionMountCompletion::NavigateToMount;
+    mount_finished(browser, id, completion, login_wanted(false));
+}
+
+/// 点一下，填上密码，去连。
+fn connect_with_a_password(browser: &mut FileBrowser, id: &NetworkConnectionId) {
+    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
+    open_missing_credentials_editor(browser, id);
+    drop(browser.handle_network_connection_message(
+        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
     ));
+    drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved));
+}
+
+fn state_of<'a>(browser: &'a FileBrowser, id: &NetworkConnectionId) -> &'a NetworkMountState {
+    &browser.network_connections.entry(id).unwrap().state
 }
 
 #[test]
@@ -254,7 +292,7 @@ fn saving_bare_smb_server_without_share_keeps_platform_validation() {
         .network_connection_editor
         .as_ref()
         .and_then(|editor| editor.error.as_deref())
-        .is_some_and(|error| error.contains("SMB URI must include a share name")));
+        .is_some_and(|error| error.contains("smb://computer/share")));
 }
 
 #[test]
@@ -413,34 +451,117 @@ fn pressing_mounted_network_connection_navigates_to_mount_path() {
     assert!(browser.network_connections.pending_actions.is_empty());
 }
 
+/// 对方没开机、没网时连不上，存着的密码还是对的：留着，下次接着用。密码真被拒了才忘掉。
 #[test]
-fn failed_remembered_credential_mount_clears_password() {
-    let (mut browser, id) = browser_with_authenticated_smb_connection();
+fn only_a_refused_password_is_forgotten() {
+    use NetworkConnectionMountCompletion::{NavigateToMount, RefreshOnly};
+    for completion in [NavigateToMount, RefreshOnly] {
+        for (failure, kept) in [
+            (
+                NetworkAddressFailure::Failed("No route to host".to_owned()),
+                true,
+            ),
+            (
+                NetworkAddressFailure::Refused("Permission denied".to_owned()),
+                false,
+            ),
+            (login_wanted(true), false),
+        ] {
+            let (mut browser, id) = browser_with_authenticated_smb_connection();
+            connect_with_a_password(&mut browser, &id);
+            mount_finished(&mut browser, &id, completion, failure);
+            let remembered = browser.network_connections.remembered_credentials(&id);
+            assert_eq!(remembered.is_some(), kept);
+        }
+    }
+}
 
+/// 点了连接，服务器说要登录才问；密码不对时说明白再问一次。
+#[test]
+fn the_password_is_asked_for_when_the_server_wants_one() {
+    let (mut browser, id) = browser_with_authenticated_smb_connection();
     drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
+    assert!(
+        browser.network_connection_editor.is_none(),
+        "还没问过服务器"
+    );
     open_missing_credentials_editor(&mut browser, &id);
+    let editor = browser.network_connection_editor.as_ref().unwrap();
+    assert_eq!(editor.mode, NetworkConnectionEditorMode::Connect);
+    assert_eq!(editor.error, None);
+
+    let completion = NetworkConnectionMountCompletion::NavigateToMount;
     drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
+        NetworkConnectionMessage::EditorPasswordChanged("wrong".to_owned()),
     ));
     drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved));
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::MountFinished(
-            browser.network_connections.connection(&id).unwrap().clone(),
-            NetworkConnectionMountCompletion::NavigateToMount,
-            Err("authentication failed".to_owned()),
-        )),
-    );
+    mount_finished(&mut browser, &id, completion, login_wanted(true));
+    let editor = browser.network_connection_editor.as_ref().unwrap();
+    assert!(editor.error.is_some());
+}
 
+/// 问密码的框按了取消：没在连了，侧栏不再写「连接中」。
+#[test]
+fn giving_up_on_the_password_stops_connecting() {
+    let (mut browser, id) = browser_with_webdav_connection();
     drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-
     assert!(matches!(
-        browser
-            .network_connection_editor
-            .as_ref()
-            .map(|editor| editor.mode),
-        Some(NetworkConnectionEditorMode::Connect)
+        state_of(&browser, &id),
+        NetworkMountState::Connecting
     ));
+    open_missing_credentials_editor(&mut browser, &id);
+    drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorCanceled));
+    assert!(matches!(
+        state_of(&browser, &id),
+        NetworkMountState::Disconnected
+    ));
+    assert!(browser.network_connections.pending_actions.is_empty());
+}
+
+/// 第一次连一台 SFTP 服务器要确认是不是它：问用户，答了带着原来的密码接着连，连上了就是这个连接连上了。
+#[test]
+fn a_question_from_the_server_is_put_to_the_user_and_then_it_connects() {
+    let (mut browser, id) = browser_with_authenticated_smb_connection();
+    connect_with_a_password(&mut browser, &id);
+    let question = MountQuestion {
+        message: "The identity of the remote computer is unknown.".to_owned(),
+        choices: vec!["Log In Anyway".to_owned(), "Cancel Login".to_owned()],
+    };
+    let completion = NetworkConnectionMountCompletion::NavigateToMount;
+    let asked = NetworkAddressFailure::Question(question.clone());
+    mount_finished(&mut browser, &id, completion, asked);
+    let open = browser.network_address.as_ref().expect("问用户");
+    assert_eq!(open.step, NetworkAddressStep::Question(question));
+    assert!(matches!(
+        state_of(&browser, &id),
+        NetworkMountState::Disconnected
+    ));
+
+    let answer = NetworkAddressMessage::ChoiceSelected(0);
+    drop(browser.update(Message::NetworkAddress(answer)));
+    let answers = &browser.network_address.as_ref().unwrap().answers;
+    assert!(answers.login.is_some() && answers.question.is_some());
+
+    let mount = PathBuf::from("/run/user/1000/gvfs/sftp:host=server");
+    let arrived = NetworkAddressMessage::Mounted(
+        browser.network_address_attempts,
+        Ok(NetworkArrival::Folder(mount.clone())),
+    );
+    drop(browser.update(Message::NetworkAddress(arrived)));
+    assert!(browser.network_address.is_none());
+    assert_eq!(browser.tab().current_directory().unwrap(), mount);
+    assert!(matches!(state_of(&browser, &id), NetworkMountState::Mounted(path) if *path == mount));
+}
+
+/// 正连着时再点（双击）不再连一遍。
+#[test]
+fn pressing_again_while_connecting_does_not_connect_twice() {
+    let (mut browser, id) = browser_with_connection();
+    let mut press = || {
+        let pressed = NetworkConnectionMessage::Pressed(id.clone());
+        browser.handle_network_connection_message(pressed).units()
+    };
+    assert_eq!((press(), press()), (1, 0));
 }
 
 #[test]
@@ -509,7 +630,9 @@ fn mount_failure_sets_global_error_and_entry_error() {
         browser.handle_network_connection_message(NetworkConnectionMessage::MountFinished(
             browser.network_connections.connection(&id).unwrap().clone(),
             NetworkConnectionMountCompletion::NavigateToMount,
-            Err("authentication failed".to_owned()),
+            Err(NetworkAddressFailure::Failed(
+                "authentication failed".to_owned(),
+            )),
         ));
     drop(command);
 

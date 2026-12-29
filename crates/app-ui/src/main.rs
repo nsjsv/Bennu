@@ -51,6 +51,7 @@ mod open_with;
 mod operation_history;
 mod operation_queue_display;
 mod operation_queue_view;
+mod regex_trouble;
 mod right_dock;
 mod root_groups;
 mod runtime_logging;

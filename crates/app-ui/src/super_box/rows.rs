@@ -91,7 +91,7 @@ impl SuperBox {
             BoxMode::Rename => {
                 match rename::plan_renames(
                     text,
-                    &context.selected.paths(),
+                    &context.selected,
                     context.current_dir,
                     context.taken,
                 ) {

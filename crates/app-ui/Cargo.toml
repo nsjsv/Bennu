@@ -34,6 +34,8 @@ parking_lot = "0.12"
 # 文件选择窗口：同一个程序带 `--file-chooser-service` 起的另一个进程。
 portal-backend = { path = "../portal-backend" }
 regex = "1.12.3"
+# 正则写错时说清错在第几个字、是什么。
+regex-syntax = "0.8"
 resvg.workspace = true
 sandboxed-decoding = { path = "../sandboxed-decoding" }
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "termios"] }

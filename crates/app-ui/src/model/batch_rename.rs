@@ -9,6 +9,7 @@ mod transforms;
 use preview::BatchRenameSource;
 pub(crate) use preview::{BatchRenamePreview, BatchRenameSources};
 pub(crate) use state::{BatchRenameState, ShownBatchRename};
+pub(crate) use transforms::{fill_name_template, split_file_name};
 
 #[cfg(test)]
 mod name_validation_tests;

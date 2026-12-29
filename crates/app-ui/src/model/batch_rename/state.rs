@@ -369,6 +369,13 @@ impl BatchRenameState {
         }
     }
 
+    /// 这条规则写错了时错在哪儿。
+    pub(crate) fn rule_trouble(&self, rule: u64) -> Option<&str> {
+        let mut troubles = self.preview.troubles.iter();
+        let trouble = troubles.find(|(id, _)| *id == rule);
+        trouble.map(|(_, words)| words.as_str())
+    }
+
     pub(crate) fn can_apply(&self) -> bool {
         self.preview.applicable
     }

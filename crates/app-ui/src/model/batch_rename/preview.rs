@@ -1,13 +1,13 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use file_core::{compare_names, validate_entry_name, BatchRenameItem};
+use file_core::{compare_names, validate_entry_name, BatchRenameItem, EntryNameKind};
 
-use super::transforms::{rename_with_rules, PreparedBatchRenameRules};
+use super::transforms::{rename_with_rules, split_file_name, PreparedBatchRenameRules};
 use super::{
     BatchRenamePreviewStatus, BatchRenameRule, BatchRenameSortMode, BatchRenameSortRule,
     BatchRenameSourceNameError,
@@ -26,6 +26,7 @@ pub(crate) struct BatchRenameSources {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BatchRenameSource {
     pub(crate) name: String,
+    pub(crate) kind: EntryNameKind,
     pub(crate) modified: Option<SystemTime>,
 }
 
@@ -41,6 +42,7 @@ impl BatchRenameSources {
             .map(|entry| match entry.name().to_str() {
                 Some(name) => Ok(BatchRenameSource {
                     name: name.to_owned(),
+                    kind: entry.kind().into(),
                     modified: entry.metadata().modified,
                 }),
                 None => Err(BatchRenameSourceNameError {
@@ -82,6 +84,8 @@ pub(crate) struct BatchRenamePreview {
     pub(super) rows: Vec<BatchRenamePreviewRow>,
     /// 没有一行有问题、至少一行要改。
     pub(super) applicable: bool,
+    /// 写错了的规则（按编号），各错在哪儿。
+    pub(super) troubles: Vec<(u64, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,15 +128,13 @@ impl BatchRenameDraft {
                 let source = self.source(item);
                 let renamed = rename_with_rules(&prepared, &self.rules, source, index);
                 let status = match renamed {
-                    Ok(_) => BatchRenamePreviewStatus::Ready,
-                    Err(_) => BatchRenamePreviewStatus::RuleError,
+                    Some(_) => BatchRenamePreviewStatus::Ready,
+                    None => BatchRenamePreviewStatus::RuleError,
                 };
                 let by_hand = self.names_by_hand.get(&item).cloned();
                 BatchRenamePreviewRow {
                     item,
-                    target_name: by_hand
-                        .or(renamed.ok())
-                        .unwrap_or_else(|| source.name.clone()),
+                    target_name: by_hand.or(renamed).unwrap_or_else(|| source.name.clone()),
                     status,
                 }
             })
@@ -177,6 +179,7 @@ impl BatchRenameDraft {
         BatchRenamePreview {
             applicable: changed && !in_the_way,
             rows,
+            troubles: prepared.into_troubles(),
         }
     }
 
@@ -196,7 +199,11 @@ impl BatchRenameDraft {
     fn sorted(&self) -> Vec<u32> {
         let mut sorted = self.order.to_vec();
         let lower = |item: &u32| self.original_name(*item).to_lowercase();
-        let extension = |item: &u32| file_extension_for_sort(self.original_name(*item));
+        let extension = |item: &u32| {
+            let source = self.source(*item);
+            let (_, extension) = split_file_name(&source.name, source.kind);
+            extension.unwrap_or_default().to_lowercase()
+        };
         let modified = |item: &u32| {
             let modified = self.source(*item).modified;
             (modified.is_none(), modified, lower(item))
@@ -227,12 +234,4 @@ impl BatchRenameDraft {
         }
         sorted
     }
-}
-
-fn file_extension_for_sort(name: &str) -> String {
-    Path::new(name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("")
-        .to_lowercase()
 }

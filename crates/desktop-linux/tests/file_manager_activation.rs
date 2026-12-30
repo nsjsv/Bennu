@@ -301,6 +301,7 @@ fn isolated_bus_window_requests_reach_the_primary_and_hide_needs_no_primary() {
         (PrimaryRequest::ShowMainWindow, "FocusMainWindow"),
         (PrimaryRequest::ToggleMainWindow, "ToggleMainWindow"),
         (PrimaryRequest::OpenSuperBox, "OpenSuperBox"),
+        (PrimaryRequest::Search("a b".into()), "Search(\"a b\""),
         (
             PrimaryRequest::EditFiles(vec!["/notes/a b.md".into()]),
             "EditFiles([\"/notes/a b.md\"]",

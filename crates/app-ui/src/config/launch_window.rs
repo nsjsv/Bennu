@@ -50,6 +50,17 @@ pub(crate) fn stored_launch_window_policy() -> LaunchWindowPolicy {
     }
 }
 
+/// 桌面搜索服务打开文件时用：它没有窗口，不加载整份配置。
+pub(crate) fn stored_terminal_emulator() -> desktop_linux::TerminalChoice {
+    match super::read_user_preferences_without_repair(&super::default_state_database_path()) {
+        Ok(preferences) => preferences.terminal_emulator,
+        Err(error) => {
+            eprintln!("bennu: settings could not be read; using the default terminal: {error}");
+            super::DEFAULT_TERMINAL_EMULATOR
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

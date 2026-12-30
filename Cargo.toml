@@ -11,6 +11,7 @@ members = [
     "crates/bennu-confine",
     "crates/bennu-decoder",
     "crates/desktop-linux",
+    "crates/desktop-search",
     "crates/display-renderer",
     "crates/file-core",
     "crates/file-operations",

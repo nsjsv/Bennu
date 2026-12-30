@@ -161,6 +161,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "desktop-linux",
+ "desktop-search",
  "fend-core",
  "file-core",
  "file-operations",
@@ -1397,6 +1398,21 @@ dependencies = [
  "tracing",
  "udisks2",
  "url",
+ "zbus",
+]
+
+[[package]]
+name = "desktop-search"
+version = "0.7.0-rc.2"
+dependencies = [
+ "bennu-localization",
+ "desktop-linux",
+ "file-core",
+ "file-search",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "zbus",
 ]
 

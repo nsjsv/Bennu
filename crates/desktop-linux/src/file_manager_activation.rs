@@ -153,6 +153,8 @@ pub enum DesktopActivationEvent {
     OpenProperties(LocalPropertyTargets, DesktopStartupId),
     /// `bennu --box`：窗口到前面，弹出超级输入框。
     OpenSuperBox(DesktopStartupId),
+    /// `bennu --search`、桌面搜索框里的「在 Bennu 里接着搜」：窗口到前面，在全部索引里搜这几个字。
+    Search(String, DesktopStartupId),
     /// `bennu --hide`：关掉主窗口，同点关闭键。
     HideMainWindow,
     /// `bennu --toggle`：窗口在前台就关掉，否则呼出到前面。
@@ -167,6 +169,7 @@ pub enum DesktopActivationEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryRequest {
     OpenSuperBox,
+    Search(String),
     ShowMainWindow,
     ToggleMainWindow,
     EditFiles(Vec<PathBuf>),
@@ -178,6 +181,7 @@ impl PrimaryRequest {
             Self::OpenSuperBox => call_primary("OpenSuperBox", &(callers_token(),)),
             Self::ShowMainWindow => call_primary("Activate", &(callers_token(),)),
             Self::ToggleMainWindow => call_primary("ToggleMainWindow", &(callers_token(),)),
+            Self::Search(text) => call_primary("Search", &(text, callers_token())),
             Self::EditFiles(paths) => call_primary("EditFiles", &(encoded(paths), callers_token())),
         }
     }
@@ -617,6 +621,14 @@ impl BrandedActivationInterface {
         try_send_event(
             &self.event_sender,
             DesktopActivationEvent::OpenSuperBox(startup_id),
+        )
+    }
+
+    fn search(&self, text: String, startup_id: String) -> zbus::fdo::Result<()> {
+        let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
+        try_send_event(
+            &self.event_sender,
+            DesktopActivationEvent::Search(text, startup_id),
         )
     }
 

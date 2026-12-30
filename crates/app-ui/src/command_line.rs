@@ -11,7 +11,7 @@ use crate::model::{
     BrowserTabSession, BrowserViewMode, ColumnBrowserViewport,
 };
 
-pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --edit       Edit Markdown files, each in a window of its own\n      --select     Select the paths in their folders, folders too, instead of opening them\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
+pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --edit       Edit Markdown files, each in a window of its own\n      --select     Select the paths in their folders, folders too, instead of opening them\n      --search TEXT Search all indexed places for TEXT (in the running window if Bennu is open)\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
 pub(crate) const VERSION_TEXT: &str = concat!("bennu ", env!("CARGO_PKG_VERSION"), "\n");
 pub(crate) const RENDERER_PROBE_ARGUMENT: &str = "--renderer-probe";
 
@@ -23,6 +23,10 @@ pub(crate) enum CommandLineAction {
     ActivationService,
     /// `--file-chooser-service`：别的程序要选文件时弹窗口的后台服务，和主窗口不是一个进程。
     FileChooserService,
+    /// `--desktop-search-service`：桌面自己的搜索框来问时，总线起的后台服务，没有窗口。
+    DesktopSearchService,
+    /// `--search`：在窗口里搜这几个字；Bennu 没开就启动后搜。
+    Search(String),
     /// `--edit`：给别的程序的「打开方式」用，只开编辑窗口。
     Edit(Vec<PathBuf>),
     /// `--box`、`--show`、`--hide`、`--toggle`：对开着的 Bennu 说一句话。
@@ -219,6 +223,19 @@ pub(crate) fn parse_arguments(
                     "--file-chooser-service",
                     CommandLineAction::FileChooserService,
                 ));
+            }
+            Long("desktop-search-service") => {
+                alone.push((
+                    "--desktop-search-service",
+                    CommandLineAction::DesktopSearchService,
+                ));
+            }
+            Long("search") => {
+                let text = parser
+                    .value()
+                    .and_then(lexopt::ValueExt::string)
+                    .map_err(|error| CommandLineError::Arguments(error.to_string()))?;
+                alone.push(("--search", CommandLineAction::Search(text)));
             }
             Long("renderer-probe") => {
                 alone.push((RENDERER_PROBE_ARGUMENT, CommandLineAction::RendererProbe));

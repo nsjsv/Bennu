@@ -26,6 +26,8 @@ DECODER_BINARY_NAME=bennu-decoder
 # 外部工具（ffmpeg、poppler、LibreOffice、7z、git）的受限启动器，同样按 <prefix>/lib/bennu/ 找。
 CONFINE_BINARY_NAME=bennu-confine
 ACTIVATION_SERVICE_FILE=io.github.nsjsv.Bennu.service
+# 桌面自己的搜索框来问时总线起的服务，和两家桌面各自认它的登记文件。
+SEARCH_BUS_SERVICE_FILE=io.github.nsjsv.Bennu.Search.service
 # 文件选择窗口：主程序带 --file-chooser-service 起的另一个进程，没有自己的程序文件。
 PORTAL_BUS_SERVICE_FILE=org.freedesktop.impl.portal.desktop.bennu.service
 PORTAL_SYSTEMD_UNIT_FILE=bennu-portal.service
@@ -60,6 +62,12 @@ install -Dm644 "${REPO_ROOT}/packaging/matugen/README.md" \
     "${PAYLOAD_DIR}/usr/share/doc/${APP_NAME}/matugen.md"
 install -Dm644 "${REPO_ROOT}/packaging/linux/${ACTIVATION_SERVICE_FILE}" \
     "${PAYLOAD_DIR}/usr/share/dbus-1/services/${ACTIVATION_SERVICE_FILE}"
+install -Dm644 "${REPO_ROOT}/packaging/linux/${SEARCH_BUS_SERVICE_FILE}" \
+    "${PAYLOAD_DIR}/usr/share/dbus-1/services/${SEARCH_BUS_SERVICE_FILE}"
+install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-krunner.desktop" \
+    "${PAYLOAD_DIR}/usr/share/krunner/dbusplugins/${APP_NAME}.desktop"
+install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-search-provider.ini" \
+    "${PAYLOAD_DIR}/usr/share/gnome-shell/search-providers/${APP_NAME}-search-provider.ini"
 # 常驻 unit：Type=dbus，经 D-Bus activation（SystemdService 关联）拉起后随会话常驻。
 install -Dm644 "${REPO_ROOT}/packaging/linux/${PORTAL_SYSTEMD_UNIT_FILE}" \
     "${PAYLOAD_DIR}/usr/lib/systemd/user/${PORTAL_SYSTEMD_UNIT_FILE}"
@@ -83,6 +91,9 @@ test -f "${PAYLOAD_DIR}/usr/share/icons/hicolor/512x512/apps/${APP_NAME}.png"
 test -f "${PAYLOAD_DIR}/usr/share/${APP_NAME}/matugen/bennu-colors.toml"
 test -f "${PAYLOAD_DIR}/usr/share/doc/${APP_NAME}/matugen.md"
 test -f "${PAYLOAD_DIR}/usr/share/dbus-1/services/${ACTIVATION_SERVICE_FILE}"
+test -f "${PAYLOAD_DIR}/usr/share/dbus-1/services/${SEARCH_BUS_SERVICE_FILE}"
+test -f "${PAYLOAD_DIR}/usr/share/krunner/dbusplugins/${APP_NAME}.desktop"
+test -f "${PAYLOAD_DIR}/usr/share/gnome-shell/search-providers/${APP_NAME}-search-provider.ini"
 test -f "${PAYLOAD_DIR}/usr/lib/systemd/user/${PORTAL_SYSTEMD_UNIT_FILE}"
 test -f "${PAYLOAD_DIR}/usr/share/dbus-1/services/${PORTAL_BUS_SERVICE_FILE}"
 test -f "${PAYLOAD_DIR}/usr/share/xdg-desktop-portal/portals/${PORTAL_DECLARATION_FILE}"

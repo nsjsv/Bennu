@@ -2,6 +2,9 @@
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 类型筛选
+    // 桌面自己的搜索框（KRunner、概览）里的结果。
+    ("Show in folder", "在文件夹中显示"),
+    ("Could not open %1", "打不开 %1"),
     ("Spreadsheets", "表格"),
     ("Video", "视频"),
     ("Images", "图片"),

@@ -118,6 +118,9 @@ fn main() -> std::process::ExitCode {
         command_line::CommandLineAction::Edit(paths) => {
             Some(desktop_linux::PrimaryRequest::EditFiles(paths.clone()))
         }
+        command_line::CommandLineAction::Search(text) => {
+            Some(desktop_linux::PrimaryRequest::Search(text.clone()))
+        }
         command_line::CommandLineAction::Instance(command_line::InstanceCommand::OpenSuperBox) => {
             Some(desktop_linux::PrimaryRequest::OpenSuperBox)
         }
@@ -147,13 +150,13 @@ fn main() -> std::process::ExitCode {
                 }
             };
         }
-        command_line::CommandLineAction::Instance(_) | command_line::CommandLineAction::Edit(_) => {
-            (
-                Some(command_line::ApplicationLaunchRequest::ConfiguredStartup),
-                false,
-                None,
-            )
-        }
+        command_line::CommandLineAction::Instance(_)
+        | command_line::CommandLineAction::Edit(_)
+        | command_line::CommandLineAction::Search(_) => (
+            Some(command_line::ApplicationLaunchRequest::ConfiguredStartup),
+            false,
+            None,
+        ),
         command_line::CommandLineAction::ActivationService => (None, true, None),
         command_line::CommandLineAction::FileChooserService => {
             // 进程里所有读写状态库的地方共用这一份连接，挑渲染方式时就要读。
@@ -164,6 +167,16 @@ fn main() -> std::process::ExitCode {
                 Ok(()) => std::process::ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("bennu: file chooser service failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
+        command_line::CommandLineAction::DesktopSearchService => {
+            runtime_logging::init();
+            return match desktop_search::run(config::stored_terminal_emulator()) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bennu: desktop search service failed: {error}");
                     std::process::ExitCode::FAILURE
                 }
             };
@@ -288,6 +301,7 @@ fn main() -> std::process::ExitCode {
                     ),
                     event @ (desktop_linux::DesktopActivationEvent::OpenProperties(_, _)
                     | desktop_linux::DesktopActivationEvent::OpenSuperBox(_)
+                    | desktop_linux::DesktopActivationEvent::Search(_, _)
                     | desktop_linux::DesktopActivationEvent::EditFiles(_, _)) => (
                         command_line::ApplicationLaunchRequest::ConfiguredStartup,
                         Some(event),
@@ -299,7 +313,7 @@ fn main() -> std::process::ExitCode {
                 command_line::ApplicationLaunchRequest::ConfiguredStartup,
                 None,
             ),
-            // `--box`、`--edit` 自己当了主实例：起来以后再照着做。
+            // `--box`、`--edit`、`--search` 自己当了主实例：起来以后再照着做。
             _ => (
                 application_launch_request.expect("ordinary launch has a request"),
                 primary_request.and_then(own_activation),
@@ -349,6 +363,10 @@ fn own_activation(
     use desktop_linux::{DesktopActivationEvent, DesktopStartupId, PrimaryRequest};
     match request {
         PrimaryRequest::OpenSuperBox => Some(DesktopActivationEvent::OpenSuperBox(
+            DesktopStartupId::none(),
+        )),
+        PrimaryRequest::Search(text) => Some(DesktopActivationEvent::Search(
+            text,
             DesktopStartupId::none(),
         )),
         PrimaryRequest::EditFiles(paths) => Some(DesktopActivationEvent::EditFiles(

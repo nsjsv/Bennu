@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Service
+Name=Bennu
+Name[zh_CN]=Bennu
+Comment=Files found by name and by what is inside them
+Comment[zh_CN]=按名字和内容找到的文件
+Icon=bennu
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Name=bennu
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.nsjsv.Bennu.Search
+X-Plasma-DBusRunner-Path=/io/github/nsjsv/Bennu/Search
+X-Plasma-Request-Actions-Once=true

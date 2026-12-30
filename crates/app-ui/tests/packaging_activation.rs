@@ -136,3 +136,38 @@ fn packaged_dbus_services_do_not_claim_the_standard_file_manager_name() {
         }
     }
 }
+
+/// 桌面自己的搜索框找得到 Bennu：两家桌面的登记文件说的名字、对象，总线能起的服务，和程序里占的是同一个。
+#[test]
+fn both_desktops_and_the_bus_name_the_same_search_service() {
+    let packaged = |name: &str| {
+        fs::read_to_string(repository_root().join("packaging/linux").join(name)).expect(name)
+    };
+    let name = desktop_search::BUS_NAME;
+    let object = desktop_search::OBJECT_PATH;
+    for (file, lines) in [
+        (
+            "io.github.nsjsv.Bennu.Search.service",
+            vec![
+                format!("Name={name}"),
+                "Exec=/usr/bin/bennu --desktop-search-service".to_owned(),
+            ],
+        ),
+        (
+            "bennu-krunner.desktop",
+            vec![
+                format!("X-Plasma-DBusRunner-Service={name}"),
+                format!("X-Plasma-DBusRunner-Path={object}"),
+            ],
+        ),
+        (
+            "bennu-search-provider.ini",
+            vec![format!("BusName={name}"), format!("ObjectPath={object}")],
+        ),
+    ] {
+        let written = packaged(file);
+        for line in lines {
+            assert!(written.lines().any(|found| found == line), "{file}: {line}");
+        }
+    }
+}

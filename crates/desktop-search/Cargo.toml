@@ -1,0 +1,19 @@
+[package]
+name = "desktop-search"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bennu-localization = { path = "../bennu-localization" }
+desktop-linux = { path = "../desktop-linux" }
+file-core = { path = "../file-core" }
+file-search = { path = "../file-search" }
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

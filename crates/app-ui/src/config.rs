@@ -29,7 +29,8 @@ pub(crate) use column_width_adjust_mode::{
 pub(crate) mod launch_window;
 mod legacy_toml;
 pub(crate) use launch_window::{
-    stored_launch_window_policy, LaunchWindowPolicy, DEFAULT_LAUNCH_WINDOW_POLICY,
+    stored_launch_window_policy, stored_terminal_emulator, LaunchWindowPolicy,
+    DEFAULT_LAUNCH_WINDOW_POLICY,
 };
 pub(crate) mod startup;
 pub(crate) use startup::StartupLocationPolicy;

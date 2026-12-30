@@ -110,6 +110,7 @@ rustPlatform.buildRustPackage {
     cp -r payload/usr/. $out/
     substituteInPlace \
       $out/share/dbus-1/services/io.github.nsjsv.Bennu.service \
+      $out/share/dbus-1/services/io.github.nsjsv.Bennu.Search.service \
       $out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bennu.service \
       $out/lib/systemd/user/bennu-portal.service \
       --replace-fail /usr/bin/bennu $out/bin/bennu

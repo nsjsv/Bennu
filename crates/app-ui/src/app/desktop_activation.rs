@@ -6,7 +6,9 @@ use desktop_linux::{DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequ
 
 use super::startup::StartupLocation;
 use super::FileBrowser;
-use crate::model::{BrowserLocation, BrowserTab, FilePropertiesTargetSet, Message};
+use crate::model::{
+    BrowserLocation, BrowserTab, FilePropertiesTargetSet, Message, SearchFilterPresetState,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DesktopWorkspaceMergePlan {
@@ -90,6 +92,17 @@ impl FileBrowser {
                     "desktop activation requested the super box"
                 );
                 Task::batch([self.focus_main_window(&startup_id), self.open_super_box()])
+            }
+            DesktopActivationEvent::Search(text, startup_id) => {
+                tracing::debug!(
+                    target: "app_ui::desktop_activation",
+                    startup_id = startup_id.as_str(),
+                    "desktop activation requested a search"
+                );
+                Task::batch([
+                    self.focus_main_window(&startup_id),
+                    self.open_search_with(text, SearchFilterPresetState::default()),
+                ])
             }
             DesktopActivationEvent::HideMainWindow => {
                 tracing::debug!(

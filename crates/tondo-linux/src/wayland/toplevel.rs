@@ -51,8 +51,8 @@ pub(crate) struct Toplevel {
     /// 上一帧外框用的边框色、阴影色：变了要整面重拷。
     frame_colors: Option<(Color, Color)>,
     pub(crate) configured: bool,
-    /// 交了一帧、合成器的帧回调还没来：这时不画，免得一个显示周期里画好几遍。
-    pub(crate) frame_pending: bool,
+    /// 交了一帧，帧回调挂在哪块面上（窗口的，或者它的一块弹出面）；来了就是 `None`。
+    pub(crate) frame_on: Option<WlSurface>,
     retry: Option<RegistrationToken>,
     /// 换过大小：过一会儿丢掉旧大小的缓冲区。
     tidying: Option<RegistrationToken>,
@@ -126,7 +126,7 @@ impl Toplevel {
             margin: 0,
             frame_colors: None,
             configured: false,
-            frame_pending: false,
+            frame_on: None,
             retry: None,
             tidying: None,
             wakeup: None,
@@ -247,6 +247,14 @@ impl Toplevel {
 
     pub(crate) fn surface(&self) -> &WlSurface {
         self.window.wl_surface()
+    }
+
+    /// 交了的那一帧还没回调：这时不画，免得一个显示周期里画好几遍。挂着回调的弹出面收掉了就不等了，它的
+    /// 回调不会再来（菜单正淡入时在外面点一下，合成器马上收掉它），再等下去窗口再也不画。
+    pub(crate) fn frame_pending(&self) -> bool {
+        self.frame_on.as_ref().is_some_and(|surface| {
+            surface == self.surface() || self.popups.id_of(surface).is_some()
+        })
     }
 
     pub(crate) fn xdg_surface(
@@ -442,7 +450,7 @@ impl Client {
             Some(presented) => {
                 let surface = presented.surface();
                 surface.frame(&self.queue, surface.clone());
-                top.frame_pending = true;
+                top.frame_on = Some(surface.clone());
             }
             // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好、显卡刚退回 CPU）：等不到帧回调，
             // 隔一会儿再试。

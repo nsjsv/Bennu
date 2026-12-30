@@ -393,7 +393,7 @@ impl Client {
     /// 应用说要不要）。
     fn wants_redraw(&self, index: usize) -> bool {
         let top = &self.windows[index];
-        let ready = !top.frame_pending && (top.woken || self.app.wants_frame(top.id));
+        let ready = !top.frame_pending() && (top.woken || self.app.wants_frame(top.id));
         top.configured && (top.resized || ready)
     }
 
@@ -481,8 +481,8 @@ impl CompositorHandler for Client {
     }
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
-        if let Some((index, _)) = self.locate(surface) {
-            self.windows[index].frame_pending = false;
+        for top in &mut self.windows {
+            top.frame_on.take_if(|awaited| awaited == surface);
         }
     }
 

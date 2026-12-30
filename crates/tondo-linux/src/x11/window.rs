@@ -53,8 +53,8 @@ pub(crate) struct X11Window {
     pub(crate) mapped: bool,
     /// 露出来了（服务器不替窗口留画面）、外框宽度变了：下一帧整窗交。
     pub(crate) exposed: bool,
-    /// 交了一帧、服务器还没拷完：这时不画。
-    pub(crate) frame_pending: bool,
+    /// 交了一帧，服务器正往哪个 X 窗口（自己的，或者一块弹出面的）上拷；拷完了是 `None`。
+    pub(crate) frame_on: Option<XWindow>,
     /// 最早什么时候画下一帧（上一帧开始画加一次刷新）。
     pub(crate) next_frame: Instant,
     pub(crate) frame_timer: Option<RegistrationToken>,
@@ -87,6 +87,13 @@ pub(crate) struct X11Window {
 }
 
 impl X11Window {
+    /// 交了的那一帧服务器还没拷完：这时不画。拷着的弹出面收掉了就不等了：拷完的回信认不出是哪个窗口的，
+    /// 再等下去窗口再也不画。
+    pub(crate) fn frame_pending(&self) -> bool {
+        self.frame_on
+            .is_some_and(|xid| xid == self.xid || self.popups.id_of(xid).is_some())
+    }
+
     pub(crate) fn timers(&self) -> impl Iterator<Item = RegistrationToken> + '_ {
         self.wakeup
             .map(|(_, token)| token)
@@ -259,7 +266,7 @@ impl Client {
             popups: Popups::default(),
             mapped: false,
             exposed: true,
-            frame_pending: false,
+            frame_on: None,
             next_frame: Instant::now(),
             frame_timer: None,
             wakeup: None,
@@ -516,10 +523,11 @@ impl Client {
         let sent =
             top.output
                 .present(&self.conn, self.shared_memory, &drawable, &damage, framed)?;
-        let waits = self.sent(index, sent);
-        let popups_wait = self.present_popups(index)?;
+        let xid = drawable.xid;
+        let window = self.sent(index, sent).then_some(xid);
+        let popup = self.present_popups(index)?;
         let top = &mut self.windows[index];
-        top.frame_pending = waits || popups_wait;
+        top.frame_on = window.or(popup);
         top.next_frame = started + self.frame_interval;
         if !damage.is_empty() {
             top.previous_frame = started.elapsed();
@@ -579,8 +587,8 @@ impl Client {
 
     /// 服务器拷完了某个窗口或弹出面的那一帧。
     pub(crate) fn frame_done(&mut self, drawable: XWindow) {
-        if let Some((index, _)) = self.locate(drawable) {
-            self.windows[index].frame_pending = false;
+        for top in &mut self.windows {
+            top.frame_on.take_if(|awaited| *awaited == drawable);
         }
     }
 

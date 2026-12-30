@@ -329,8 +329,11 @@ impl Client {
         })
     }
 
-    /// 画窗口 `index` 的弹出面。返回要不要等服务器回信。
-    pub(crate) fn present_popups(&mut self, index: usize) -> Result<bool, ReplyOrIdError> {
+    /// 画窗口 `index` 的弹出面。返回头一块要等服务器回信的。
+    pub(crate) fn present_popups(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<XWindow>, ReplyOrIdError> {
         let top = &mut self.windows[index];
         let window = top.id;
         let mut sent = Vec::new();
@@ -355,19 +358,18 @@ impl Client {
                 // 四周画影子的那一圈是透明的。
                 translucent: true,
             };
-            sent.push(open.output.present(
-                &self.conn,
-                self.shared_memory,
-                &drawable,
-                &damage,
-                None,
-            )?);
+            let presented =
+                open.output
+                    .present(&self.conn, self.shared_memory, &drawable, &damage, None)?;
+            sent.push((open.xid, presented));
         }
-        let mut waits = false;
-        for sent in sent {
-            waits |= self.sent(index, sent);
+        let mut waited = None;
+        for (xid, sent) in sent {
+            if self.sent(index, sent) {
+                waited = waited.or(Some(xid));
+            }
         }
-        Ok(waits)
+        Ok(waited)
     }
 
     /// 窗口 `index` 换了画法：开着的弹出面跟着换上新的画布（应用看到新画布会整面画）。

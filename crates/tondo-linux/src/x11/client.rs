@@ -455,7 +455,7 @@ impl Client {
     /// 映射了、上一帧服务器拷完了，应用要画（或者定时到了、露出来了，不管应用说要不要）。
     fn wants_redraw(&self, index: usize) -> bool {
         let top = &self.windows[index];
-        top.mapped && !top.frame_pending && (top.woken || self.app.wants_frame(top.id))
+        top.mapped && !top.frame_pending() && (top.woken || self.app.wants_frame(top.id))
     }
 
     /// 没到下一次刷新：到了再来（定一个就够）。

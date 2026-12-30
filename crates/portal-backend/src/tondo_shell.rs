@@ -70,8 +70,8 @@ pub(crate) struct PortalShell {
     /// 预览里的图换成 Tondo 的（画界面时要）。
     /// 每个窗口在哪块屏幕上（平台说过的）：预览量屏幕时答开它的那个选择窗所在的。
     screens: HashMap<WindowId, tondo::Screen>,
-    /// 哪个输入框该有键盘焦点（门户要的，或者用户点进去的），拿到焦点时怎么选。
-    focus: Option<Focus>,
+    /// 各会话（按请求路径）里键盘在哪个输入框（门户要的，或者用户点进去的），拿到焦点时怎么选。不在里面的，键盘归列表。
+    focus: HashMap<String, Focus>,
     /// 门户要放进剪贴板的，框架下次来取。
     clipboard_writes: Vec<ClipboardWrite>,
     /// 这个选择窗要读剪贴板，还没交给平台。
@@ -81,12 +81,13 @@ pub(crate) struct PortalShell {
     launch_tokens: LaunchTokens,
 }
 
-/// 一个输入框：哪个会话（请求路径）里的哪个框。
+/// 一个会话里键盘在哪个输入框。
 #[derive(Clone, Debug, PartialEq)]
 struct Focus {
-    request_path: String,
     field: PortalField,
     selection: TextSelection,
+    /// 要过几次全选：框已经有焦点时再要一次（又按了 Ctrl+L），也得再选上。
+    select_all_requests: u64,
     /// 光标放到字的末尾（打字跳进地址栏以后接着打）。
     at_end: bool,
 }
@@ -170,7 +171,7 @@ impl PortalShell {
             thumbnails: std::cell::RefCell::default(),
             preview_window: preview::PreviewWindowShell::default(),
             screens: HashMap::new(),
-            focus: None,
+            focus: HashMap::new(),
             clipboard_writes: Vec::new(),
             paste_wanted: None,
             content_keyboard: false,
@@ -184,6 +185,13 @@ impl PortalShell {
         let _runtime = self.executor.enter();
         let task = crate::update(&mut self.daemon, message);
         self.windows.follow(&self.daemon);
+        let sessions = &self.daemon.windows;
+        self.focus.retain(|request_path, _| {
+            let mut open = sessions
+                .values()
+                .map(crate::picker_session::PickerSession::request_path);
+            open.any(|open| open == request_path)
+        });
         self.preview_window.follow(&self.daemon.preview.engine);
         self.pictures
             .system_icons
@@ -252,27 +260,37 @@ impl PortalShell {
                 field,
                 selection,
             } => {
-                self.focus = Some(Focus {
+                let held = self.focus.get(&request_path);
+                let asked = held
+                    .filter(|focus| focus.field == field)
+                    .map_or(0, |focus| focus.select_all_requests);
+                let select_all_requests = match selection {
+                    TextSelection::All => asked + 1,
+                    TextSelection::Keep | TextSelection::Range { .. } => asked,
+                };
+                self.focus.insert(
                     request_path,
-                    field,
-                    selection,
-                    at_end: false,
-                });
+                    Focus {
+                        field,
+                        selection,
+                        select_all_requests,
+                        at_end: false,
+                    },
+                );
             }
             PortalRequest::MoveCursorToEnd {
                 request_path,
                 field,
-            } => match &mut self.focus {
-                Some(focus) if focus.request_path == request_path && focus.field == field => {
-                    focus.at_end = true;
-                }
+            } => match self.focus.get_mut(&request_path) {
+                Some(focus) if focus.field == field => focus.at_end = true,
                 _ => {
-                    self.focus = Some(Focus {
+                    self.focus.insert(
                         request_path,
-                        field,
-                        selection: TextSelection::Keep,
-                        at_end: true,
-                    });
+                        Focus {
+                            at_end: true,
+                            ..Focus::taken(field)
+                        },
+                    );
                 }
             },
             PortalRequest::WriteClipboard(text) => {
@@ -347,37 +365,50 @@ impl PortalShell {
 
     /// 会话 `request_path` 的输入框 `field` 现在该不该有焦点、拿到时选哪段（字节）。
     fn field_focus(&self, request_path: &str, field: PortalField, text: &str) -> FieldFocus {
-        match &self.focus {
-            Some(focus) if focus.request_path == request_path && focus.field == field => {
-                FieldFocus {
-                    focused: true,
-                    select: Some(selected_bytes(text, focus)),
-                }
-            }
+        match self.focus.get(request_path) {
+            Some(focus) if focus.field == field => FieldFocus {
+                focused: true,
+                select: Some(selected_bytes(text, focus)),
+                select_all_requests: focus.select_all_requests,
+            },
             _ => FieldFocus {
                 focused: false,
                 select: None,
+                select_all_requests: 0,
             },
         }
     }
 
     /// 输入框 `field` 拿到、丢了焦点：记下来，焦点探查和下一次描述照它。
     fn field_focused(&mut self, request_path: &str, field: PortalField, focused: bool) {
-        let this = self
-            .focus
-            .as_ref()
-            .is_some_and(|focus| focus.request_path == request_path && focus.field == field);
+        let held = self.focus.get(request_path);
+        let this = held.is_some_and(|focus| focus.field == field);
         match (focused, this) {
             (true, false) => {
-                self.focus = Some(Focus {
-                    request_path: request_path.to_owned(),
-                    field,
-                    selection: TextSelection::Keep,
-                    at_end: false,
-                });
+                self.focus
+                    .insert(request_path.to_owned(), Focus::taken(field));
             }
-            (false, true) => self.focus = None,
+            (false, true) => {
+                self.focus.remove(request_path);
+            }
             (true, true) | (false, false) => {}
+        }
+    }
+
+    /// 键盘归列表：没有输入框拿着它。
+    fn list_takes_keys(&self, session: &crate::picker_session::PickerSession) -> bool {
+        !self.focus.contains_key(session.request_path())
+    }
+}
+
+impl Focus {
+    /// 用户点进、按 Tab 进了 `field`：里面选着的不动。
+    fn taken(field: PortalField) -> Self {
+        Self {
+            field,
+            selection: TextSelection::Keep,
+            select_all_requests: 0,
+            at_end: false,
         }
     }
 }
@@ -386,6 +417,7 @@ impl PortalShell {
 pub(crate) struct FieldFocus {
     focused: bool,
     select: Option<std::ops::Range<usize>>,
+    select_all_requests: u64,
 }
 
 /// 门户按字素数说选哪段，输入框按字节选。

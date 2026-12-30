@@ -25,6 +25,7 @@ const INSET: f32 = 6.0;
 const LANE_INSET: f32 = 8.0;
 
 pub(super) fn columns(
+    shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     under: f32,
@@ -41,7 +42,7 @@ pub(super) fn columns(
                 swap(lane_note([failed, details.clone()]).key(&chain[lane])).into()
             }
             DirectoryListing::Ready(_) => {
-                swap(lane_view(portal, session, lane).key(&chain[lane])).into()
+                swap(lane_view(shell, portal, session, lane).key(&chain[lane])).into()
             }
         })
         .collect();
@@ -73,7 +74,12 @@ fn lane_note(lines: impl IntoIterator<Item = String>) -> Element<PortalShell> {
         .into()
 }
 
-fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Element<PortalShell> {
+fn lane_view(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    lane: usize,
+) -> Element<PortalShell> {
     let count = session.lane_rows(lane).len();
     if count == 0 {
         return lane_note([session.empty_message()]);
@@ -83,8 +89,9 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
     })
     .striped()
     .selection(session.lane_chosen(lane))
-    // 几栏并排，上下键只归焦点栏；点进另一栏时焦点跟着选中过去（`ColumnEntriesChosen` 换焦点栏）。
-    .focused(lane == session.columns_focused())
+    // 几栏并排，上下键只归焦点栏；点进另一栏时焦点跟着选中过去（`ColumnEntriesChosen` 换焦点栏）。正在输入框里打字时哪一栏
+    // 都不要，不然一打字焦点就被拿走。
+    .focused(lane == session.columns_focused() && shell.list_takes_keys(session))
     .on_focus(move |shell: &mut PortalShell, focused| {
         if focused {
             lane_focused(shell, portal, lane);

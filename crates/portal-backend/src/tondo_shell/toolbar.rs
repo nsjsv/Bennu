@@ -103,7 +103,7 @@ fn address(
         let focus = shell.field_focus(&request_path, PortalField::Address, &editing.draft);
         let mut field = text_input(editing.draft.as_str())
             .placeholder(tr!("Go to a path; ~ is your home folder"))
-            .focused(true)
+            .select_all_requests(focus.select_all_requests)
             .on_change(move |shell: &mut PortalShell, draft| {
                 shell.session_message(portal, SessionMessage::AddressEditChanged(draft));
             })
@@ -125,7 +125,7 @@ fn address(
             })
             .width(fill());
         if let Some(range) = focus.select {
-            field = field.select_on_focus(range);
+            field = field.focused(true).select_on_focus(range);
         }
         let rows = editing
             .suggestions
@@ -253,6 +253,7 @@ fn search(
         .icon(shell.pictures.symbol(IconSymbol::Search))
         .placeholder(tr!("Search"))
         .focused(focus.focused)
+        .select_all_requests(focus.select_all_requests)
         .on_focus(move |shell: &mut PortalShell, focused| {
             shell.field_focused(&request_path, PortalField::Search, focused);
         })

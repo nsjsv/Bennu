@@ -35,7 +35,7 @@ pub(super) fn picker_window(
     // 「从手机接收」盖住文件区，收完淡掉。
     let phone = super::phone_receive::panel(portal, session);
     let receiving = phone.is_some();
-    let area = phone.unwrap_or_else(|| files::files(portal, session, under));
+    let area = phone.unwrap_or_else(|| files::files(shell, portal, session, under));
     let sheet = column![
         toolbar(shell, portal, session, state),
         swap(area.key(receiving)),

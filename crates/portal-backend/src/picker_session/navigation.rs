@@ -78,10 +78,16 @@ impl PickerSession {
             return None;
         }
         match self.pending_landing.take()? {
-            PendingLanding::Activate(path) if self.view_mode() == PickerViewMode::Columns => {
-                Some(self.columns_entry_double_clicked(0, &path))
+            PendingLanding::Activate(path) => {
+                // 和真的双击一样先选上。
+                if let Some(row) = self.scope().position(&path) {
+                    self.choose(Selection::only(row));
+                }
+                Some(match self.view_mode() {
+                    PickerViewMode::Columns => self.columns_entry_double_clicked(0, &path),
+                    PickerViewMode::List | PickerViewMode::Icons => self.activate_entry(&path),
+                })
             }
-            PendingLanding::Activate(path) => Some(self.activate_entry(&path)),
             PendingLanding::Select(paths) => Some(self.select_landed(&paths)),
         }
     }

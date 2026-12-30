@@ -89,9 +89,21 @@ impl PickerSession {
         self.choose(Selection::new(vec![reached], Some(from), Some(row)));
     }
 
-    /// 只把光标放到第一项，什么都不选。
+    /// 键盘走进一栏，光标落到第一项。选文件时连它一起选上（亮着的就是回车交出去的）；选文件夹、保存时只放光标：走进来要的是
+    /// 这个文件夹，不是它里面的第一项，打好的名字也不换掉。
     pub(super) fn put_cursor_on_first(&mut self) {
-        self.selection = Selection::new(Vec::new(), None, Some(0));
+        match self.kind {
+            PickerKind::OpenFile {
+                directory: false, ..
+            } => self.choose(Selection::only(0)),
+            PickerKind::OpenFile {
+                directory: true, ..
+            }
+            | PickerKind::SaveFile { .. }
+            | PickerKind::SaveFiles { .. } => {
+                self.selection = Selection::new(Vec::new(), None, Some(0));
+            }
+        }
     }
 
     /// 选着的、光标在的正是 `paths`（扔了、改了名字）：都放开。列表要等重读才知道它们不在了，这之间按回车不能把它们
@@ -121,7 +133,8 @@ impl PickerSession {
         Some(self.scope().entry(row))
     }
 
-    /// 双击或回车一个条目：文件夹进去；文件在选文件窗里确认（多选时确认当前选中集，里面一定有它）。
+    /// 双击或回车一个条目：文件夹进去；文件在选文件窗里和按「打开」一样，交选中的。光标在的那个不一定选着：选中的被删了，光标
+    /// 留在原位置、指着下一个，那不是用户选的。
     pub(super) fn activate_entry(&mut self, path: &Path) -> SessionEffect {
         let Some(row) = self.scope().position(path) else {
             return SessionEffect::None;
@@ -138,9 +151,6 @@ impl PickerSession {
             PickerKind::OpenFile { .. } => {
                 if !self.entry_selectable(self.scope().entry(row)) {
                     return SessionEffect::None;
-                }
-                if !self.selection.contains(row) {
-                    self.choose(Selection::only(row));
                 }
                 self.confirm()
             }

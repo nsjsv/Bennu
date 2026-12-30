@@ -291,7 +291,7 @@ fn conversion_status(session: &PickerSession) -> Option<Element<PortalShell>> {
         return Some(Element::from(status).key("在转换"));
     }
     if let Some(reason) = session.conversion_failure() {
-        return Some(notice(text(reason.to_owned()).into()).key("没转成"));
+        return Some(notice(paragraph(reason.to_owned()).into()).key("没转成"));
     }
     let first = session.first_conversion()?;
     let first = first.extension().to_ascii_uppercase();
@@ -321,7 +321,7 @@ fn overwrite_notice(portal: window::Id, session: &PickerSession) -> Option<Eleme
     };
     Some(notice(
         row![
-            text(question).width(fill()),
+            paragraph(question),
             button(decline).on_press(move |shell: &mut PortalShell| {
                 shell.session_message(portal, SessionMessage::OverwriteDeclined);
             }),

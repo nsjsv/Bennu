@@ -341,6 +341,62 @@ fn a_path_can_be_typed_into_the_save_name() {
     assert_eq!(picker.session().name_input(), "照片/1.png.pdf");
 }
 
+/// 分栏里几栏列表都想要键盘焦点：点进名字框、搜索框，按 Ctrl+L、Ctrl+Shift+N 打开的框，打的字都进框里，不被列表拿走。
+#[test]
+fn fields_take_the_typing_in_columns_too() {
+    let save = || PickerKind::SaveFile {
+        default_name: Some("报告.pdf".to_owned()),
+    };
+    let in_columns = |kind| Picker::showing(kind, PickerViewMode::Columns, &numbered(3));
+    let type_word = |picker: &mut Picker| {
+        for letter in ["新", "的"] {
+            picker.type_letter(Modifiers::default(), letter);
+            picker.settle();
+        }
+    };
+
+    let mut picker = in_columns(save());
+    type_word(&mut picker);
+    assert_eq!(
+        picker.session().name_input(),
+        "新的.pdf",
+        "一打开就能打名字"
+    );
+
+    let mut picker = in_columns(save());
+    picker.click((600.0, 300.0));
+    picker.click((600.0, f64::from(SIZE.height) - 30.0));
+    type_word(&mut picker);
+    assert!(picker.session().name_input().contains("新的"), "点进名字框");
+
+    let mut picker = in_columns(MANY);
+    picker.type_letter(CTRL, "f");
+    picker.wait();
+    type_word(&mut picker);
+    assert_eq!(picker.session().search_input(), "新的");
+
+    let mut picker = in_columns(MANY);
+    picker.type_letter(CTRL, "l");
+    picker.wait();
+    type_word(&mut picker);
+    let draft = |picker: &Picker| picker.session().address_editing().unwrap().draft.clone();
+    assert_eq!(draft(&picker), "新的", "Ctrl+L 全选着，打的字换掉地址");
+}
+
+/// 地址框一打开就全选着，打的字、粘贴的路径换掉它；改到一半再按一次又全选上。
+#[test]
+fn ctrl_l_selects_the_whole_address_every_time() {
+    let mut picker = Picker::showing(MANY, PickerViewMode::List, &numbered(3));
+    let draft = |picker: &Picker| picker.session().address_editing().unwrap().draft.clone();
+    for letter in ["甲", "乙"] {
+        picker.type_letter(CTRL, "l");
+        picker.wait();
+        picker.type_letter(Modifiers::default(), letter);
+        picker.wait();
+        assert_eq!(draft(&picker), letter);
+    }
+}
+
 /// 十万个文件里做一下不比五百个里慢出一帧（主窗口的在 `app-ui` 的 `scaling_tests.rs`）。只有优化构建的耗时有意义：
 /// `cargo test --profile fast -p portal-backend --lib one_operation_fits -- --ignored --nocapture`
 #[test]

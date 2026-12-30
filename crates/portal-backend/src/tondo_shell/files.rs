@@ -43,6 +43,7 @@ const NAME_LINES: NonZeroUsize = NonZeroUsize::new(3).expect("不是零");
 
 /// `under` 是横着滚的内容能滑到左边多远（[`tondo_ui::Strip::slides_under`]）。
 pub(super) fn files(
+    shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     under: f32,
@@ -50,7 +51,7 @@ pub(super) fn files(
     // 分栏和列表、大图是两种控件，整块换；列表和大图之间由列表自己变。条目都从原来的地方飞过去
     // （[`bennu_tondo::entry_parts`]）。
     let in_columns = session.view_mode() == PickerViewMode::Columns;
-    let shown = container(content(portal, session, under))
+    let shown = container(content(shell, portal, session, under))
         .width(fill())
         .height(fill());
     swap(Element::from(shown).key(in_columns)).flying().into()
@@ -65,7 +66,12 @@ enum Shown {
 }
 
 /// 换了地方时旧的留着，读好了才淡掉；走进去的从右边挪过来，走出来的从左边。
-fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<PortalShell> {
+fn content(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    under: f32,
+) -> Element<PortalShell> {
     let searching = matches!(session.location(), PickerLocation::Search(_));
     let (kind, shown) = match session.listing() {
         // 稍等才出现：瞬间读完就不闪。
@@ -91,7 +97,7 @@ fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<P
                 PickerViewMode::Icons => icon_grid(portal, session),
                 PickerViewMode::List => detail_list(portal, session).slides_under(under),
                 PickerViewMode::Columns => {
-                    return super::columns::columns(portal, session, under);
+                    return super::columns::columns(shell, portal, session, under);
                 }
             };
             (Shown::Entries, super::editing::with_file_menu(portal, list))

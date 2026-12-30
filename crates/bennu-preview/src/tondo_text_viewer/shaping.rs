@@ -5,6 +5,7 @@ use tondo_ui::highlight::{TextToken, TokenKind};
 use tondo_ui::{Extent, LayoutCx};
 
 use crate::panel_text::wide_script_runs;
+use crate::row_position::{MeasureRow, RowPosition};
 use crate::text_document::{TextPreviewDocument, TextRow, TextViewerEvent};
 use crate::text_preview_viewer::columns_in_row;
 use crate::text_view::TextViewSettings;
@@ -105,37 +106,86 @@ fn mono() -> FontStyle {
     }
 }
 
-impl State {
-    /// 排一行，记下它多高、多宽。放在哪由 `shape_rows` 定。
-    fn shape_row<H: PreviewHost>(
-        &mut self,
-        cx: &mut LayoutCx<'_, H>,
-        view: TextViewSettings,
+/// 照现在的字号、折行的宽排一行。
+struct RowShaper {
+    size: f32,
+    wrap_width: Option<f32>,
+}
+
+impl RowShaper {
+    /// 放在哪由 `shape_rows` 定。
+    fn shape(
+        &self,
+        text: &mut TextSystem,
         document: &TextPreviewDocument,
         row: &TextRow,
     ) -> ShapedRow {
-        let scale = self.scale;
         let tokens = document.row_tokens(row.start);
         let pieces = spans(&row.text, tokens.map_or(&[][..], |tokens| &tokens[..]));
         let styled: Vec<(&str, FontStyle)> = pieces
             .iter()
             .map(|(text, style, _)| (*text, *style))
             .collect();
-        let wrap_width = self.wrapped_at.map(|width| width * scale);
-        let paragraph = cx
-            .text()
-            .rich_paragraph(&styled, font_px(view, scale), wrap_width);
-        self.note_size(row.start, &paragraph);
         ShapedRow {
             start: row.start,
             end: row.end,
             colored: tokens.is_some(),
-            paragraph,
+            paragraph: text.rich_paragraph(&styled, self.size, self.wrap_width),
             kinds: pieces.into_iter().map(|(_, _, kind)| kind).collect(),
             marks: Vec::new(),
             marks_revision: None,
             y: 0.0,
         }
+    }
+}
+
+impl State {
+    fn shaper(&self, view: TextViewSettings) -> RowShaper {
+        RowShaper {
+            size: font_px(view, self.scale),
+            wrap_width: self.wrapped_at.map(|width| width * self.scale),
+        }
+    }
+
+    /// 排一行，记下它多高、多宽。
+    fn shape_row(
+        &mut self,
+        text: &mut TextSystem,
+        view: TextViewSettings,
+        document: &TextPreviewDocument,
+        row: &TextRow,
+    ) -> ShapedRow {
+        let shaped = self.shaper(view).shape(text, document, row);
+        self.note_size(row.start, &shaped.paragraph);
+        shaped
+    }
+
+    /// 挪看到哪。要量的行排好了留着，露出来时接着用（[`TextViewer::shape_rows`]）。
+    fn travel<T>(
+        &mut self,
+        text: &mut TextSystem,
+        view: TextViewSettings,
+        document: &TextPreviewDocument,
+        step: impl FnOnce(&mut RowPosition, &mut MeasureRow<'_>) -> T,
+    ) -> T {
+        let shaper = self.shaper(view);
+        let Self {
+            position,
+            rows,
+            widest,
+            scale,
+            ..
+        } = self;
+        step(position, &mut |row| {
+            let same = |shaped: &ShapedRow| (shaped.start, shaped.end) == (row.start, row.end);
+            let at = rows.iter().position(same).unwrap_or_else(|| {
+                rows.push(shaper.shape(text, document, row));
+                rows.len() - 1
+            });
+            let paragraph = &rows[at].paragraph;
+            *widest = widest.max(paragraph.width() / *scale);
+            paragraph.height() / *scale
+        })
     }
 
     /// 排好的行改按现在的宽折行。
@@ -216,7 +266,8 @@ impl<H: PreviewHost> TextViewer<H> {
             let top = state.position.anchor;
             if state.rows.iter().all(|row| row.start != top) {
                 if let Some(index) = state.position.anchor_index(document) {
-                    let row = state.shape_row(cx, view, document, &document.rows()[index]);
+                    let row = &document.rows()[index];
+                    let row = state.shape_row(cx.text(), view, document, row);
                     state.rows.push(row);
                 }
             }
@@ -235,7 +286,14 @@ impl<H: PreviewHost> TextViewer<H> {
                 if !state.awaits_jump(document) {
                     state.thumb_waiting = None;
                 }
-                apply_jump(state, document, jump);
+                if let Some(cursor) = jump.cursor {
+                    state.cursor = Some(cursor);
+                    state.anchor = None;
+                }
+                state.vertical.stop();
+                state.travel(cx.text(), view, document, |position, measure| {
+                    apply_jump(position, document, jump, measure);
+                });
             }
         }
         if let Some(fraction) = state.thumb.take() {
@@ -243,7 +301,9 @@ impl<H: PreviewHost> TextViewer<H> {
             let jump = match state.thumb_waiting {
                 // 前一处还没读到：这一处排在它后面。就地滚过去的话，它到了又把画面带走。
                 Some(_) => Some(state.position.jump_to_fraction(document, fraction as f32)),
-                None => (state.position).scroll_to_fraction(document, fraction as f32),
+                None => state.travel(cx.text(), view, document, |position, measure| {
+                    position.scroll_to_fraction(document, fraction as f32, measure)
+                }),
             };
             state.thumb_waiting = jump.map(|_| fraction);
             state
@@ -256,8 +316,13 @@ impl<H: PreviewHost> TextViewer<H> {
         }
         state.position.normalize(document);
         let (down, right) = std::mem::take(&mut state.pending);
-        if down != 0.0 && state.position.scroll_by(document, down) != down {
-            state.vertical.stop();
+        if down != 0.0 {
+            let went = state.travel(cx.text(), view, document, |position, measure| {
+                position.scroll_by(document, down, measure)
+            });
+            if went != down {
+                state.vertical.stop();
+            }
         }
         if right != 0.0 {
             let before = state.scroll_x;
@@ -297,7 +362,8 @@ impl<H: PreviewHost> TextViewer<H> {
                         && shaped.colored == tokens.is_some()
                 })
                 .map(|at| previous.swap_remove(at));
-            let mut shaped = reused.unwrap_or_else(|| state.shape_row(cx, view, document, row));
+            let mut shaped =
+                reused.unwrap_or_else(|| state.shape_row(cx.text(), view, document, row));
             shaped.y = y;
             if shaped.marks_revision != Some(document.revision()) {
                 shaped.marks = match_marks(document, row, &shaped.paragraph);

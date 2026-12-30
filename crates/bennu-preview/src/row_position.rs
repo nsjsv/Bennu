@@ -1,12 +1,16 @@
 //! 文本查看器的纵向位置：位置是
 //! 「视口顶上那一行的起点（字节偏移）+ 那一行里滚过的像素」，精度和文件多大无关。行高没量过的按一行估，量过的
-//! 只增不减（换了行宽、字号时整个清掉重量），位置因此不跳。
+//! 只增不减（换了行宽、字号时整个清掉重量）。估出来的只拿来估滑块多长、在哪；往上滚跨过的、拿来定底的行先真的量
+//! （[`MeasureRow`]），不然等画到才发现折成了好几行，底就在更下面，往上滚时看着的字也会往下跳。
 //!
 //! 像素都是逻辑像素。
 
 use std::collections::HashMap;
 
-use crate::text_document::{TextJump, TextPreviewDocument};
+use crate::text_document::{TextJump, TextPreviewDocument, TextRow};
+
+/// 排一行，说它真有多高。
+pub(crate) type MeasureRow<'a> = dyn FnMut(&TextRow) -> f32 + 'a;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RowPosition {
@@ -43,6 +47,11 @@ impl RowPosition {
         if height.is_finite() && height > self.row_height(start) + 0.01 {
             self.heights.insert(start, height);
         }
+    }
+
+    fn measured_height(&mut self, row: &TextRow, measure: &mut MeasureRow<'_>) -> f32 {
+        self.note_height(row.start, measure(row));
+        self.row_height(row.start)
     }
 
     /// 行宽、字号变了：量过的都不算了。
@@ -118,7 +127,12 @@ impl RowPosition {
 
     /// 按像素滚：从顶上那一行一行一行走。走不出窗口（外面的还没读进来）；窗口到了文件尾时最后一行底边最多贴住
     /// 视口底边。返回真滚了多远（被夹住的不算）。
-    pub(crate) fn scroll_by(&mut self, document: &TextPreviewDocument, delta: f32) -> f32 {
+    pub(crate) fn scroll_by(
+        &mut self,
+        document: &TextPreviewDocument,
+        delta: f32,
+        measure: &mut MeasureRow<'_>,
+    ) -> f32 {
         let rows = document.rows();
         let Some(mut index) = self.anchor_index(document) else {
             return 0.0;
@@ -135,10 +149,14 @@ impl RowPosition {
         }
         while pixel < 0.0 && index > 0 {
             index -= 1;
-            pixel += self.row_height(rows[index].start);
+            pixel += self.measured_height(&rows[index], measure);
         }
         let mut clamped = pixel.min(0.0);
         pixel = pixel.max(0.0);
+        // 估出来的底只会比真的高：估着过了底，才值得把最后一屏排出来。
+        if (index, pixel) > self.bottom(document) {
+            self.measure_last_screen(document, measure);
+        }
         let (last_index, last_pixel) = self.bottom(document);
         if (index, pixel) > (last_index, last_pixel) {
             let skipped: f32 = (last_index..index)
@@ -154,6 +172,20 @@ impl RowPosition {
             return 0.0;
         }
         delta - clamped
+    }
+
+    fn measure_last_screen(
+        &mut self,
+        document: &TextPreviewDocument,
+        measure: &mut MeasureRow<'_>,
+    ) {
+        let mut filled = 0.0;
+        for row in document.rows().iter().rev() {
+            if filled >= self.viewport_height {
+                break;
+            }
+            filled += self.measured_height(row, measure);
+        }
     }
 
     /// 能滚到的最远处：从窗口最后一行往上加行高，刚好填满视口。
@@ -274,14 +306,15 @@ impl RowPosition {
         &mut self,
         document: &TextPreviewDocument,
         fraction: f32,
+        measure: &mut MeasureRow<'_>,
     ) -> Option<TextJump> {
         let rows = document.rows();
         let first = rows.front()?;
-        if Self::whole_file(document) {
+        if Self::whole_file(document) && fraction < 1.0 {
             self.anchor = first.start;
             self.pixel = 0.0;
             let range = (self.window_height(document) - self.viewport_height).max(0.0);
-            self.scroll_by(document, fraction * range);
+            self.scroll_by(document, fraction * range, measure);
             return None;
         }
         let jump = self.jump_to_fraction(document, fraction);
@@ -301,7 +334,7 @@ impl RowPosition {
         };
         self.anchor = anchor;
         self.pixel = 0.0;
-        self.scroll_by(document, lift);
+        self.scroll_by(document, lift, measure);
         None
     }
 }

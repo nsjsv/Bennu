@@ -481,6 +481,26 @@ fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
     assert!(last.at_bottom, "到底了：{last:?}");
 }
 
+/// 每一行都折成好几行的文章：拖一次、跳一次就到最后一行，不用一次次往下凑。
+#[test]
+fn one_drag_or_one_jump_reaches_the_end_of_wrapped_text() {
+    let text = "a line much longer than the window is wide ".repeat(4) + "\n";
+    let rows = 400;
+    let last_row = ((rows - 1) * text.len()) as u64;
+    let bytes = text.repeat(rows).into_bytes();
+    let mut dragged = Viewer::showing(bytes.clone());
+    let (x, below) = (f64::from(WIDTH) - 7.0, f64::from(HEIGHT) + 200.0);
+    dragged.press(x, 20.0);
+    dragged.send(InputEvent::PointerMoved { x, y: below });
+    dragged.release(x, below);
+    let jumped = Viewer::with(document_from_bytes(bytes, TextJump::End));
+    for (how, viewer) in [("拖滚动条", dragged), ("跳到末尾", jumped)] {
+        let last = *viewer.reports().last().expect("报了");
+        assert!(last.at_bottom, "{how}：{last:?}");
+        assert_eq!(last.last_row, last_row, "{how}看得见最后一行");
+    }
+}
+
 /// 拖着滑块，画面就跟着换，不用等滚一下。
 #[test]
 fn dragging_the_scroll_bar_repaints_the_text() {

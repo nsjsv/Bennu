@@ -22,7 +22,7 @@ use tondo_ui::{
 };
 
 use crate::preview_message::PreviewMessage;
-use crate::row_position::RowPosition;
+use crate::row_position::{MeasureRow, RowPosition};
 use crate::scroll_bars::{place_scroll_bar, DraggedTo};
 use crate::text_document::{
     ClipboardTarget, JumpPlace, TextPosition, TextPreviewDocument, TextViewerEvent, TextViewport,
@@ -316,14 +316,13 @@ impl<H: PreviewHost> TextViewer<H> {
     }
 }
 
-/// 跳转：顶到视口顶上、贴住底，或（搜索、跳行）看得见就不动、看不见放到视口约三分之一高处；带光标时光标移过去、
-/// 选区清掉。
-fn apply_jump(state: &mut State, document: &TextPreviewDocument, jump: ViewerJump) {
-    if let Some(cursor) = jump.cursor {
-        state.cursor = Some(cursor);
-        state.anchor = None;
-    }
-    let position = &mut state.position;
+/// 跳转：顶到视口顶上、贴住底，或（搜索、跳行）看得见就不动、看不见放到视口约三分之一高处。
+fn apply_jump(
+    position: &mut RowPosition,
+    document: &TextPreviewDocument,
+    jump: ViewerJump,
+    measure: &mut MeasureRow<'_>,
+) {
     let stays = jump.place == JumpPlace::Reveal
         && position.visible(document).iter().any(|entry| {
             document.rows()[entry.index].start == jump.row
@@ -340,8 +339,7 @@ fn apply_jump(state: &mut State, document: &TextPreviewDocument, jump: ViewerJum
         JumpPlace::Top | JumpPlace::Reveal => 0.0,
     };
     position.normalize(document);
-    position.scroll_by(document, lift);
-    state.vertical.stop();
+    position.scroll_by(document, lift, measure);
 }
 
 impl<H: PreviewHost> Widget<H> for TextViewer<H> {

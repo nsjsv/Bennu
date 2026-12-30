@@ -1,7 +1,7 @@
 //! 文本查看器的纵向位置（[`super::RowPosition`]）：按行走、到底贴住、量过的行高只增不减、顶上那一行没了落到最近的。
 
 use super::RowPosition;
-use crate::text_document::{document_from_bytes, TextJump};
+use crate::text_document::{document_from_bytes, TextJump, TextPreviewDocument};
 
 fn lines(count: usize) -> Vec<u8> {
     (0..count)
@@ -22,11 +22,15 @@ fn position() -> RowPosition {
 fn scrolling_walks_rows_and_stops_with_the_last_row_at_the_bottom() {
     let document = document_from_bytes(lines(20), TextJump::Start);
     let mut position = position();
-    assert_eq!(position.scroll_by(&document, 50.0), 50.0);
+    assert_eq!(position.scroll_by(&document, 50.0, &mut |_| 20.0), 50.0);
     assert_eq!(position.anchor, document.rows()[2].start, "走过两行半");
     assert_eq!(position.pixel, 10.0);
     // 一共 400 高、视口 100：最多滚到 300。
-    assert_eq!(position.scroll_by(&document, 1000.0), 250.0, "被夹住的不算");
+    assert_eq!(
+        position.scroll_by(&document, 1000.0, &mut |_| 20.0),
+        250.0,
+        "被夹住的不算"
+    );
     let last = *position.visible(&document).last().expect("看得见的行");
     assert_eq!(last.index, document.rows().len() - 1);
     assert!(
@@ -34,7 +38,10 @@ fn scrolling_walks_rows_and_stops_with_the_last_row_at_the_bottom() {
         "最后一行贴住底边"
     );
     assert!(position.at_bottom(&document));
-    assert_eq!(position.scroll_by(&document, -1000.0), -300.0);
+    assert_eq!(
+        position.scroll_by(&document, -1000.0, &mut |_| 20.0),
+        -300.0
+    );
     assert_eq!((position.anchor, position.pixel), (0, 0.0));
 }
 
@@ -74,7 +81,7 @@ fn the_scroll_bar_goes_by_bytes_when_only_part_of_the_file_is_read() {
     let mut position = position();
     assert_eq!(position.fraction(&document), 0.0);
     assert!(position.share(&document) < 0.01, "滑块很短");
-    match position.scroll_to_fraction(&document, 0.5) {
+    match position.scroll_to_fraction(&document, 0.5, &mut |_| 20.0) {
         Some(TextJump::Offset(offset)) => {
             let half = document.len() / 2;
             assert!(
@@ -91,9 +98,44 @@ fn the_scroll_bar_goes_by_pixels_when_the_whole_file_is_read() {
     let document = document_from_bytes(lines(20), TextJump::Start);
     let mut position = position();
     // 400 高、视口 100：一半是 150。
-    assert_eq!(position.scroll_to_fraction(&document, 0.5), None);
+    assert_eq!(
+        position.scroll_to_fraction(&document, 0.5, &mut |_| 20.0),
+        None
+    );
     assert_eq!(position.anchor, document.rows()[7].start);
     assert_eq!(position.pixel, 10.0);
     assert!((position.fraction(&document) - 0.5).abs() < 1e-6);
     assert!((position.share(&document) - 0.25).abs() < 1e-6);
+}
+
+/// 没看到过的行按一行估，真排出来有三行高：一次就到真的底，不用拖好几次。
+#[test]
+fn going_to_the_bottom_measures_the_last_rows_first() {
+    let document = document_from_bytes(lines(20), TextJump::Start);
+    for go in [
+        |position: &mut RowPosition, document: &TextPreviewDocument| {
+            position.scroll_to_fraction(document, 1.0, &mut |_| 60.0);
+        },
+        |position: &mut RowPosition, document: &TextPreviewDocument| {
+            position.scroll_by(document, 1000.0, &mut |_| 60.0);
+        },
+    ] {
+        let mut position = position();
+        go(&mut position, &document);
+        assert_eq!(position.anchor, document.rows()[18].start);
+        assert_eq!(position.pixel, 20.0, "最后两行 120 高，视口 100");
+        assert!(position.at_bottom(&document));
+    }
+}
+
+/// 往上滚进来的行比估的高：看着的那一行只往下走滚的那么多，不跳。
+#[test]
+fn scrolling_up_past_tall_rows_keeps_what_is_in_sight_in_step() {
+    let document = document_from_bytes(lines(20), TextJump::Start);
+    let mut position = position();
+    position.anchor = document.rows()[10].start;
+    assert_eq!(position.scroll_by(&document, -15.0, &mut |_| 60.0), -15.0);
+    let rows = position.visible(&document);
+    let watched = rows.iter().find(|row| row.index == 10).expect("还看得见");
+    assert_eq!(watched.y, 15.0);
 }

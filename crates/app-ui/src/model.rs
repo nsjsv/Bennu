@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
+use bennu_theme::{ColorSchemePreset, MatugenColors, SystemLook, ThemeMode};
 use bennu_ui_types::keyboard;
 use bennu_ui_types::{mouse, window, Point};
 use desktop_linux::{
@@ -566,7 +566,7 @@ pub(crate) enum Message {
     ),
     SearchServiceIncidentDetailsToggled(SearchServiceDiagnosticKind),
     SearchServiceIncidentDetailsCopyRequested(SearchServiceDiagnosticKind),
-    SystemModeChanged(AppearanceMode),
+    SystemLookChanged(SystemLook),
     SystemIconThemeChanged(std::sync::Arc<desktop_linux::IconTheme>),
     /// 画到了用户选的主题图标，手上还没有主题。
     IconThemeWanted,

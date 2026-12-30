@@ -507,6 +507,16 @@ fn color_schemes_span_the_rows_evenly_at_any_width() {
             let at = format!("{style:?} {width} 宽、放大 {scale}：{line:?} {rule:?}");
             assert_eq!(line.len(), per_line, "{at}");
             assert!(left > 0 && (left - right).abs() <= 1, "{at}");
+            // 有的名字下面多一行说明：同一行的照样一样高，下一行整个往下让，不往矮的那张底下钻。
+            assert!(
+                window.find("Not set by the system").is_some(),
+                "头一行有一张多一行"
+            );
+            for line in cards.chunks(per_line) {
+                let mut sides = line.iter().map(|card| (card.y, card.bottom()));
+                let first = sides.next();
+                assert!(sides.all(|side| Some(side) == first), "{at}：{line:?}");
+            }
         }
     }
 }

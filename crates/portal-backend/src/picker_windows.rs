@@ -16,7 +16,7 @@ pub(crate) fn open_picker_window(
 ) -> Task<Message> {
     // WHY：进程常驻后主题不能锁死在登录时刻——用户在主程序换配色后，
     // 旧主题会跟随整个会话。每次开窗重读存储偏好（本地毫秒级 IO）。
-    daemon.look = theme::resolve_look(daemon.system_mode);
+    daemon.look = theme::resolve_look(daemon.system_look);
     theme::apply_interface_language(&theme::state_database_path());
     let PickerInvocation {
         request_path,

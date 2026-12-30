@@ -43,6 +43,7 @@ pub fn of(
     theme.palette.see_through = transparency.amount();
     theme.palette = match preset {
         ColorSchemePreset::Default => legible(&theme.palette),
+        ColorSchemePreset::System => accented(&theme.palette, roles.primary),
         ColorSchemePreset::Claude
         | ColorSchemePreset::Catppuccin
         | ColorSchemePreset::Everforest
@@ -86,35 +87,48 @@ fn tinted(base: &Palette, roles: &UiColorRoles) -> Palette {
         let toward = (of.to_oklch().0 - card) / (base.text.to_oklch().0 - card);
         background.mix(ink, toward)
     };
+    let scheme = accented(
+        &Palette {
+            window: layer(base.window),
+            card: background,
+            rail: veil(base.raised).laid_on(background),
+            raised: veil(base.raised),
+            high: veil(base.high),
+            outline: veil(base.outline),
+            knob: match roles.mode {
+                AppearanceMode::Dark => veil(base.knob),
+                AppearanceMode::Light => layer(base.knob),
+            },
+            popover: layer(base.popover),
+            code: Tint {
+                lightness: base.code.lightness + lightness - card,
+                ..base.code
+            },
+            text: ink,
+            muted: between(base.muted),
+            faint: between(base.faint),
+            ..*base
+        },
+        roles.primary,
+    );
+    Palette {
+        inverse: scheme.text,
+        on_inverse: background,
+        ..scheme
+    }
+}
+
+/// `ground` 换上强调色 `accent`，看不清的推清楚。
+fn accented(ground: &Palette, accent: Color) -> Palette {
     let scheme = legible(&Palette {
-        window: layer(base.window),
-        card: background,
-        rail: veil(base.raised).laid_on(background),
-        raised: veil(base.raised),
-        high: veil(base.high),
-        outline: veil(base.outline),
-        knob: match roles.mode {
-            AppearanceMode::Dark => veil(base.knob),
-            AppearanceMode::Light => layer(base.knob),
-        },
-        popover: layer(base.popover),
-        code: Tint {
-            lightness: base.code.lightness + lightness - card,
-            ..base.code
-        },
-        text: ink,
-        muted: between(base.muted),
-        faint: between(base.faint),
-        accent: roles.primary,
-        accent_soft: roles.primary.mix(ink, 0.5).with_alpha(0.0),
-        on_accent_soft: ink,
-        ..*base
+        accent,
+        accent_soft: accent.mix(ground.text, 0.5).with_alpha(0.0),
+        on_accent_soft: ground.text,
+        ..*ground
     });
     Palette {
         on_accent: label_on(scheme.accent),
-        selection: scheme.accent.with_alpha(base.selection.a),
-        inverse: scheme.text,
-        on_inverse: background,
+        selection: scheme.accent.with_alpha(ground.selection.a),
         ..scheme
     }
 }
@@ -234,7 +248,7 @@ pub fn tag_dot(color: TagColor) -> Dot {
 mod tests {
     use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
     use bennu_theme::{
-        parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode,
+        parse_matugen_colors, ApplicationTheme, ColorSchemePreset, SystemLook, ThemeMode,
     };
     use tondo::{Backdrop, Color, PointerShape};
     use tondo_ui::{Grounds, Palette, Theme, Tone, HOVER_LAYER};
@@ -242,15 +256,26 @@ mod tests {
     use super::of;
     use crate::rail::{rail_margin, RAIL_CORNER};
 
-    /// 每套配色（自动生成的用样例文件）、深浅两样。
+    /// 每套配色（自动生成的用样例文件）、深浅两样；跟系统的多配几种难看清的强调色。
     fn every_scheme(transparency: WindowTransparency) -> Vec<(String, Palette, Color)> {
-        let mut schemes = ApplicationTheme::new(AppearanceMode::Light);
+        let mut schemes = ApplicationTheme::new(SystemLook::UNKNOWN);
         let generated = include_str!("../../bennu-theme/test-data/matugen.toml");
         schemes.replace_matugen(Some(parse_matugen_colors(generated).expect("样例文件")));
+        let accents = [
+            None,
+            Some([1.0; 3]),
+            Some([0.0; 3]),
+            Some([0.78, 0.53, 0.0]),
+        ];
+        let followed = accents.map(|accent| (ColorSchemePreset::System, accent));
         ColorSchemePreset::ALL
             .into_iter()
-            .flat_map(|preset| [(preset, ThemeMode::Dark), (preset, ThemeMode::Light)])
-            .map(|(preset, mode)| {
+            .filter(|preset| *preset != ColorSchemePreset::System)
+            .map(|preset| (preset, None))
+            .chain(followed)
+            .flat_map(|scheme| [(scheme, ThemeMode::Dark), (scheme, ThemeMode::Light)])
+            .map(|((preset, accent), mode)| {
+                schemes.replace_system(SystemLook::reported(false, accent));
                 let roles = schemes.scheme_roles(mode, preset);
                 let theme = of(
                     &roles,
@@ -260,7 +285,7 @@ mod tests {
                     CornerRoundness::default(),
                     PointerShape::Default,
                 );
-                let name = format!("{preset:?} {mode:?}");
+                let name = format!("{preset:?} {accent:?} {mode:?}");
                 (name, theme.palette, roles.background)
             })
             .collect()
@@ -346,7 +371,12 @@ mod tests {
                 assert_eq!(palette, base);
                 continue;
             }
-            assert_eq!(palette.card, background, "{name}");
+            // 跟系统的只在默认配色上换强调色，底也是 Tondo 那两套的。
+            let sheet = match name.starts_with("System") {
+                true => base.card,
+                false => background,
+            };
+            assert_eq!(palette.card, sheet, "{name}");
             for layer in [Tone::Window, Tone::Raised, Tone::High] {
                 let step = |of: &Palette| {
                     let laid = of.card.over(of.tone(layer));
@@ -364,7 +394,7 @@ mod tests {
     /// 悬浮的侧栏和窗口的圆角同心：窗口的圆角正好大出侧栏四周空的那一圈；嵌入的窗口圆角不变。
     #[test]
     fn a_floating_rail_shares_its_corner_centre_with_the_window() {
-        let roles = ApplicationTheme::new(AppearanceMode::Light)
+        let roles = ApplicationTheme::new(SystemLook::UNKNOWN)
             .scheme_roles(ThemeMode::Light, ColorSchemePreset::Default);
         let radius = |sidebar, roundness| {
             of(
@@ -399,7 +429,7 @@ mod tests {
     /// 贴着边的侧栏就是窗口底：浮起来、收回去时颜色从这里变起、变到这里，头尾都不跳。
     #[test]
     fn an_embedded_rail_is_the_window_ground_in_every_scheme() {
-        let schemes = ApplicationTheme::new(AppearanceMode::Dark);
+        let schemes = ApplicationTheme::new(SystemLook::reported(true, None));
         for preset in ColorSchemePreset::ALL {
             let roles = schemes.scheme_roles(ThemeMode::Dark, preset);
             let theme = of(

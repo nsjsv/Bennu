@@ -12,7 +12,7 @@ use super::git_status::{touches_repository, GitStatusMessage};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message};
 use crate::startup_rendering::StartupRendering;
-use bennu_theme::{read_matugen_colors_file, AppearanceMode};
+use bennu_theme::{read_matugen_colors_file, SystemLook};
 
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 const DIRECTORY_WATCH_CHANNEL_SIZE: usize = 8;
@@ -274,15 +274,17 @@ pub(super) fn matugen_colors_subscription(path: PathBuf) -> Subscription<Message
     Subscription::run_with(path, matugen_colors_stream)
 }
 
-/// 系统深浅色：启动时报一次，之后系统每切换一次报一次（“自动”模式跟着变）。
-pub(super) fn system_mode_subscription() -> Subscription<Message> {
-    Subscription::run(system_mode_stream)
+/// 系统的深浅色、强调色：启动时报一次，之后系统每换一次报一次。
+pub(super) fn system_look_subscription() -> Subscription<Message> {
+    Subscription::run(system_look_stream)
 }
 
-fn system_mode_stream() -> impl futures::Stream<Item = Message> {
+fn system_look_stream() -> impl futures::Stream<Item = Message> {
     use futures::StreamExt;
-    desktop_linux::portal_prefers_dark_changes()
-        .map(|prefers_dark| Message::SystemModeChanged(system_mode(prefers_dark)))
+    desktop_linux::system_appearance_changes()
+        .map(|system| {
+            Message::SystemLookChanged(SystemLook::reported(system.prefers_dark, system.accent))
+        })
         // 连不上 portal 时上面只出一项就结束；流结束会被重新拉起，反复连 portal。
         .chain(futures::stream::pending())
 }
@@ -298,14 +300,6 @@ fn icon_theme_stream() -> impl futures::Stream<Item = Message> {
         .map(Message::SystemIconThemeChanged)
         // 和深浅色一样：连不上 portal 时不反复重连。
         .chain(futures::stream::pending())
-}
-
-fn system_mode(prefers_dark: bool) -> AppearanceMode {
-    if prefers_dark {
-        AppearanceMode::Dark
-    } else {
-        AppearanceMode::Light
-    }
 }
 
 /// 设备、挂载、网络位置有变化时报一次；没有变化时不醒、不发消息。

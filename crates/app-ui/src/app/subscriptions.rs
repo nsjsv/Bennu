@@ -10,7 +10,7 @@ use bennu_preview::video_preview::video_preview_subscription;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, icon_theme_subscription,
     known_tags_subscription, matugen_colors_subscription, properties_watch_subscription,
-    state_database_subscription, storage_change_subscription, system_mode_subscription,
+    state_database_subscription, storage_change_subscription, system_look_subscription,
 };
 use crate::config;
 use crate::model::Message;
@@ -24,7 +24,7 @@ const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 fn color_subscriptions() -> [Subscription<Message>; 2] {
     [
         matugen_colors_subscription(config::matugen_theme_file_path()),
-        system_mode_subscription(),
+        system_look_subscription(),
     ]
 }
 

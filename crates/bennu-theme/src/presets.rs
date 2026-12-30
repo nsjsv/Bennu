@@ -2,15 +2,24 @@
 
 use super::scheme::{rgb, SchemeColors};
 use super::{AppearanceMode, ColorSchemePreset};
+use tondo::Color;
 
-pub(super) fn colors(preset: ColorSchemePreset, mode: AppearanceMode) -> SchemeColors {
+pub(super) fn colors(
+    preset: ColorSchemePreset,
+    mode: AppearanceMode,
+    system_accent: Option<Color>,
+) -> SchemeColors {
     use AppearanceMode::{Dark, Light};
     use ColorSchemePreset as Preset;
     let (background, text, accent) = match (preset, mode) {
         // 默认：纯白 / 中性灰，强调色就是文字色——开关、选中、按钮都是黑白灰，不带任何
-        // 色调，也不跟系统强调色。Matugen 还没生成文件时和它一样。
-        (Preset::Default | Preset::Matugen, Light) => (0xffffff, 0x0d0d0d, 0x0d0d0d),
-        (Preset::Default | Preset::Matugen, Dark) => (0x212121, 0xececec, 0xececec),
+        // 色调，也不跟系统强调色。Matugen 还没生成文件、系统没设强调色时和它一样。
+        (Preset::Default | Preset::System | Preset::Matugen, Light) => {
+            (0xffffff, 0x0d0d0d, 0x0d0d0d)
+        }
+        (Preset::Default | Preset::System | Preset::Matugen, Dark) => {
+            (0x212121, 0xececec, 0xececec)
+        }
         (Preset::Claude, Light) => (0xfaf9f5, 0x3d3929, 0xc96442),
         (Preset::Claude, Dark) => (0x262624, 0xc3c0b6, 0xd97757),
         // Latte / Mocha
@@ -31,6 +40,9 @@ pub(super) fn colors(preset: ColorSchemePreset, mode: AppearanceMode) -> SchemeC
     SchemeColors {
         background: rgb(background),
         text: rgb(text),
-        accent: rgb(accent),
+        accent: match preset {
+            Preset::System => system_accent.unwrap_or(rgb(accent)),
+            _ => rgb(accent),
+        },
     }
 }

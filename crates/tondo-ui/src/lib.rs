@@ -170,7 +170,7 @@ pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};
 pub use widgets::landing_area::{landing_area, LandingArea};
 pub use widgets::layout::{
-    column, container, layers, masonry, row, rule, space, Container, Masonry, Rule, Space, Stack,
+    card_grid, column, container, layers, row, rule, space, CardGrid, Container, Rule, Space, Stack,
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
@@ -455,8 +455,8 @@ macro_rules! layers {
 /// 写应用常用的都在这里：`use tondo_ui::prelude::*;`。
 pub mod prelude {
     pub use crate::{
-        button, checkbox, chip, column, container, drag_window, fill, icon, icon_button, item,
-        layers, lazy, list, masonry, nav, progress, radio, row, scroll, segmented, select, share,
+        button, card_grid, checkbox, chip, column, container, drag_window, fill, icon, icon_button,
+        item, layers, lazy, list, nav, progress, radio, row, scroll, segmented, select, share,
         slider, space, switch, text, text_input, toast, tooltip, wrap, Align, App, ButtonStyle,
         Corner, Edges, Element, Icon, Length, TextSize, Theme, Tone,
     };

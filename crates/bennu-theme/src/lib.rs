@@ -112,17 +112,43 @@ pub struct UiColorRoles {
     pub on_error_container: Color,
 }
 
+/// 系统说的样子。读到系统设置之前、或桌面没有设置 portal 时是浅色、没有强调色。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SystemLook {
+    /// “自动”模式用。
+    pub mode: AppearanceMode,
+    /// [`ColorSchemePreset::System`] 用。
+    pub accent: Option<Color>,
+}
+
+impl SystemLook {
+    pub const UNKNOWN: Self = Self {
+        mode: AppearanceMode::Light,
+        accent: None,
+    };
+
+    /// 桌面给的：偏不偏好深色，强调色是 0 到 1 的 sRGB。
+    pub fn reported(prefers_dark: bool, accent: Option<[f32; 3]>) -> Self {
+        Self {
+            mode: match prefers_dark {
+                true => AppearanceMode::Dark,
+                false => AppearanceMode::Light,
+            },
+            accent: accent.map(|[r, g, b]| Color::rgba(r, g, b, 1.0)),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ApplicationTheme {
-    /// 系统的深浅色（“自动”模式用）。读到系统设置之前、或桌面没有设置 portal 时是浅色。
-    system_mode: AppearanceMode,
+    system: SystemLook,
     matugen: Option<MatugenColors>,
 }
 
 impl ApplicationTheme {
-    pub fn new(system_mode: AppearanceMode) -> Self {
+    pub fn new(system: SystemLook) -> Self {
         Self {
-            system_mode,
+            system,
             matugen: None,
         }
     }
@@ -141,21 +167,25 @@ impl ApplicationTheme {
         let mode = self.effective_mode(theme_mode);
         let colors = match (color_scheme, &self.matugen) {
             (ColorSchemePreset::Matugen, Some(matugen)) => matugen.for_mode(mode),
-            _ => presets::colors(color_scheme, mode),
+            _ => presets::colors(color_scheme, mode, self.system.accent),
         };
         UiColorRoles::derive(mode, colors)
     }
 
     pub fn effective_mode(&self, theme_mode: ThemeMode) -> AppearanceMode {
-        theme_mode.resolve(self.system_mode)
+        theme_mode.resolve(self.system.mode)
     }
 
     pub fn matugen_available(&self) -> bool {
         self.matugen.is_some()
     }
 
-    pub fn replace_system_mode(&mut self, system_mode: AppearanceMode) {
-        self.system_mode = system_mode;
+    pub fn system_accent_available(&self) -> bool {
+        self.system.accent.is_some()
+    }
+
+    pub fn replace_system(&mut self, system: SystemLook) {
+        self.system = system;
     }
 
     pub fn replace_matugen(&mut self, matugen: Option<MatugenColors>) {

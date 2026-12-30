@@ -22,7 +22,7 @@ use crate::{Message, PickerDaemon};
 pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
     let mut subscriptions = vec![
         Subscription::run(bridge_events),
-        Subscription::run(system_mode_changes),
+        Subscription::run(system_look_changes),
     ];
     if daemon.uses_icon_theme() {
         subscriptions.push(Subscription::run(icon_theme_changes));
@@ -118,15 +118,14 @@ fn directory_changes(watched: &WatchedDirectory) -> BoxStream<'static, Message> 
     .boxed()
 }
 
-/// 系统深浅色（主程序 runtime.rs 同一来源）：先报当前值，之后每切换一次报一次。
-fn system_mode_changes() -> impl Stream<Item = Message> {
-    desktop_linux::portal_prefers_dark_changes()
-        .map(|prefers_dark| {
-            Message::SystemModeChanged(if prefers_dark {
-                bennu_theme::AppearanceMode::Dark
-            } else {
-                bennu_theme::AppearanceMode::Light
-            })
+/// 系统的深浅色、强调色（主程序 runtime.rs 同一来源）：先报当前值，之后每切换一次报一次。
+fn system_look_changes() -> impl Stream<Item = Message> {
+    desktop_linux::system_appearance_changes()
+        .map(|system| {
+            Message::SystemLookChanged(bennu_theme::SystemLook::reported(
+                system.prefers_dark,
+                system.accent,
+            ))
         })
         // 连不上 portal 时上面只出一项就结束，之后不再报。
         .chain(stream::pending())

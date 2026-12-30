@@ -523,6 +523,10 @@ impl FileBrowser {
             .scheme_roles(self.user_config.theme_mode, color_scheme)
     }
 
+    pub(crate) fn system_accent_available(&self) -> bool {
+        self.application_theme.system_accent_available()
+    }
+
     pub(crate) fn matugen_colors_available(&self) -> bool {
         self.application_theme.matugen_available()
     }

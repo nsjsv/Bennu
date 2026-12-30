@@ -397,11 +397,15 @@ fn window_icons_follow_the_appearance_of_the_interface() {
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
     assert!(crate::app_icon::window_icon(browser.window_icon_appearance).is_some());
 
-    drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
+    drop(browser.update(Message::SystemLookChanged(
+        bennu_theme::SystemLook::reported(true, None),
+    )));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Dark);
 
     browser.user_config.theme_mode = ThemeMode::Light;
-    drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
+    drop(browser.update(Message::SystemLookChanged(
+        bennu_theme::SystemLook::reported(true, None),
+    )));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
 }
 

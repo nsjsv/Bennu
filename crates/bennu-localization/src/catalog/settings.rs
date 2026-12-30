@@ -48,6 +48,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Color scheme", "配色"),
     // Matugen 壁纸取色还没有生成配色文件。
     ("Not generated", "还没有生成"),
+    // 配色：默认配色换上系统里选的强调色；系统没有这一项时卡片上说一句。
+    ("System accent", "系统强调色"),
+    ("Not set by the system", "系统没有设"),
     // 外观 → 主题：窗口底透出后面多少。合成器不会模糊时窗口总是不透明的。
     ("Window transparency", "窗口透明度"),
     ("Rounded corners", "圆角"),

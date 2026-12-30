@@ -44,7 +44,7 @@ impl FileBrowser {
                 Message::StartupEnvironmentLoaded(settings) => {
                     self.accept_settings_without_main_window(*settings)
                 }
-                message @ (Message::SystemModeChanged(_) | Message::MatugenColorsUpdated(_)) => {
+                message @ (Message::SystemLookChanged(_) | Message::MatugenColorsUpdated(_)) => {
                     let command = self.dispatch(message);
                     self.sync_window_icons();
                     command
@@ -604,9 +604,9 @@ impl FileBrowser {
             Message::SearchServiceIncidentDetailsCopyRequested(kind) => {
                 self.copy_search_service_incident_details(kind)
             }
-            Message::SystemModeChanged(system_mode) => {
+            Message::SystemLookChanged(system) => {
                 crate::startup_trace::mark_once("system_mode_received");
-                self.application_theme.replace_system_mode(system_mode);
+                self.application_theme.replace_system(system);
                 Task::none()
             }
             Message::SystemIconThemeChanged(theme) => {

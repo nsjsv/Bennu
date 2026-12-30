@@ -622,23 +622,23 @@ impl<S: 'static> Widget<S> for Rule {
 
 crate::into_element!(Rule);
 
-/// 瀑布流：按宽度分几列，每块依次放进当前最矮的那一列。
-pub struct Masonry<S: 'static> {
-    props: MasonryProps,
+/// 一格格的卡片：按宽度分几列，从左往右、从上往下排，同一行的上下都对齐，和这一行最高的那张一样高。
+pub struct CardGrid<S: 'static> {
+    props: CardGridProps,
     children: Vec<Element<S>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct MasonryProps {
+struct CardGridProps {
     /// 每列至少多宽（逻辑像素），放不下就少分几列。
     min_column: f32,
     max_columns: usize,
     gap: f32,
 }
 
-pub fn masonry<S: 'static>(children: Vec<Element<S>>) -> Masonry<S> {
-    Masonry {
-        props: MasonryProps {
+pub fn card_grid<S: 'static>(children: Vec<Element<S>>) -> CardGrid<S> {
+    CardGrid {
+        props: CardGridProps {
             min_column: 320.0,
             max_columns: 3,
             gap: 16.0,
@@ -647,7 +647,7 @@ pub fn masonry<S: 'static>(children: Vec<Element<S>>) -> Masonry<S> {
     }
 }
 
-impl<S: 'static> Masonry<S> {
+impl<S: 'static> CardGrid<S> {
     pub fn min_column(mut self, logical: f32) -> Self {
         self.props.min_column = logical;
         self
@@ -664,29 +664,29 @@ impl<S: 'static> Masonry<S> {
     }
 }
 
-impl<S: 'static> From<Masonry<S>> for Element<S> {
-    fn from(masonry: Masonry<S>) -> Self {
+impl<S: 'static> From<CardGrid<S>> for Element<S> {
+    fn from(card_grid: CardGrid<S>) -> Self {
         Element::with_children(
-            MasonryWidget {
-                props: masonry.props,
+            CardGridWidget {
+                props: card_grid.props,
             },
-            masonry.children,
+            card_grid.children,
         )
     }
 }
 
-struct MasonryWidget {
-    props: MasonryProps,
+struct CardGridWidget {
+    props: CardGridProps,
 }
 
-impl<S: 'static> Widget<S> for MasonryWidget {
+impl<S: 'static> Widget<S> for CardGridWidget {
     /// 只摆子控件，自己不画。
     fn paints(&self) -> bool {
         false
     }
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: MasonryWidget = newer(newer_widget);
+        let incoming: CardGridWidget = newer(newer_widget);
         let change = Change::layout_if(&self.props, &incoming.props);
         self.props = incoming.props;
         change
@@ -707,24 +707,25 @@ impl<S: 'static> Widget<S> for MasonryWidget {
         // 每列的两边各自取整：列宽差不到一个像素，最右一列正好贴着右边。整列宽一起往下取整的话，
         // 余下的几个像素全堆在右边，左右空得不一样。
         let edge = |index: usize| ((width + gap) * index as f32 / columns as f32).round();
-        let mut bottoms = vec![0.0_f32; columns];
-        for child in cx.children() {
-            let column = (0..columns)
-                .min_by(|a, b| bottoms[*a].total_cmp(&bottoms[*b]))
-                .unwrap_or(0);
-            let left = edge(column);
-            let column_width = edge(column + 1) - gap.round() - left;
-            let size = cx.measure(
-                child,
-                Constraints {
-                    min: Extent::new(column_width, 0.0),
-                    max: Extent::new(column_width, f32::INFINITY),
-                },
-            );
-            cx.place(child, left, bottoms[column]);
-            bottoms[column] += size.height + gap;
+        let mut top = 0.0;
+        for line in cx.children().chunks(columns) {
+            let sizes: Vec<Extent> = (line.iter().enumerate())
+                .map(|(column, card)| {
+                    let wide = edge(column + 1) - gap.round() - edge(column);
+                    let max = Extent::new(wide, f32::INFINITY);
+                    let min = Extent::new(wide, 0.0);
+                    cx.measure(*card, Constraints { min, max })
+                })
+                .collect();
+            let height = sizes.iter().map(|size| size.height).fold(0.0, f32::max);
+            for (column, (card, size)) in line.iter().zip(sizes).enumerate() {
+                if size.height < height {
+                    cx.measure(*card, Constraints::tight(size.width, height));
+                }
+                cx.place(*card, edge(column), top);
+            }
+            top += height + gap;
         }
-        let height = bottoms.iter().copied().fold(0.0, f32::max) - gap;
-        Extent::new(width, height.max(0.0))
+        Extent::new(width, (top - gap).max(0.0))
     }
 }

@@ -22,8 +22,8 @@ impl From<PreviewMessage> for Message {
 #[derive(Clone)]
 pub(crate) enum Message {
     Bridge(Arc<BridgeEvent>),
-    /// 系统深浅色变了（启动时也来一次）：所有打开的选择窗立刻换色。
-    SystemModeChanged(bennu_theme::AppearanceMode),
+    /// 系统深浅色、强调色变了（启动时也来一次）：所有打开的选择窗立刻换色。
+    SystemLookChanged(bennu_theme::SystemLook),
     /// 系统的图标主题：开始跟随时报一次现在的，之后每换一次报一次。
     SystemIconThemeChanged(Arc<desktop_linux::IconTheme>),
     /// 画到了文件夹自己选的主题图标，手上还没有主题。

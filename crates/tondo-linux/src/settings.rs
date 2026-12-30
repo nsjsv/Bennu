@@ -27,6 +27,22 @@ const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
 const GLOBALS: &str = "org.kde.kdeglobals.KDE";
 const NAMESPACES: [&str; 4] = [APPEARANCE, DESKTOP_INTERFACE, MOUSE, GLOBALS];
 
+/// 读着门户时手里的：认出来的设置，和各处要不要少动画。
+#[derive(Clone, Copy, Default)]
+struct Reading {
+    settings: SystemSettings,
+    motion: MotionOff,
+}
+
+/// 要不要少动画，桌面在三处说：标准的外观命名空间、gsettings 的动画开关、另一家桌面的动画快慢（0 是关）。只装了
+/// 后两家之一的门户时标准的那处没有；都有时谁说关就关。
+#[derive(Clone, Copy, Default)]
+struct MotionOff {
+    standard: bool,
+    interface: bool,
+    globals: bool,
+}
+
 /// 读系统设置、跟着变，读到、变了交回事件循环（[`FromBus::Settings`]）。连不上门户就算了，不重连。
 pub(crate) fn watch(bus: &Bus) {
     let Ok(builder) = zbus::connection::Builder::session() else {
@@ -50,13 +66,13 @@ async fn follow(
     let mut changes = proxy.receive_signal("SettingChanged").await?;
     let all: HashMap<String, HashMap<String, OwnedValue>> =
         proxy.call("ReadAll", &(NAMESPACES.as_slice(),)).await?;
-    let mut settings = SystemSettings::default();
+    let mut reading = Reading::default();
     for (namespace, values) in &all {
         for (key, value) in values {
-            apply(&mut settings, namespace, key, value);
+            reading.apply(namespace, key, value);
         }
     }
-    if sender.send(FromBus::Settings(settings)).is_err() {
+    if sender.send(FromBus::Settings(reading.settings)).is_err() {
         return Ok(());
     }
     while let Some(message) = changes.next().await {
@@ -64,8 +80,9 @@ async fn follow(
         let Ok((namespace, key, value)) = body.deserialize::<(String, String, Value)>() else {
             continue;
         };
-        let before = settings;
-        apply(&mut settings, &namespace, &key, &value);
+        let before = reading.settings;
+        reading.apply(&namespace, &key, &value);
+        let settings = reading.settings;
         if settings != before && sender.send(FromBus::Settings(settings)).is_err() {
             break;
         }
@@ -73,7 +90,23 @@ async fn follow(
     Ok(())
 }
 
-/// 门户里一个设置换进 `settings`；认不得的、值不对的不管。
+impl Reading {
+    /// 门户里一个设置换进来；认不得的、值不对的不管。
+    fn apply(&mut self, namespace: &str, key: &str, value: &Value) {
+        let motion = &mut self.motion;
+        match (namespace, key) {
+            (APPEARANCE, "reduced-motion") => motion.standard = number(value) == Some(1),
+            (DESKTOP_INTERFACE, "enable-animations") => {
+                motion.interface = flag(value) == Some(false)
+            }
+            (GLOBALS, "AnimationDurationFactor") => motion.globals = decimal(value) == Some(0.0),
+            _ => return apply(&mut self.settings, namespace, key, value),
+        }
+        self.settings.reduced_motion = motion.standard || motion.interface || motion.globals;
+    }
+}
+
+/// 只看一处就定下来的设置。
 fn apply(settings: &mut SystemSettings, namespace: &str, key: &str, value: &Value) {
     match (namespace, key) {
         // 0 没偏好、1 深色、2 浅色。
@@ -98,7 +131,6 @@ fn apply(settings: &mut SystemSettings, namespace: &str, key: &str, value: &Valu
                 .map(|(r, g, b)| Color::rgba(r as f32, g as f32, b as f32, 1.0));
         }
         (APPEARANCE, "contrast") => settings.high_contrast = number(value) == Some(1),
-        (APPEARANCE, "reduced-motion") => settings.reduced_motion = number(value) == Some(1),
         (DESKTOP_INTERFACE, "text-scaling-factor") => {
             if let Ok(factor) = value.downcast_ref::<f64>() {
                 settings.text_scale = (factor as f32).clamp(0.5, 3.0);
@@ -165,17 +197,56 @@ fn number(value: &Value) -> Option<u64> {
     }
 }
 
+/// 小数设置：配置文件转过来的是字符串。
+fn decimal(value: &Value) -> Option<f64> {
+    let value = match value {
+        Value::Value(inner) => inner,
+        other => other,
+    };
+    match value {
+        Value::F64(number) => Some(*number),
+        Value::Str(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tondo::CaretBlink;
 
     fn applied(entries: &[(&str, &str, Value)]) -> SystemSettings {
-        let mut settings = SystemSettings::default();
+        let mut reading = Reading::default();
         for (namespace, key, value) in entries {
-            apply(&mut settings, namespace, key, value);
+            reading.apply(namespace, key, value);
         }
-        settings
+        reading.settings
+    }
+
+    #[test]
+    fn animations_turned_off_in_any_desktop_are_off_whatever_order_they_are_read_in() {
+        let off = [
+            (APPEARANCE, "reduced-motion", Value::U32(1)),
+            (DESKTOP_INTERFACE, "enable-animations", Value::Bool(false)),
+            (GLOBALS, "AnimationDurationFactor", Value::Str("0".into())),
+        ];
+        let on = [
+            (APPEARANCE, "reduced-motion", Value::U32(0)),
+            (DESKTOP_INTERFACE, "enable-animations", Value::Bool(true)),
+            (GLOBALS, "AnimationDurationFactor", Value::Str("0.5".into())),
+        ];
+        assert!(!applied(&on).reduced_motion);
+        for one_off in off {
+            let mut entries = on.clone().to_vec();
+            entries.retain(|(namespace, _, _)| *namespace != one_off.0);
+            entries.insert(0, one_off.clone());
+            assert!(applied(&entries).reduced_motion, "{one_off:?}");
+            entries.reverse();
+            assert!(applied(&entries).reduced_motion, "{one_off:?}");
+            // 又打开了就又有动画。
+            entries.extend(on.clone());
+            assert!(!applied(&entries).reduced_motion, "{one_off:?}");
+        }
     }
 
     #[test]

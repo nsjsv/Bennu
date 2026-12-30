@@ -13,7 +13,7 @@ use bennu_theme::window_controls::{
     WindowControlsConfig, WindowTransparency,
 };
 use bennu_theme::{
-    parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, MatugenColors,
+    parse_matugen_colors, ApplicationTheme, ColorSchemePreset, MatugenColors, SystemLook,
     ThemeMode, UiColorRoles,
 };
 use bennu_tondo::theme::clickable_pointer;
@@ -49,14 +49,14 @@ pub(crate) struct PickerLook {
     pub(crate) clickable_pointer: PointerShape,
 }
 
-pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
+pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
     let appearance = read_stored_appearance(&state_database_path());
     // Matugen 文件只在显式选中时读；默认和出名配色绝不会被生成文件换色。
     let matugen = appearance
         .as_ref()
         .filter(|appearance| appearance.color_scheme == ColorSchemePreset::Matugen)
         .and_then(|_| load_matugen_colors());
-    let theme = compose(system_mode, appearance.as_ref(), matugen);
+    let theme = compose(system, appearance.as_ref(), matugen);
     match appearance {
         Some(appearance) => PickerLook {
             theme,
@@ -85,11 +85,11 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
 
 /// 状态库缺失/损坏 = 未设置：跟随系统深浅 + 默认配色。
 fn compose(
-    system_mode: AppearanceMode,
+    system: SystemLook,
     appearance: Option<&StoredAppearance>,
     matugen: Option<MatugenColors>,
 ) -> UiColorRoles {
-    let mut theme = ApplicationTheme::new(system_mode);
+    let mut theme = ApplicationTheme::new(system);
     theme.replace_matugen(matugen);
     match appearance {
         Some(appearance) => theme.active(appearance.theme_mode, appearance.color_scheme),
@@ -317,6 +317,7 @@ fn load_matugen_colors() -> Option<MatugenColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bennu_theme::AppearanceMode;
 
     /// 字体键与主程序设置文档同名；旧文档没有这两个键时跟随系统。
     #[test]
@@ -375,10 +376,10 @@ mod tests {
 
     #[test]
     fn missing_preferences_follow_the_system_mode() {
-        let dark = compose(AppearanceMode::Dark, None, None);
+        let dark = compose(SystemLook::reported(true, None), None, None);
         assert_eq!(dark.mode, AppearanceMode::Dark);
         assert_eq!(
-            compose(AppearanceMode::Light, None, None).mode,
+            compose(SystemLook::UNKNOWN, None, None).mode,
             AppearanceMode::Light
         );
     }
@@ -386,8 +387,8 @@ mod tests {
     #[test]
     fn the_same_preferences_give_the_main_window_and_the_chooser_the_same_colors() {
         let preferences = stored(ThemeMode::Dark, ColorSchemePreset::Nord);
-        let chooser = compose(AppearanceMode::Light, Some(&preferences), None);
-        let main_window = ApplicationTheme::new(AppearanceMode::Light)
+        let chooser = compose(SystemLook::UNKNOWN, Some(&preferences), None);
+        let main_window = ApplicationTheme::new(SystemLook::UNKNOWN)
             .active(ThemeMode::Dark, ColorSchemePreset::Nord);
         assert_eq!(chooser, main_window);
     }
@@ -396,13 +397,13 @@ mod tests {
     fn matugen_colors_apply_only_when_selected() {
         let generated = parse_matugen_colors(GENERATED).expect("fixture must be valid");
         let selected = stored(ThemeMode::Light, ColorSchemePreset::Matugen);
-        let with_file = compose(AppearanceMode::Light, Some(&selected), Some(generated));
+        let with_file = compose(SystemLook::UNKNOWN, Some(&selected), Some(generated));
         assert_eq!(with_file.background, tondo::Color::hex(0xfdf7ff));
 
         let default = stored(ThemeMode::Light, ColorSchemePreset::Default);
         assert_eq!(
-            compose(AppearanceMode::Light, Some(&selected), None),
-            compose(AppearanceMode::Light, Some(&default), None)
+            compose(SystemLook::UNKNOWN, Some(&selected), None),
+            compose(SystemLook::UNKNOWN, Some(&default), None)
         );
     }
 

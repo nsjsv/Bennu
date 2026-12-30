@@ -363,7 +363,7 @@ impl PaintBuilder {
 #[cfg(test)]
 mod tests {
     fn dark() -> bennu_theme::UiColorRoles {
-        bennu_theme::ApplicationTheme::new(bennu_theme::AppearanceMode::Dark).active(
+        bennu_theme::ApplicationTheme::new(bennu_theme::SystemLook::reported(true, None)).active(
             bennu_theme::ThemeMode::Dark,
             bennu_theme::ColorSchemePreset::Default,
         )

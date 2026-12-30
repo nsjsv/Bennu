@@ -50,7 +50,7 @@ struct PickerDaemon {
     windows: HashMap<window::Id, PickerSession>,
     look: theme::PickerLook,
     /// 最近一次收到的系统深浅色；开窗、系统设置变化时据此重算 `look`。
-    system_mode: bennu_theme::AppearanceMode,
+    system_look: bennu_theme::SystemLook,
     /// 系统的图标主题，用到过才读过；现在用不用看 [`PickerDaemon::icon_theme_in_use`]。
     system_icon_theme: Option<std::sync::Arc<desktop_linux::IconTheme>>,
     /// 画过文件夹自己选的主题图标：文件图标没选「跟随系统」也要读着主题。
@@ -83,11 +83,11 @@ enum EncoderProbe {
 impl PickerDaemon {
     fn new() -> Self {
         // 系统设置订阅的第一项到达前按浅色；之后每次开窗和系统设置变化都重算。
-        let system_mode = bennu_theme::AppearanceMode::Light;
+        let system_look = bennu_theme::SystemLook::UNKNOWN;
         PickerDaemon {
             windows: HashMap::new(),
-            look: theme::resolve_look(system_mode),
-            system_mode,
+            look: theme::resolve_look(system_look),
+            system_look,
             system_icon_theme: None,
             icon_theme_wanted: false,
             keyboard_modifiers: keyboard::Modifiers::default(),
@@ -123,9 +123,9 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
 
 fn dispatch(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
     match message {
-        Message::SystemModeChanged(system_mode) => {
-            daemon.system_mode = system_mode;
-            daemon.look = theme::resolve_look(system_mode);
+        Message::SystemLookChanged(system_look) => {
+            daemon.system_look = system_look;
+            daemon.look = theme::resolve_look(system_look);
             Task::none()
         }
         Message::SystemIconThemeChanged(theme) => {
@@ -303,7 +303,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
     PickerDaemon {
         windows: HashMap::new(),
         look: theme::PickerLook {
-            theme: bennu_theme::ApplicationTheme::new(bennu_theme::AppearanceMode::Light).active(
+            theme: bennu_theme::ApplicationTheme::new(bennu_theme::SystemLook::UNKNOWN).active(
                 bennu_theme::ThemeMode::Light,
                 bennu_theme::ColorSchemePreset::Default,
             ),
@@ -316,7 +316,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
             clickable_pointer: tondo_ui::PointerShape::Default,
         },
-        system_mode: bennu_theme::AppearanceMode::Light,
+        system_look: bennu_theme::SystemLook::UNKNOWN,
         system_icon_theme: None,
         icon_theme_wanted: false,
         keyboard_modifiers: keyboard::Modifiers::default(),

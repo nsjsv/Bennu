@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ::file_operations::FileOperationQueue;
-use bennu_theme::{AppearanceMode, ApplicationTheme};
+use bennu_theme::{AppearanceMode, ApplicationTheme, SystemLook};
 use bennu_ui_types::{keyboard, window};
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use file_core::ScanOptions;
@@ -87,7 +87,7 @@ impl FileBrowser {
 
     /// 启动时界面的深浅：系统深浅还没读到，和界面一样按浅色起步。
     fn startup_appearance(user_config: &config::UserConfig) -> AppearanceMode {
-        ApplicationTheme::new(AppearanceMode::Light).effective_mode(user_config.theme_mode)
+        ApplicationTheme::new(SystemLook::UNKNOWN).effective_mode(user_config.theme_mode)
     }
 
     fn new_with_main_window(
@@ -321,7 +321,7 @@ impl FileBrowser {
             closed_tabs: Vec::new(),
             next_pane_id: 1,
             // 读到系统设置之前按浅色。
-            application_theme: ApplicationTheme::new(AppearanceMode::Light),
+            application_theme: ApplicationTheme::new(SystemLook::UNKNOWN),
             system_icon_theme: None,
             icon_theme_wanted: false,
             window_icon_appearance,

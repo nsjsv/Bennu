@@ -5,8 +5,8 @@ use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
-    button, column, container, icon, masonry, option_card, reorder_bar, row, slider, switch, text,
-    Align, BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
+    button, card_grid, column, container, icon, option_card, reorder_bar, row, slider, switch,
+    text, Align, BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::chrome::page;
@@ -183,8 +183,15 @@ impl AppearancePage {
                     config.corner_roundness,
                 ),
                 selected: preset == config.color_scheme,
-                note: (preset == ColorSchemePreset::Matugen && !browser.matugen_colors_available())
-                    .then(|| tr!("Not generated")),
+                note: match preset {
+                    ColorSchemePreset::Matugen if !browser.matugen_colors_available() => {
+                        Some(tr!("Not generated"))
+                    }
+                    ColorSchemePreset::System if !browser.system_accent_available() => {
+                        Some(tr!("Not set by the system"))
+                    }
+                    _ => None,
+                },
             })
             .collect();
         Self {
@@ -232,7 +239,7 @@ impl AppearancePage {
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         // 几列平分整行：卡片两头和上下各行的悬停底对齐，窗口多宽左右都空得一样。
-        let schemes = masonry(
+        let schemes = card_grid(
             self.schemes
                 .iter()
                 .map(|scheme| scheme_card(app, scheme))

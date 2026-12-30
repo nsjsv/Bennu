@@ -1,8 +1,8 @@
-//! 系统深浅色偏好：读自桌面 portal 的 `org.freedesktop.appearance` `color-scheme`，
+//! 系统的深浅色偏好和强调色：读自桌面 portal 的 `org.freedesktop.appearance`，
 //! 并跟着系统设置实时变。主程序和文件选择对话框
 //! 都从这里读，所以两个进程同时换色。图标主题也从 portal 读，同样跟着变。
 //!
-//! 系统强调色不读：默认配色是固定的黑白灰，出名配色用自己的强调色（2026-11-10 决定）。
+//! 强调色只给「系统强调色」那套配色用：默认配色是固定的黑白灰，出名配色用自己的强调色（2026-11-10 决定）。
 
 use std::sync::Arc;
 
@@ -12,13 +12,31 @@ use zbus::zvariant::{OwnedValue, Value};
 use crate::icon_theme::IconTheme;
 
 const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
-const COLOR_SCHEME_KEY: &str = "color-scheme";
+const DESKTOP_INTERFACE_NAMESPACE: &str = "org.gnome.desktop.interface";
+/// 强调色先听标准的那处；只会转发 gsettings 的 portal（平铺桌面上多半只装了它）没有，给的是颜色的名字。
+const APPEARANCE_SETTINGS: [SettingKey; 3] = [
+    (APPEARANCE_NAMESPACE, "color-scheme"),
+    (APPEARANCE_NAMESPACE, "accent-color"),
+    (DESKTOP_INTERFACE_NAMESPACE, "accent-color"),
+];
+/// gsettings 里那几个名字各是什么颜色，和按它上色的程序用的一样。
+const NAMED_ACCENTS: [(&str, [u8; 3]); 9] = [
+    ("blue", [0x35, 0x84, 0xe4]),
+    ("teal", [0x21, 0x90, 0xa4]),
+    ("green", [0x3a, 0x94, 0x4a]),
+    ("yellow", [0xc8, 0x88, 0x00]),
+    ("orange", [0xed, 0x5b, 0x00]),
+    ("red", [0xe6, 0x2d, 0x42]),
+    ("pink", [0xd5, 0x61, 0x99]),
+    ("purple", [0x91, 0x41, 0xac]),
+    ("slate", [0x6f, 0x83, 0x96]),
+];
 /// portal 规范：`color-scheme` 0 = 没偏好、1 = 深色、2 = 浅色。
 const PREFERS_DARK: u32 = 1;
 /// 图标主题不在标准的外观命名空间里：GNOME 系的 portal（niri、Hyprland 等也多用它）转发
 /// gsettings，KDE 的 portal 转发 kdeglobals，各自一个键。
 const ICON_THEME_SETTINGS: [SettingKey; 2] = [
-    ("org.gnome.desktop.interface", "icon-theme"),
+    (DESKTOP_INTERFACE_NAMESPACE, "icon-theme"),
     ("org.kde.kdeglobals.Icons", "Theme"),
 ];
 
@@ -37,13 +55,19 @@ trait PortalSettings {
     fn setting_changed(&self, namespace: &str, key: &str, value: Value<'_>) -> zbus::Result<()>;
 }
 
-/// 系统是否偏好深色：第一项是当前值，之后系统每切换一次出一项。连不上 portal（没有
-/// 会话总线、桌面没实现 Settings）时只出一项 `false`（浅色）就结束，不重连。
-pub fn portal_prefers_dark_changes() -> impl Stream<Item = bool> + Send + 'static {
-    setting_changes(&[(APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY)], |values| {
-        values
-            .first()
-            .is_some_and(|value| value_prefers_dark(value))
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SystemAppearance {
+    pub prefers_dark: bool,
+    /// 用户在系统里选的强调色，sRGB，每个 0 到 1；没设、桌面没有这一项是 `None`。
+    pub accent: Option<[f32; 3]>,
+}
+
+/// 系统的外观：第一项是当前的，之后系统每换一次出一项。连不上 portal（没有
+/// 会话总线、桌面没实现 Settings）时只出一项（浅色、没有强调色）就结束，不重连。
+pub fn system_appearance_changes() -> impl Stream<Item = SystemAppearance> + Send + 'static {
+    setting_changes(&APPEARANCE_SETTINGS, |values| SystemAppearance {
+        prefers_dark: values.iter().any(|value| value_prefers_dark(value)),
+        accent: values.iter().find_map(|value| accent_color(value)),
     })
 }
 
@@ -193,6 +217,20 @@ fn value_prefers_dark(value: &Value<'_>) -> bool {
     u32::try_from(unwrapped(value)).is_ok_and(|scheme| scheme == PREFERS_DARK)
 }
 
+/// 标准的那处是三个 0 到 1 的数，超出范围的是「没设」；gsettings 的是名字。
+fn accent_color(value: &Value<'_>) -> Option<[f32; 3]> {
+    if let Some(chosen) = text_value(value) {
+        let (_, color) = NAMED_ACCENTS.iter().find(|(name, _)| *name == chosen)?;
+        return Some(color.map(|channel| f32::from(channel) / 255.0));
+    }
+    let (r, g, b) = <(f64, f64, f64)>::try_from(unwrapped(value).try_clone().ok()?).ok()?;
+    let channels = [r, g, b];
+    channels
+        .iter()
+        .all(|channel| (0.0..=1.0).contains(channel))
+        .then(|| channels.map(|channel| channel as f32))
+}
+
 /// 非空的字符串值。
 fn text_value(value: &Value<'_>) -> Option<String> {
     let text = <&str>::try_from(unwrapped(value)).ok()?;
@@ -209,6 +247,29 @@ mod tests {
         assert!(!value_prefers_dark(&Value::U32(0)));
         assert!(!value_prefers_dark(&Value::U32(2)));
         assert!(!value_prefers_dark(&Value::Str("dark".into())));
+    }
+
+    #[test]
+    fn an_accent_outside_the_color_range_means_none_was_chosen() {
+        let chosen = Value::from((0.25, 0.5, 1.0));
+        assert_eq!(accent_color(&chosen), Some([0.25, 0.5, 1.0]));
+        assert_eq!(
+            accent_color(&Value::Value(Box::new(chosen))),
+            Some([0.25, 0.5, 1.0])
+        );
+        assert_eq!(accent_color(&Value::from((-1.0, -1.0, -1.0))), None);
+        assert_eq!(accent_color(&Value::from((f64::NAN, 0.0, 0.0))), None);
+        // 和深浅色一起读回来，不会认错。
+        assert_eq!(accent_color(&Value::U32(1)), None);
+    }
+
+    #[test]
+    fn an_accent_given_by_name_is_a_color_too() {
+        assert_eq!(
+            accent_color(&Value::Str("orange".into())),
+            Some([0xed, 0x5b, 0x00].map(|channel| f32::from(channel as u8) / 255.0))
+        );
+        assert_eq!(accent_color(&Value::Str("ultraviolet".into())), None);
     }
 
     #[test]

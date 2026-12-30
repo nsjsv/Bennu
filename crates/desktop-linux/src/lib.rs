@@ -103,7 +103,9 @@ pub use storage_devices::{
     StorageDeviceMountState, StorageDeviceProvider, StorageDeviceProviderFailure,
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
-pub use system_appearance::{icon_theme, icon_theme_changes, portal_prefers_dark_changes};
+pub use system_appearance::{
+    icon_theme, icon_theme_changes, system_appearance_changes, SystemAppearance,
+};
 pub use terminal_emulators::{
     installed_terminals, resolve_terminal_id, InstalledTerminal, TerminalChoice,
 };

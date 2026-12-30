@@ -45,8 +45,8 @@ fn a_system_mode_change_restyles_the_windows_right_away() {
         bennu_theme::AppearanceMode::Light
     );
 
-    drop(browser.update(Message::SystemModeChanged(
-        bennu_theme::AppearanceMode::Dark,
+    drop(browser.update(Message::SystemLookChanged(
+        bennu_theme::SystemLook::reported(true, None),
     )));
 
     assert!(browser.theme(browser.main_window).mode == bennu_theme::AppearanceMode::Dark);

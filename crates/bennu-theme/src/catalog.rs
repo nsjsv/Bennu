@@ -4,6 +4,8 @@ use bennu_localization::tr;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorSchemePreset {
     Default,
+    /// 默认配色换上系统的强调色；系统没设时和默认一样。
+    System,
     Claude,
     Catppuccin,
     Everforest,
@@ -14,9 +16,10 @@ pub enum ColorSchemePreset {
 }
 
 impl ColorSchemePreset {
-    /// 设置页的顺序：默认在前，出名配色按字母，壁纸取色最后。
-    pub const ALL: [Self; 8] = [
+    /// 设置页的顺序：默认、跟系统的在前，出名配色按字母，壁纸取色最后。
+    pub const ALL: [Self; 9] = [
         Self::Default,
+        Self::System,
         Self::Claude,
         Self::Catppuccin,
         Self::Everforest,
@@ -61,6 +64,7 @@ impl ColorSchemePreset {
     pub const fn config_value(self) -> &'static str {
         match self {
             Self::Default => "default",
+            Self::System => "system",
             Self::Claude => "claude",
             Self::Catppuccin => "catppuccin",
             Self::Everforest => "everforest",
@@ -75,6 +79,7 @@ impl ColorSchemePreset {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Default => "Default",
+            Self::System => "System accent",
             Self::Claude => "Claude",
             Self::Catppuccin => "Catppuccin",
             Self::Everforest => "Everforest",
@@ -85,10 +90,11 @@ impl ColorSchemePreset {
         }
     }
 
-    /// 设置页里的名字：配色专名照原样，“默认”翻译。
+    /// 设置页里的名字：配色专名照原样，不是专名的翻译。
     pub fn display_label(self) -> String {
         match self {
             Self::Default => tr!("Default"),
+            Self::System => tr!("System accent"),
             preset => preset.label().to_owned(),
         }
     }
@@ -104,6 +110,7 @@ mod tests {
             ColorSchemePreset::ALL.map(ColorSchemePreset::config_value),
             [
                 "default",
+                "system",
                 "claude",
                 "catppuccin",
                 "everforest",

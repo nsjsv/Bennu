@@ -7,8 +7,8 @@ use file_core::{
     AudioChannelSpec, ConversionEncoderAvailability, ConversionQualityPreset, PhotoMetadata,
 };
 use tondo_ui::{
-    button, column, container, fill, gathering, icon, icon_button, item, pages, row, rule,
-    segmented, select, space, text, text_input, tooltip, Align, Corner, Edges, Element, Icon,
+    button, column, container, fill, gathering, icon, icon_button, item, pages, paragraph, row,
+    rule, segmented, select, space, text, text_input, tooltip, Align, Corner, Edges, Element, Icon,
     TextSize, Tone,
 };
 
@@ -147,10 +147,9 @@ fn output(shell: &MainShell, state: &ConvertState) -> Element<MainShell> {
 fn ffmpeg_notice(shell: &MainShell) -> Element<MainShell> {
     row![
         icon(shell.pictures.symbol(IconSymbol::TriangleAlert)).size(NOTICE_ICON),
-        text(tr!(
+        paragraph(tr!(
             "ffmpeg is not installed, so video, audio and some image formats cannot be converted."
-        ))
-        .width(fill()),
+        )),
     ]
     .gap(6.0)
     .align(Align::Center)
@@ -274,7 +273,7 @@ pub(super) fn control_row(
 ) -> Row {
     let mut words = vec![Element::from(text(label.as_str()))];
     words.extend(caption.map(|caption| {
-        text(caption)
+        paragraph(caption)
             .size(TextSize::Caption)
             .tone(Tone::Muted)
             .into()

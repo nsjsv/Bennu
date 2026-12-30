@@ -7,15 +7,16 @@ use bennu_tondo::launch_tokens::LaunchTokens;
 use tokio::sync::mpsc;
 use tondo::{Key, KeyInput, WindowState};
 use tondo_ui::{
-    drag_window, row, space, split_button, tooltip, window_button, Activation, Align, App, Edges,
-    Element, Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
+    column, dialog, drag_window, row, space, split_button, tooltip, window_button, Activation,
+    Align, App, Edges, Element, Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
 };
 
 use super::page::{field_line, FIELD_GAP};
 use super::pictures::Pictures;
-use super::{Link, WindowsSnapshot};
 use super::settings::SettingsSnapshot;
+use super::{Link, WindowsSnapshot};
 use crate::app::tags::{TagMessage, TagNamingTarget};
+use crate::incoming_question_view::{incoming_question, QuestionHost, QUESTION_WIDTH};
 use crate::model::{FileAreaMenuItem, Message, SearchPathEntryKind};
 use crate::shortcuts::KeyPress;
 
@@ -31,7 +32,7 @@ pub(crate) enum SideWindow {
 }
 
 impl SideWindow {
-    const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 5] = [
         Self::Settings,
         Self::Properties,
         Self::IconPicker,
@@ -62,6 +63,8 @@ pub(crate) struct WindowsApp {
     settings_state: WindowState,
     /// 拿着系统焦点的那个窗口：变了才告诉主窗口。
     focused: Option<SideWindow>,
+    /// 最后拿过系统焦点的那个：盖在最上面。
+    front: Option<SideWindow>,
     pub(super) pictures: Pictures,
     pub(super) launch_tokens: LaunchTokens,
     /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
@@ -142,6 +145,7 @@ impl WindowsApp {
             activations: Vec::new(),
             settings_state: WindowState::default(),
             focused: None,
+            front: None,
             pictures,
             launch_tokens: LaunchTokens::default(),
             lifted_button: None,
@@ -151,8 +155,7 @@ impl WindowsApp {
     pub(super) fn show(&mut self, snapshot: WindowsSnapshot) {
         self.pictures.learn(&snapshot);
         // 收掉的窗口不一定再报失焦，同一个窗口再开时要能重新报。
-        let open = snapshot.open_windows();
-        self.focused = self.focused.filter(|window| open.contains(window));
+        self.focused = self.focused.filter(|window| snapshot.open.contains(window));
         // 「选择图标」一开就能打字搜；换成给别的挑时也从空的搜起。
         let opening = |snapshot: &WindowsSnapshot| {
             let picker = snapshot.contents.icon_picker.as_ref();
@@ -280,6 +283,22 @@ impl WindowsApp {
         field_line(field.into(), trailing)
     }
 
+    /// 别人发来的、要先答的一问，画在最上面那个窗口里：最后拿过焦点的，它关了、还没有哪个拿过就是最后一个。
+    fn question(&self, window: WindowId) -> Element<Self> {
+        let open = &self.snapshot.open;
+        let front = self.front.filter(|front| open.contains(front));
+        let front = front.or(open.last().copied()).map(SideWindow::id);
+        let asked = self.snapshot.question.as_ref();
+        let Some(question) = asked.filter(|_| front == Some(window)) else {
+            return dialog(None).into();
+        };
+        let dismissal = Message::Transfer(question.dismissal());
+        dialog(Some(incoming_question(self, question)))
+            .width(QUESTION_WIDTH)
+            .on_dismiss(move |app: &mut WindowsApp| app.send(dismissal.clone()))
+            .into()
+    }
+
     /// 一个窗口：挂在主窗口下面，提到前面过的带上最近那一次。
     fn window(
         &self,
@@ -299,6 +318,16 @@ impl WindowsApp {
             .find(|(each, _)| *each == which)
             .map(|(_, activation)| activation.clone());
         window
+    }
+}
+
+impl QuestionHost for WindowsApp {
+    fn pictures(&self) -> &bennu_tondo::Pictures {
+        &self.pictures.icons
+    }
+
+    fn answer_question(&mut self, answer: Message) {
+        self.send(answer);
     }
 }
 
@@ -402,7 +431,8 @@ impl App for WindowsApp {
             None => None,
         };
         // 主窗口刚交来的快照里已经没有这个窗口：平台马上收掉它。
-        shown.unwrap_or_else(|| space(0, 0).into())
+        let shown = shown.unwrap_or_else(|| space(0, 0).into());
+        column![shown, self.question(window)].into()
     }
 
     fn rendering(&self, _window: WindowId) -> tondo_ui::Rendering {
@@ -444,6 +474,7 @@ impl App for WindowsApp {
         match (self.focused == Some(window), state.active) {
             (false, true) => {
                 self.focused = Some(window);
+                self.front = Some(window);
                 self.send(Message::SideWindowFocused(window));
             }
             (true, false) => {

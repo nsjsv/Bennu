@@ -107,9 +107,8 @@ impl FileBrowser {
         self.pending_browser_session_save = false;
         // 边上的窗口各走自己的收尾（取消二维码会话、停掉还在读的属性……），界面线程跟着关窗口、退出。设置窗口
         // 拖过的大小和关窗口一起记下来。
-        let open_side_windows = crate::tondo_windows::WindowsSnapshot::of(self)
-            .map_or_else(Vec::new, |snapshot| snapshot.open_windows());
-        let mut close_commands: Vec<_> = open_side_windows
+        let mut close_commands: Vec<_> = self
+            .open_side_windows()
             .into_iter()
             .map(|window| self.close_side_window(window))
             .collect();

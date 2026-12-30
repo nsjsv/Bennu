@@ -12,6 +12,7 @@ use super::properties::PropertiesSnapshot;
 use super::send_to_phone::SendToPhoneSnapshot;
 use super::settings::SettingsSnapshot;
 use crate::app::icon_picker::IconPicker;
+use crate::app::transfer::IncomingQuestion;
 use crate::app::FileBrowser;
 use crate::model::{WindowControlKind, WindowControlSide};
 
@@ -35,6 +36,10 @@ pub(crate) struct WindowsSnapshot {
     pub(super) sidebar_style: SidebarStyle,
     pub(super) backdrop: tondo::Backdrop,
     pub(super) rendering: tondo_ui::Rendering,
+    /// 开着哪几个窗口；`contents` 里有东西的就是它们。
+    pub(crate) open: Vec<SideWindow>,
+    /// 别人发来的、要先答的，画在最上面那个窗口里。
+    pub(super) question: Option<IncomingQuestion>,
     pub(super) contents: WindowContents,
 }
 
@@ -51,6 +56,10 @@ pub(crate) struct WindowContents {
 impl WindowsSnapshot {
     /// 一个窗口都没开时没有：主窗口丢掉界面线程。
     pub(crate) fn of(browser: &FileBrowser) -> Option<Self> {
+        let open = browser.open_side_windows();
+        if open.is_empty() {
+            return None;
+        }
         let contents = WindowContents {
             settings: browser
                 .settings_window
@@ -61,9 +70,6 @@ impl WindowsSnapshot {
             local_send: LocalSendSnapshot::of(browser),
             send_to_phone: SendToPhoneSnapshot::of(browser),
         };
-        if contents.open_windows().is_empty() {
-            return None;
-        }
         Some(Self {
             dark: browser.is_dark(),
             theme: crate::tondo_theme::of(browser),
@@ -79,34 +85,22 @@ impl WindowsSnapshot {
             sidebar_style: browser.user_config().sidebar_style,
             backdrop: browser.user_config().window_transparency.backdrop(),
             rendering: browser.interface_rendering(),
+            open,
+            question: browser.incoming_question(),
             contents,
         })
     }
-
-    pub(crate) fn open_windows(&self) -> Vec<SideWindow> {
-        self.contents.open_windows()
-    }
 }
 
-impl WindowContents {
-    /// 逐个拆开、不写 `..`：加了窗口没在这里列上就编不过，不然它单独开着时窗口出不来。
-    fn open_windows(&self) -> Vec<SideWindow> {
-        let Self {
-            settings,
-            properties,
-            icon_picker,
-            local_send,
-            send_to_phone,
-        } = self;
-        [
-            (SideWindow::Settings, settings.is_some()),
-            (SideWindow::Properties, properties.is_some()),
-            (SideWindow::IconPicker, icon_picker.is_some()),
-            (SideWindow::LocalSend, local_send.is_some()),
-            (SideWindow::SendToPhone, send_to_phone.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(window, open)| open.then_some(window))
-        .collect()
+impl FileBrowser {
+    pub(crate) fn open_side_windows(&self) -> Vec<SideWindow> {
+        let open = |window: &SideWindow| match window {
+            SideWindow::Settings => self.settings_window.is_some(),
+            SideWindow::Properties => self.properties.is_some(),
+            SideWindow::IconPicker => self.icon_picker().is_some(),
+            SideWindow::LocalSend => self.local_send.is_some(),
+            SideWindow::SendToPhone => self.transfer_session.is_some(),
+        };
+        SideWindow::ALL.into_iter().filter(open).collect()
     }
 }

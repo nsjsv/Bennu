@@ -260,7 +260,7 @@ pub(super) fn stacked_row(
 ) -> Row {
     let mut words = vec![Element::from(text(label.as_str()))];
     words.extend(caption.map(|caption| {
-        let caption = text(caption).size(TextSize::Caption);
+        let caption = paragraph(caption).size(TextSize::Caption);
         caption.tone(Tone::Muted).into()
     }));
     let control = container(control).named(label.clone());

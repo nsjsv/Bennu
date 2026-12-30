@@ -41,7 +41,7 @@ fn messages_queue_up_and_closing_one_shows_the_next() {
     let texts: Vec<_> = browser
         .incoming_messages
         .iter()
-        .map(|message| message.text.as_str())
+        .map(|message| &*message.text)
         .collect();
     assert_eq!(texts, ["first", "second"]);
     assert!(browser
@@ -50,7 +50,7 @@ fn messages_queue_up_and_closing_one_shows_the_next() {
         .all(|message| message.lease.is_some()));
 
     drop(browser.handle_transfer_message(TransferMessage::IncomingMessageClosed));
-    assert_eq!(browser.incoming_messages.front().unwrap().text, "second");
+    assert_eq!(&*browser.incoming_messages.front().unwrap().text, "second");
     // Esc / 点外面：同样关掉当前这条。
     drop(browser.dismiss_floating());
     assert!(browser.incoming_messages.is_empty());

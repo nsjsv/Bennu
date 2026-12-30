@@ -12,7 +12,7 @@ use tondo_ui::{
     Select, TextSize, Tone,
 };
 
-use super::dialogs::{actions, error};
+use super::dialogs::{actions, error, hint};
 use super::MainShell;
 use crate::batch_rename_labels::{diff_name_display, rule_summary, PREVIEW_NAME_MAX_CHARS};
 use crate::drag_grip::drag_grip;
@@ -100,9 +100,7 @@ fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
         },
     );
     let list: Element<MainShell> = match state.draft.rules.is_empty() {
-        true => text(tr!("No rules yet. Add a rule to rename files."))
-            .tone(Tone::Muted)
-            .into(),
+        true => hint(tr!("No rules yet. Add a rule to rename files.")),
         false => reorder(
             state
                 .draft
@@ -142,9 +140,12 @@ fn rule_row(
     };
     let line = row![
         drag_grip(shell.pictures.symbol(IconSymbol::GripVertical), 16.0),
-        checkbox(String::new(), rule.enabled).on_toggle(move |shell: &mut MainShell, _| {
-            shell.dispatch(send(BatchRenameMessage::RuleEnabledToggled(id)));
-        }),
+        container(checkbox(String::new(), rule.enabled).on_toggle(
+            move |shell: &mut MainShell, _| {
+                shell.dispatch(send(BatchRenameMessage::RuleEnabledToggled(id)));
+            }
+        ))
+        .named(rule_summary(rule)),
         item(
             container(text(rule_summary(rule)).tone(tone))
                 .padding(Edges {
@@ -690,7 +691,7 @@ mod tests {
     use super::*;
     use crate::model::BrowserViewMode;
 
-    /// 选了多少个都一样：预览在框里自己滚，下面的按钮一直在窗口里点得到。
+    /// 选了多少个、名单贴了多少行都一样：预览和名单在框里自己滚，下面的按钮一直在窗口里点得到。
     #[test]
     fn the_buttons_stay_in_the_window_however_many_files_are_renamed() {
         let entries: Vec<DirectoryEntry> = (0..500)
@@ -710,7 +711,13 @@ mod tests {
             },
         }));
         window.run(send(BatchRenameMessage::OpenSelected));
-        assert!(window.browser().batch_rename.is_some());
+        window.run(send(BatchRenameMessage::AddRuleSelected(
+            BatchRenameRuleKind::List,
+        )));
+        let rule = window.browser().batch_rename.as_ref().expect("开着");
+        let rule = rule.selected_rule().expect("刚加的那条").id;
+        let names = (0..500).map(|index| format!("{index}\n")).collect();
+        window.run(send(BatchRenameMessage::ListNamesChanged(rule, names)));
 
         let preview = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW);
         let preview = preview.first().expect("预览在");

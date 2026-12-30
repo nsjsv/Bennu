@@ -8,7 +8,7 @@ use tondo_ui::{
     text_input, Align, Element, TextSize, Tone,
 };
 
-use super::dialogs::{actions, error};
+use super::dialogs::{actions, error, hint};
 use super::MainShell;
 use crate::app::asks::path_name;
 use crate::app::open_with::OpenWithMessage;
@@ -106,10 +106,6 @@ pub(super) fn open_with<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> E
 
 fn send(message: OpenWithMessage) -> Message {
     Message::OpenWith(message)
-}
-
-fn hint(line: String) -> Element<MainShell> {
-    text(line).tone(Tone::Muted).into()
 }
 
 /// 列出的程序：分组的小标题、程序（图标、名字、桌面文件名）、「显示全部」、打着的命令。

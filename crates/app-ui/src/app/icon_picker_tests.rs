@@ -134,7 +134,7 @@ fn the_window_opens_on_its_own() {
     assert!(WindowsSnapshot::of(&browser).is_none());
     ask_for(&mut browser, IconUse::Launcher);
     let snapshot = WindowsSnapshot::of(&browser).expect("窗口开着");
-    assert_eq!(snapshot.open_windows(), [SideWindow::IconPicker]);
+    assert_eq!(snapshot.open, [SideWindow::IconPicker]);
 }
 
 /// 启动器里主题图标写名字，图片写路径；它的快捷操作各写各的。

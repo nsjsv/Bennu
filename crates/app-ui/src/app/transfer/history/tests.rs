@@ -311,7 +311,7 @@ fn opening_a_text_record_shows_it_again_titled_by_direction() {
 
     let shown = browser.incoming_messages.front().unwrap();
     assert_eq!(shown.title, MessageTitle::Sent("Phone".to_owned()));
-    assert_eq!(shown.text, "今晚 8 点");
+    assert_eq!(&*shown.text, "今晚 8 点");
     assert!(shown.lease.is_none());
 }
 

@@ -350,7 +350,7 @@ impl FileBrowser {
                 };
                 let shown = self.show_message(IncomingMessage {
                     title,
-                    text,
+                    text: text.into(),
                     lease: None,
                     copied: false,
                     notification: None,

@@ -73,7 +73,6 @@ mod test_window;
 mod thumbnails;
 mod toolbar;
 mod toolbar_editing;
-mod transfer_dialogs;
 mod trash_notice;
 mod view;
 
@@ -417,6 +416,16 @@ impl MainShell {
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,
         }
+    }
+}
+
+impl crate::incoming_question_view::QuestionHost for MainShell {
+    fn pictures(&self) -> &bennu_tondo::Pictures {
+        &self.pictures
+    }
+
+    fn answer_question(&mut self, answer: Message) {
+        self.dispatch(answer);
     }
 }
 

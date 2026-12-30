@@ -2,11 +2,12 @@
 //! 标题、说清会丢什么、「取消」和红色的确认按钮；Esc、取消关掉，回车确认。等着确认的是哪一个由主窗口记着，
 //! 确认、取消的消息不带它。
 
-use tondo_ui::{button, column, dialog, paragraph, row, space, text, Element, TextSize, Tone};
+use tondo_ui::{button, column, dialog, paragraph, space, text, Element, TextSize, Tone};
 
 use crate::app::asks::tag_deletion_notes;
 use crate::app::tags::{TagMessage, TagSurface};
 use crate::app::FileBrowser;
+use crate::dialog_parts::actions;
 use crate::model::{IndexPower, Message, SearchServiceRecoveryState, SettingsReset};
 use crate::tondo_windows::app::WindowsApp;
 
@@ -131,12 +132,16 @@ pub(super) fn confirm_dialog(asking: Option<&Confirmation>) -> Element<WindowsAp
         text(title).size(TextSize::Title),
         paragraph(body).tone(Tone::Muted).width(tondo_ui::fill()),
         space(0, 4),
-        row![
-            space(tondo_ui::fill(), 0),
-            button(tr!("Cancel")).plain().on_press(cancel.clone()),
-            button(confirm).danger().on_press(confirm_action.clone()),
-        ]
-        .gap(8.0),
+        actions(vec![
+            button(tr!("Cancel"))
+                .plain()
+                .on_press(cancel.clone())
+                .into(),
+            button(confirm)
+                .danger()
+                .on_press(confirm_action.clone())
+                .into(),
+        ]),
     ]
     .gap(10.0);
     dialog(Some(content.into()))

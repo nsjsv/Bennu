@@ -2,12 +2,13 @@
 //! `tondo_main/outline_tests.rs`。
 
 use super::app::SideWindow;
+use super::question_tests::asked;
 use super::settings::SettingsWindow;
 use super::test_window::{executor, Opened};
 use super::WindowsSnapshot;
 use crate::actions::editor::{ActionEditor, ActionTemplate};
 use crate::actions::RunValues;
-use crate::app::transfer::{LocalSendPage, TransferMessage};
+use crate::app::transfer::{IncomingStep, LocalSendPage, TransferMessage};
 use crate::app::FileBrowser;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
 
@@ -61,6 +62,16 @@ fn no_control_in_the_side_windows_has_its_outline_cut() {
             found
                 .into_iter()
                 .map(|found| (format!("LocalSend {page:?}"), found)),
+        );
+    }
+    for step in [IncomingStep::Request, IncomingStep::Verify] {
+        let mut browser = asked();
+        browser.incoming_transfers[0].step = step;
+        let found = cut_in(&browser, SideWindow::LocalSend, 460);
+        cut.extend(
+            found
+                .into_iter()
+                .map(|found| (format!("要发文件来 {step:?}"), found)),
         );
     }
     assert!(cut.is_empty(), "{cut:#?}");

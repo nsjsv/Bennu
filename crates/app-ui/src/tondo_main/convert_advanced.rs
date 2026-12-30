@@ -164,7 +164,7 @@ fn knob_row(spec: KnobRow, value: String, message: impl Fn(String) -> Message + 
             let input = text_field(&value, placeholder, fill(), message);
             let mut words = vec![Element::from(text(spec.label.as_str()))];
             words.extend(spec.caption.map(|caption| {
-                text(caption)
+                paragraph(caption)
                     .size(TextSize::Caption)
                     .tone(Tone::Muted)
                     .into()
@@ -229,7 +229,10 @@ fn command_preview(state: &ConvertState) -> Option<Element<MainShell>> {
             .into()
     };
     let note = |words: String| -> Element<MainShell> {
-        text(words).size(TextSize::Caption).tone(Tone::Muted).into()
+        paragraph(words)
+            .size(TextSize::Caption)
+            .tone(Tone::Muted)
+            .into()
     };
     let mut lines = Vec::new();
     for preview in previews {

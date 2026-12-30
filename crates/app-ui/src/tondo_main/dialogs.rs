@@ -10,14 +10,14 @@ use tondo_ui::{
 };
 
 use super::keys::key_pressed;
-use super::transfer_dialogs::{incoming_message, incoming_transfer};
 use super::{
     archive_creation, batch_rename, checksum, convert, launcher_editor, new_folders, open_with,
     secrets, shortcut_help, MainShell,
 };
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
-use crate::app::transfer::TransferMessage;
 use crate::app::Modal;
+pub(super) use crate::dialog_parts::{actions, hint};
+use crate::incoming_question_view::{incoming_question, QUESTION_WIDTH};
 use crate::model::{
     AdvancedNewFolderMessage, BatchRenameMessage, Message, TransferConflictChoice,
     TransferConflictMetadata, TransferConflictState,
@@ -85,16 +85,10 @@ fn asking<'a>(
             CONFLICT_WIDTH,
             Message::TransferConflictCancelRequested,
         ),
-        Modal::IncomingTransfer(incoming) => (
-            incoming_transfer(shell, incoming),
-            WIDTH,
-            // Esc：对照那一步退回，否则按拒绝。
-            Message::DismissFloating,
-        ),
-        Modal::IncomingMessage(message, queued) => (
-            incoming_message(message, queued),
-            WIDTH,
-            Message::Transfer(TransferMessage::IncomingMessageClosed),
+        Modal::Incoming(question) => (
+            incoming_question(shell, &question),
+            QUESTION_WIDTH,
+            Message::Transfer(question.dismissal()),
         ),
         Modal::ArchiveExtraction(state) => (
             secrets::archive_extraction(state),
@@ -187,7 +181,7 @@ fn restart_notice() -> Element<MainShell> {
     framed(
         tr!("Restart Required"),
         None,
-        vec![text(tr!("This change takes effect after restarting Bennu.")).into()],
+        vec![paragraph(tr!("This change takes effect after restarting Bennu.")).into()],
         vec![
             button(tr!("OK"))
                 .plain()
@@ -213,15 +207,10 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
         );
     }
     let body: Element<MainShell> = match ask.body {
-        AskBody::Text(body) => text(body).tone(Tone::Muted).into(),
-        AskBody::Hints(lines) => tondo_ui::column(
-            lines
-                .into_iter()
-                .map(|line| text(line).tone(Tone::Muted).into())
-                .collect(),
-        )
-        .gap(6.0)
-        .into(),
+        AskBody::Text(body) => hint(body),
+        AskBody::Hints(lines) => tondo_ui::column(lines.into_iter().map(hint).collect())
+            .gap(6.0)
+            .into(),
         AskBody::Choices(choices) => tondo_ui::column(
             choices
                 .into_iter()
@@ -229,7 +218,10 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
                     let choice = item(
                         column![
                             text(label),
-                            text(description).size(TextSize::Caption).tone(Tone::Muted),
+                            paragraph(description)
+                                .size(TextSize::Caption)
+                                .tone(Tone::Muted)
+                                .selectable(false),
                         ]
                         .gap(2.0)
                         .padding(Edges::symmetric(10.0, 14.0))
@@ -391,13 +383,6 @@ fn side(
     .into()
 }
 
-/// 对话框底下一排按钮，靠右。
-pub(super) fn actions(buttons: Vec<Element<MainShell>>) -> Element<MainShell> {
-    let mut all = vec![Element::from(space(fill(), 0))];
-    all.extend(buttons);
-    row(all).gap(8.0).into()
-}
-
 /// 标题（和下面一行小字）、内容、靠右的一排按钮。
 pub(super) fn framed(
     title: String,
@@ -457,10 +442,6 @@ pub(super) fn field(label: String, input: Element<MainShell>) -> Element<MainShe
         .into()
 }
 
-pub(super) fn hint(line: String) -> Element<MainShell> {
-    text(line).tone(Tone::Muted).into()
-}
-
 /// 原因可能很长：折行，能选着复制。
 pub(super) fn error(words: String) -> Element<MainShell> {
     let words = paragraph(words).size(TextSize::Caption).tone(Tone::Danger);
@@ -483,15 +464,7 @@ mod tests {
     use crate::model::FileDropPrompt;
     use crate::tondo_main::preview_window::tests::shell;
 
-    /// 拖进来问移动还是复制：两个选项一样宽，铺满框，右边和取消按钮对齐。
-    #[test]
-    fn the_choices_of_a_drop_are_equally_wide_and_fill_the_dialog() {
-        let mut shell = shell();
-        shell.browser.file_drop_prompt = Some(FileDropPrompt {
-            paste_directory: "/home/demo".into(),
-            access: desktop_linux::FileAccess::Own,
-            paths: vec!["/tmp/a.txt".into()],
-        });
+    fn painted(shell: MainShell) -> Runtime<MainShell> {
         let mut runtime = Runtime::new(shell);
         let size = Size {
             width: 900,
@@ -504,6 +477,33 @@ mod tests {
         };
         let mut canvas = Canvas::new(size.width, size.height);
         runtime.paint(MAIN_WINDOW, frame, &mut canvas, &mut Damage::default());
+        runtime
+    }
+
+    /// 「此操作无法撤销」在句尾：一行放不下就折行，不省略。
+    #[test]
+    fn a_question_longer_than_the_dialog_wraps_to_its_end() {
+        let mut shell = shell();
+        shell.browser.destructive_action_confirmation = Some(
+            crate::model::DestructiveActionConfirmation::DeleteUntrashable {
+                paths: vec!["/etc/hosts".into()],
+            },
+        );
+        let words = painted(shell).bounds_of::<tondo_ui::TextBlock>(MAIN_WINDOW);
+        assert_eq!(words.len(), 1);
+        assert!(words[0].height > 30, "{words:?}");
+    }
+
+    /// 拖进来问移动还是复制：两个选项一样宽，铺满框，右边和取消按钮对齐。
+    #[test]
+    fn the_choices_of_a_drop_are_equally_wide_and_fill_the_dialog() {
+        let mut shell = shell();
+        shell.browser.file_drop_prompt = Some(FileDropPrompt {
+            paste_directory: "/home/demo".into(),
+            access: desktop_linux::FileAccess::Own,
+            paths: vec!["/tmp/a.txt".into()],
+        });
+        let runtime = painted(shell);
         let items = runtime.bounds_of::<Item<MainShell>>(MAIN_WINDOW);
         let cancel = runtime.bounds_of::<Button<MainShell>>(MAIN_WINDOW)[0];
         let (moving, copying) = (items[0], items[1]);

@@ -10,7 +10,7 @@ use tondo_ui::{
     text_input, tooltip, Align, Corner, Edges, Element, Selection, Tone,
 };
 
-use super::dialogs::{field, framed_scrolling};
+use super::dialogs::{field, framed_scrolling, hint};
 use super::MainShell;
 use crate::app::asks::path_name;
 use crate::app::checksum::{
@@ -250,17 +250,13 @@ fn file_verdict(shell: &MainShell, verdict: ChecksumFileVerdict) -> Element<Main
             tr!("File entry in the checksum file does not match."),
         ),
         ChecksumFileVerdict::EntryNotFound => {
-            text(tr!("The checksum file has no entry for this file."))
-                .tone(Tone::Muted)
-                .into()
+            hint(tr!("The checksum file has no entry for this file."))
         }
     }
 }
 
 fn waiting() -> Element<MainShell> {
-    text(tr!("Waiting for the computation to finish..."))
-        .tone(Tone::Muted)
-        .into()
+    hint(tr!("Waiting for the computation to finish..."))
 }
 
 /// 一个图标一句话；对不上的是红的。
@@ -269,7 +265,7 @@ fn line(shell: &MainShell, symbol: IconSymbol, tone: Tone, words: String) -> Ele
         icon(shell.pictures.symbol(symbol))
             .size(NOTICE_ICON)
             .tone(tone),
-        text(words).tone(tone).width(fill()),
+        paragraph(words).tone(tone),
     ]
     .gap(6.0)
     .align(Align::Center)

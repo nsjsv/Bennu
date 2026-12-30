@@ -118,7 +118,9 @@ pub(crate) enum TransferMessage {
         session_id: String,
         accept: bool,
     },
-    // ---- 收到的文字（主窗口弹窗，当前显示的是队首那条） ----
+    /// 在接收确认上按了 Esc。
+    IncomingDismissed,
+    // ---- 收到的文字（弹窗里是队首那条） ----
     IncomingMessageCopied,
     IncomingMessageLinkOpened,
     /// 浏览器没打开链接的原因；None = 打开了。
@@ -406,6 +408,7 @@ impl FileBrowser {
             TransferMessage::IncomingConfirmed { session_id, accept } => {
                 self.confirm_incoming_transfer(&session_id, accept)
             }
+            TransferMessage::IncomingDismissed => self.dismiss_incoming_transfer(),
             TransferMessage::IncomingStepSelected(step) => {
                 self.select_incoming_step(step);
                 crate::task::Task::none()
@@ -753,6 +756,7 @@ mod failures;
 mod favorites;
 mod history;
 mod incoming;
+mod incoming_question;
 mod link_receive;
 mod local_send_window;
 mod messages;
@@ -776,6 +780,7 @@ pub(crate) use favorites::{
 };
 pub(crate) use history::{Direction, HistoryItem, HistoryRecord, HistoryResult, TransferHistory};
 pub(crate) use incoming::{IncomingEntry, IncomingStep, IncomingTransferConfirmation};
+pub(crate) use incoming_question::{IncomingQuestion, OfferedFiles, ReceivedText};
 pub(crate) use link_receive::{LinkReceiveMessage, LinkReceivePhase, LinkReceiving};
 pub(crate) use local_send_window::LocalSendPage;
 pub(crate) use local_send_window::{ChooserTarget, LocalSendWindow, StagedSize, StagedTab};

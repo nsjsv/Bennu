@@ -1,7 +1,9 @@
-//! 文字弹窗：收到的文字，以及从传输记录里再打开的（收到的或发出的）。排队，主窗口
+//! 文字弹窗：收到的文字，以及从传输记录里再打开的（收到的或发出的）。排队，
 //! 一次弹一条（官方的接收页也是一次一条）。
 //!
 //! 服务入队后回 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
+
+use std::sync::Arc;
 
 use crate::task::{launching, Task, UiTask};
 use bennu_tondo::launch_errors::url_open_error_text;
@@ -16,7 +18,7 @@ use crate::ui_request::ClipboardTarget;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IncomingMessage {
     pub(crate) title: MessageTitle,
-    pub(crate) text: String,
+    pub(crate) text: Arc<str>,
     pub(super) lease: Option<TextLease>,
     /// 复制过：按钮变"已复制"。
     pub(crate) copied: bool,
@@ -59,7 +61,7 @@ impl FileBrowser {
         let (on_screen, notification) = self.notify_incoming_message(&alias, &text);
         let modal = self.show_message(IncomingMessage {
             title: MessageTitle::Received(alias),
-            text,
+            text: text.into(),
             lease: Some(lease),
             copied: false,
             notification: on_screen,
@@ -72,7 +74,7 @@ impl FileBrowser {
             return Task::none();
         };
         message.copied = true;
-        Task::write_clipboard(ClipboardTarget::Standard, message.text.clone())
+        Task::write_clipboard(ClipboardTarget::Standard, message.text.to_string())
     }
 
     pub(super) fn open_incoming_message_link(&mut self) -> Task<Message> {

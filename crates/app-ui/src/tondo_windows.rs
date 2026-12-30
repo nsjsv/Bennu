@@ -18,6 +18,8 @@ mod page;
 mod pictures;
 mod properties;
 mod qr;
+#[cfg(test)]
+mod question_tests;
 mod send_to_phone;
 mod settings;
 mod snapshot;

@@ -200,7 +200,7 @@ impl FileBrowser {
         };
         // 收掉的窗口不一定再报失焦。
         if let Some(focused) = self.focused_side_window {
-            if !snapshot.open_windows().contains(&focused) {
+            if !snapshot.open.contains(&focused) {
                 self.focused_side_window = None;
             }
         }
@@ -465,9 +465,9 @@ impl FileBrowser {
     fn dismiss_modal(&mut self) -> Option<Task<Message>> {
         match self.modal()? {
             Modal::Destructive(_) => self.destructive_action_confirmation = None,
-            // 对照那一步退回；否则按拒绝收敛：服务那边挂起的会话要及时释放，不能静默丢弃。
-            Modal::IncomingTransfer(_) => return Some(self.dismiss_incoming_transfer()),
-            Modal::IncomingMessage(..) => self.close_incoming_message(),
+            Modal::Incoming(question) => {
+                return Some(self.handle_transfer_message(question.dismissal()))
+            }
             Modal::ManyOpenings(_) => self.many_openings = None,
             Modal::RunProgram(_) => self.offered_program = None,
             Modal::AdminOpen(_) => self.admin_open_prompt = None,

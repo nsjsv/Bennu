@@ -6,7 +6,7 @@ use super::archive_member_password::ArchiveMemberPasswordState;
 use super::network_address::NetworkAddressOpen;
 use super::space_shortage::SpaceShortagePrompt;
 use super::tags::{TagDeletion, TagEditorState};
-use super::transfer::{IncomingMessage, IncomingTransferConfirmation};
+use super::transfer::IncomingQuestion;
 use super::FileBrowser;
 use crate::commands::OfferedProgram;
 use crate::model::{
@@ -17,10 +17,8 @@ use crate::network_connections::NetworkConnectionEditorState;
 
 pub(crate) enum Modal<'a> {
     Destructive(&'a DestructiveActionConfirmation),
-    /// 接收确认有 30 秒时限，排在收到的文字前面。
-    IncomingTransfer(&'a IncomingTransferConfirmation),
-    /// 最前面那条收到的文字，后面还排着几条。
-    IncomingMessage(&'a IncomingMessage, usize),
+    /// 别人发来的文件、文字。
+    Incoming(IncomingQuestion),
     ManyOpenings(&'a desktop_linux::DefaultOpenings),
     RunProgram(&'a OfferedProgram),
     AdminOpen(&'a AdminOpenPrompt),
@@ -46,10 +44,7 @@ impl FileBrowser {
             self.destructive_action_confirmation
                 .as_ref()
                 .map(Modal::Destructive),
-            self.incoming_transfers.front().map(Modal::IncomingTransfer),
-            self.incoming_messages
-                .front()
-                .map(|message| Modal::IncomingMessage(message, self.incoming_messages.len() - 1)),
+            self.main_window_question().map(Modal::Incoming),
             self.many_openings.as_ref().map(Modal::ManyOpenings),
             self.offered_program.as_ref().map(Modal::RunProgram),
             self.admin_open_prompt.as_ref().map(Modal::AdminOpen),

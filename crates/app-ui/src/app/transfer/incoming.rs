@@ -163,7 +163,7 @@ impl FileBrowser {
             .position(|incoming| incoming.session_id == session_id)
     }
 
-    /// Escape/外部点击：对照那一步退回上一步，否则按拒绝收敛（dismiss_floating 调用）。
+    /// Esc：对照那一步退回上一步，否则算拒绝：服务那边挂起的会话要及时释放，不能静默丢弃。
     pub(in crate::app) fn dismiss_incoming_transfer(&mut self) -> crate::task::Task<Message> {
         let Some(incoming) = self.incoming_transfers.front_mut() else {
             return crate::task::Task::none();

@@ -55,6 +55,7 @@ impl OperationPathLines for QueuedFileOperation {
                     names.len(),
                 ),
             },
+            Self::MakeMissingDirectories { directories } => path_lines_from_paths(directories),
             Self::CreateEmptyFile { parent, name } => created_entry_path_lines(parent, name),
             Self::Trash { paths } | Self::DeletePermanently { paths } => {
                 path_lines_from_paths(paths)

@@ -79,6 +79,10 @@ pub enum FileOperationOutcome {
         created: Vec<PathBuf>,
         moved: Vec<CompletedTransfer>,
     },
+    /// 要做的时候没有的那几级，从外到里；同时要它的几个任务各自都报。
+    MadeMissingDirectories {
+        directories: Vec<PathBuf>,
+    },
     CreateEmptyFile {
         path: PathBuf,
     },
@@ -232,6 +236,12 @@ impl FileOperationCompletion {
 }
 
 impl FileOperationOutcome {
+    /// 一个都没放进回收站：什么都没做，界面改问要不要永久删除。
+    pub fn nothing_could_be_trashed(&self) -> bool {
+        matches!(self, Self::Trash { entries, untrashable }
+            if entries.is_empty() && !untrashable.is_empty())
+    }
+
     pub fn completion_warning(&self, language: UiLanguage) -> Option<String> {
         const MAX_CONVERT_FAILURE_DETAILS: usize = 5;
 
@@ -252,6 +262,15 @@ impl FileOperationOutcome {
                 "Items were moved back, but these new folders could not be removed: %1",
                 kept.join(&tr_in!(language, "; "))
             ));
+        }
+
+        if let Self::Trash { untrashable, .. } = self {
+            let kept = match untrashable.as_slice() {
+                [] => return None,
+                [only] => shown_name(only),
+                kept => tr_in!(language, "%1 items", kept.len()),
+            };
+            return Some(tr_in!(language, "%1 can't be moved to Trash here", kept));
         }
 
         let Self::Convert { failures, .. } = self else {
@@ -277,6 +296,13 @@ impl FileOperationOutcome {
     }
 }
 
+fn shown_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// 内容已复制成功、但部分元数据没能保留时的完成提示;摘要里的样本数已由
 /// file-core 按界面展示上限截断,其余条目只计数。
 fn metadata_loss_warning(
@@ -290,10 +316,7 @@ fn metadata_loss_warning(
         .samples
         .iter()
         .map(|sample| {
-            let name = sample.path.file_name().map_or_else(
-                || sample.path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            );
+            let name = shown_name(&sample.path);
             let kinds = sample
                 .kinds
                 .iter()
@@ -351,6 +374,7 @@ impl FileOperationOutcome {
                 .map(|transfer| transfer.target.clone())
                 .collect(),
             Self::GatheredIntoNewFolder { directory, .. } => vec![directory.clone()],
+            Self::MadeMissingDirectories { directories } => directories.clone(),
             Self::Convert { outputs, .. } => outputs.clone(),
             Self::CreatedArchive { archive } => vec![archive.clone()],
             Self::Extracted { placed } => vec![placed.clone()],
@@ -386,6 +410,7 @@ impl FileOperationOutcome {
             | Self::CreateDirectory { .. }
             | Self::AdministratorCreated { .. }
             | Self::CreateDirectories { .. }
+            | Self::MadeMissingDirectories { .. }
             | Self::CreateEmptyFile { .. }
             | Self::Trash { .. }
             | Self::Restore { .. }

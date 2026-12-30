@@ -76,6 +76,14 @@ pub async fn create_directory_tree(
     .await
 }
 
+/// 从外到里建好 `directories`；已经有的原样用（别处刚建好的也算有），不另起名字。
+pub async fn make_missing_directories(
+    directories: &[PathBuf],
+    pacer: &mut impl EntryStepPacer,
+) -> Result<(), FileError> {
+    make_missing_directories_with(&mut SystemEntryFilesystem, directories, pacer).await
+}
+
 /// 撤销收纳：把 `directory` 里的条目挪回 `restore_targets`，再逆序删掉
 /// `created_directories`（按创建顺序给出）中已经空了的目录。
 pub async fn restore_gathered_entries(
@@ -174,6 +182,24 @@ pub(crate) async fn create_directory_tree_with(
     })
 }
 
+pub(crate) async fn make_missing_directories_with(
+    filesystem: &mut impl EntryTreeFilesystem,
+    directories: &[PathBuf],
+    pacer: &mut impl EntryStepPacer,
+) -> Result<(), FileError> {
+    let mut changes = AppliedChanges::default();
+    let made = async {
+        for (index, directory) in directories.iter().enumerate() {
+            pacer.before_step().await?;
+            create_or_reuse_directory(filesystem, directory, &mut changes.created)?;
+            pacer.step_finished(index + 1, directories.len()).await;
+        }
+        Ok::<(), FileError>(())
+    }
+    .await;
+    made.map_err(|cause| changes.roll_back(filesystem, cause))
+}
+
 pub(crate) async fn restore_gathered_entries_with(
     filesystem: &mut impl EntryTreeFilesystem,
     directory: &Path,
@@ -199,12 +225,14 @@ pub(crate) async fn restore_gathered_entries_with(
     let kept_directories = created_directories
         .iter()
         .rev()
-        .filter_map(|created| {
-            let error = filesystem.remove_dir(created).err()?;
-            Some(LeftoverEntry {
+        .filter_map(|created| match filesystem.remove_dir(created) {
+            Ok(()) => None,
+            // 已经没了，不算留下。
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => Some(LeftoverEntry {
                 path: created.clone(),
                 error,
-            })
+            }),
         })
         .collect();
     Ok(RestoredGatheredEntries { kept_directories })
@@ -316,31 +344,41 @@ fn create_directory_chain(
         .expect("directory_segments returns at least one segment");
     let mut current = parent.to_path_buf();
     for segment in intermediates {
-        let next = current.join(segment);
-        match filesystem.create_dir(&next) {
-            Ok(()) => created.push(next.clone()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                match filesystem.is_directory(&next) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        return Err(FileError::CreateDirectory {
-                            path: next,
-                            source: io::Error::new(
-                                io::ErrorKind::NotADirectory,
-                                "exists and is not a directory",
-                            ),
-                        })
-                    }
-                    Err(source) => return Err(FileError::Metadata { path: next, source }),
-                }
-            }
-            Err(source) => return Err(FileError::CreateDirectory { path: next, source }),
-        }
-        current = next;
+        current.push(segment);
+        create_or_reuse_directory(filesystem, &current, created)?;
     }
     let leaf_path = create_directory_at_available_name(filesystem, &current, OsStr::new(leaf))?;
     created.push(leaf_path.clone());
     Ok(leaf_path)
+}
+
+/// 建 `path`，记进 `created`；已经有这个文件夹就用它。
+fn create_or_reuse_directory(
+    filesystem: &mut impl EntryTreeFilesystem,
+    path: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<(), FileError> {
+    let path = path.to_path_buf();
+    match filesystem.create_dir(&path) {
+        Ok(()) => {
+            created.push(path);
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            match filesystem.is_directory(&path) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(FileError::CreateDirectory {
+                    path,
+                    source: io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        "exists and is not a directory",
+                    ),
+                }),
+                Err(source) => Err(FileError::Metadata { path, source }),
+            }
+        }
+        Err(source) => Err(FileError::CreateDirectory { path, source }),
+    }
 }
 
 /// 叶子路径按 `/` 拆段，去掉段两端空白与空段（界面输入的约定）；每段都必须是合法名字。

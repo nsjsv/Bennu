@@ -49,24 +49,8 @@ pub(crate) struct StepPlan {
 #[derive(Debug, Clone)]
 pub(crate) struct StepWork {
     pub(crate) operation: QueuedFileOperation,
-    /// 这个操作做完以后接着要做的。
-    pub(crate) then: Option<FollowUp>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum FollowUp {
-    /// 目标文件夹刚建好（实际建成的路径要等结果出来才知道），把这些项复制进去。
-    CopyInto(Vec<PathBuf>),
-}
-
-impl FollowUp {
-    pub(crate) fn operation(self, created_folder: &Path) -> QueuedFileOperation {
-        match self {
-            Self::CopyInto(sources) => QueuedFileOperation::Copy {
-                transfers: transfers_into(&sources, created_folder),
-            },
-        }
-    }
+    /// 这个操作做成以后接着要做的。
+    pub(crate) then: Option<QueuedFileOperation>,
 }
 
 pub(crate) async fn prepare_step(
@@ -291,89 +275,61 @@ fn prepare_transfer(
     }
     let mut plan = plan(Vec::new());
     for (target, items) in by_folder {
-        match std::fs::metadata(&target) {
-            Ok(metadata) if metadata.is_dir() => {
-                let (already_there, items): (Vec<_>, Vec<_>) = items
-                    .into_iter()
-                    .partition(|item| transfer == Transfer::Move && item.parent() == Some(&target));
-                plan.passed_through.extend(already_there);
-                if items.is_empty() {
-                    continue;
-                }
-                let transfers = transfers_into(&items, &target);
-                plan.work.push(StepWork {
-                    operation: match transfer {
-                        Transfer::Copy => QueuedFileOperation::Copy { transfers },
-                        Transfer::Move => QueuedFileOperation::Move { transfers },
-                    },
-                    then: None,
-                });
-            }
+        let missing = match std::fs::metadata(&target) {
+            Ok(metadata) if metadata.is_dir() => Vec::new(),
             Ok(_) => return Err(tr!("%1 is not a folder", target.display())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                plan.work.push(into_new_folder(target, items, transfer)?);
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing_levels(&target),
             Err(error) => return Err(tr!("%1: %2", target.display(), error)),
+        };
+        // 新文件夹会先建在它里面；是个链接时还真挪得成，挪完经它的路径都走不通了。
+        if let Some(outer) = items.iter().find(|item| target.starts_with(item)) {
+            return Err(tr!(
+                "%1: %2",
+                display_name(outer),
+                tr!("a folder cannot go inside itself")
+            ));
         }
+        let (already_there, items): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|item| transfer == Transfer::Move && item.parent() == Some(&target));
+        plan.passed_through.extend(already_there);
+        if items.is_empty() {
+            continue;
+        }
+        let transfers = transfers_into(&items, &target);
+        let into_folder = match transfer {
+            Transfer::Copy => QueuedFileOperation::Copy { transfers },
+            Transfer::Move => QueuedFileOperation::Move { transfers },
+        };
+        plan.work.push(if missing.is_empty() {
+            StepWork {
+                operation: into_folder,
+                then: None,
+            }
+        } else {
+            StepWork {
+                operation: QueuedFileOperation::MakeMissingDirectories {
+                    directories: missing,
+                },
+                then: Some(into_folder),
+            }
+        });
     }
     Ok(plan)
 }
 
-/// 目标文件夹还不存在。移动：新建文件夹时整批移进去，撤销时挪回原处、删掉新建的空文件夹；
-/// 只差最后一层时用"用选中项新建文件夹"，重做也能用。复制：先建文件夹，等它建好再按实际
-/// 建成的路径复制进去。
-fn into_new_folder(
-    target: PathBuf,
-    items: Vec<PathBuf>,
-    transfer: Transfer,
-) -> Result<StepWork, String> {
-    let (parent, relative) = missing_folder(&target)?;
-    let single_level = parent.as_path() == target.parent().unwrap_or(&target);
-    Ok(match transfer {
-        Transfer::Move if single_level => StepWork {
-            operation: QueuedFileOperation::GatherSelectionIntoNewFolder {
-                directory: target,
-                sources: items,
-            },
-            then: None,
-        },
-        Transfer::Move => StepWork {
-            operation: QueuedFileOperation::CreateDirectories {
-                parent,
-                names: vec![relative],
-                gather_sources: items,
-            },
-            then: None,
-        },
-        Transfer::Copy => StepWork {
-            operation: QueuedFileOperation::CreateDirectories {
-                parent,
-                names: vec![relative],
-                gather_sources: Vec::new(),
-            },
-            then: Some(FollowUp::CopyInto(items)),
-        },
-    })
-}
-
-/// 还不存在的目标文件夹拆成最近的已有上级和它下面要新建的那一段（`a/b`）。
-fn missing_folder(target: &Path) -> Result<(PathBuf, String), String> {
-    let mut parent = target;
-    while let Some(next) = parent.parent() {
-        parent = next;
-        match std::fs::metadata(parent) {
-            Ok(metadata) if metadata.is_dir() => break,
-            Ok(_) => return Err(tr!("%1 is not a folder", parent.display())),
-            Err(_) => continue,
-        }
-    }
-    let relative = target
-        .strip_prefix(parent)
-        .ok()
-        .and_then(Path::to_str)
-        .filter(|relative| !relative.is_empty())
-        .ok_or_else(|| tr!("Cannot create the folder %1", target.display()))?;
-    Ok((parent.to_path_buf(), relative.to_owned()))
+/// 还没有的 `folder` 和它缺的上级，从外到里。
+fn missing_levels(folder: &Path) -> Vec<PathBuf> {
+    let mut levels = folder
+        .ancestors()
+        .take_while(|level| {
+            let found = std::fs::metadata(level);
+            matches!(found, Err(error) if error.kind() == io::ErrorKind::NotFound)
+        })
+        .map(Path::to_path_buf)
+        .collect::<Vec<_>>();
+    levels.reverse();
+    levels
 }
 
 /// 复制、移动进 `folder`：同名时自动编号（"名字 2"），不覆盖、不合并。

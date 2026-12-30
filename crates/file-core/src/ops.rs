@@ -53,8 +53,9 @@ pub use entry_creation::{
     create_file_with_contents_at_available_name,
 };
 pub use entry_gathering::{
-    create_directory_tree, gather_entries_into_new_directory, restore_gathered_entries,
-    CreatedDirectoryTree, EntryMove, EntryStepPacer, GatheredEntries, RestoredGatheredEntries,
+    create_directory_tree, gather_entries_into_new_directory, make_missing_directories,
+    restore_gathered_entries, CreatedDirectoryTree, EntryMove, EntryStepPacer, GatheredEntries,
+    RestoredGatheredEntries,
 };
 pub use entry_moves::{rename_entry, rename_to_free_name, LeftoverEntry, UnrestoredEntry};
 pub use metadata_loss::{

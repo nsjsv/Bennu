@@ -289,17 +289,28 @@ impl FileBrowser {
         let desktop_notification_task =
             self.finished_task_notification(task_id, &operation, terminal_status, &completion);
         // 放不进回收站的还在原地，问要不要永久删除。
-        if let FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
-            untrashable, ..
-        }) = &completion
+        if let FileOperationCompletion::Succeeded(
+            outcome @ FileOperationOutcome::Trash { untrashable, .. },
+        ) = &completion
         {
             if !untrashable.is_empty() {
+                // 什么都没动，框里已经在问了：不留一条「已完成」。
+                if outcome.nothing_could_be_trashed() {
+                    self.operation_queue.clear_terminal_task(task_id);
+                }
                 self.request_destructive_action_confirmation(
                     DestructiveActionConfirmation::DeleteUntrashable {
                         paths: untrashable.clone(),
                     },
                 );
             }
+        }
+        // 动作先给下一步建好的目标文件夹：做成了没什么可看的，说这一步的是后面那条。
+        if let FileOperationCompletion::Succeeded(FileOperationOutcome::MadeMissingDirectories {
+            ..
+        }) = &completion
+        {
+            self.operation_queue.clear_terminal_task(task_id);
         }
         self.shelf.forget_removed(&removed);
         let search_removal_task = self.remove_deleted_search_results(&removed);

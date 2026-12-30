@@ -62,50 +62,35 @@ async fn moving_into_an_existing_folder_keeps_both_on_a_clash() {
 async fn missing_folders_are_made_in_the_queue() {
     let directory = tempfile::tempdir().unwrap();
     let video = directory.path().join("v.mp4");
+    let into = || PathTemplate::parse("{dir}/a/b").unwrap();
+    for step in [ActionStep::MoveTo(into()), ActionStep::CopyTo(into())] {
+        let plan = ready(prepare(step, std::slice::from_ref(&video), directory.path()).await);
+        let [StepWork {
+            operation: QueuedFileOperation::MakeMissingDirectories { directories },
+            then:
+                Some(
+                    QueuedFileOperation::Move { transfers }
+                    | QueuedFileOperation::Copy { transfers },
+                ),
+        }] = &plan.work[..]
+        else {
+            panic!("the folder comes first: {plan:?}");
+        };
+        let (outer, inner) = (directory.path().join("a"), directory.path().join("a/b"));
+        assert_eq!(transfers[0].target, inner.join("v.mp4"));
+        assert!(!outer.exists(), "nothing is made before the queue runs it");
+        assert_eq!(*directories, [outer, inner]);
+    }
+}
 
-    let one_level = ready(
-        prepare(
-            ActionStep::MoveTo(PathTemplate::parse("{dir}/音频").unwrap()),
-            std::slice::from_ref(&video),
-            directory.path(),
-        )
-        .await,
-    );
-    assert!(matches!(
-        operations(&one_level)[..],
-        [QueuedFileOperation::GatherSelectionIntoNewFolder { directory: target, sources }]
-            if *target == directory.path().join("音频") && *sources == [video.clone()]
-    ));
-
-    let nested = ready(
-        prepare(
-            ActionStep::MoveTo(PathTemplate::parse("{dir}/a/b").unwrap()),
-            std::slice::from_ref(&video),
-            directory.path(),
-        )
-        .await,
-    );
-    assert!(matches!(
-        operations(&nested)[..],
-        [QueuedFileOperation::CreateDirectories { parent, names, gather_sources }]
-            if parent == directory.path() && *names == ["a/b"] && *gather_sources == [video.clone()]
-    ));
-
-    let copied = ready(
-        prepare(
-            ActionStep::CopyTo(PathTemplate::parse("{dir}/backup").unwrap()),
-            std::slice::from_ref(&video),
-            directory.path(),
-        )
-        .await,
-    );
-    assert!(matches!(
-        &copied.work[..],
-        [StepWork {
-            operation: QueuedFileOperation::CreateDirectories { gather_sources, .. },
-            then: Some(FollowUp::CopyInto(sources)),
-        }] if gather_sources.is_empty() && *sources == [video.clone()]
-    ));
+#[tokio::test]
+async fn an_item_is_not_sent_into_a_folder_inside_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let album = directory.path().join("album");
+    std::fs::create_dir(&album).unwrap();
+    let into = PathTemplate::parse("{dir}/album/old").unwrap();
+    let prepared = prepare(ActionStep::MoveTo(into), &[album], directory.path()).await;
+    assert!(matches!(prepared, PreparedStep::Failed(_)));
 }
 
 #[tokio::test]

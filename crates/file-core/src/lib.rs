@@ -124,8 +124,8 @@ pub use ops::{
 };
 pub use ops::{
     create_directory_tree, create_symbolic_links, gather_entries_into_new_directory,
-    restore_gathered_entries, CreatedDirectoryTree, EntryMove, EntryStepPacer, GatheredEntries,
-    LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
+    make_missing_directories, restore_gathered_entries, CreatedDirectoryTree, EntryMove,
+    EntryStepPacer, GatheredEntries, LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
 };
 pub use ops::{
     move_path_with_options, refuse_mounts_inside, rename_to_free_name, MountedInside, MovedSources,

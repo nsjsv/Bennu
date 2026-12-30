@@ -425,6 +425,8 @@ fn untrashable_items_stay_selected_and_ask_to_delete_permanently() {
         }),
     ));
 
+    // 没扔进去的不能留一条「已完成」：框里在问了。
+    assert!(browser.operation_queue.tasks().is_empty());
     assert_eq!(browser.tab().selected, Some(kept.clone()));
     assert!(matches!(
         &browser.destructive_action_confirmation,

@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use file_operations::FileOperationOutcome;
+use file_operations::{FileOperationOutcome, QueuedFileOperation};
 use crate::task::Task;
 
-use super::steps::{prepare_step, FollowUp, PreparedStep, StepContext, StepPlan};
+use super::steps::{prepare_step, PreparedStep, StepContext, StepPlan};
 use super::ActionMessage;
 use crate::actions::{
     ActionDefinition, ActionId, ActionNotice, ActionStep, RunValues, ServiceMenuAction, TrashScope,
@@ -61,7 +61,7 @@ struct ActionRun {
     /// 这一步做出来的项，这一步做完后交给下一步。
     produced: Vec<PathBuf>,
     /// 这一步放进队列、还没结束的任务，和它结束后接着要做的。
-    waiting: Vec<(u64, Option<FollowUp>)>,
+    waiting: Vec<(u64, Option<QueuedFileOperation>)>,
     /// 个别项没做成，"名字：原因"。
     failures: Vec<String>,
     /// 做成的各步，按执行顺序，结束时记成一条撤销记录。
@@ -282,7 +282,7 @@ impl FileBrowser {
             .iter()
             .position(|(waiting, _)| *waiting == task_id)
             .expect("the run waits for this task");
-        let (_, follow_up) = run.waiting.remove(position);
+        let (_, next) = run.waiting.remove(position);
         let (TaskEnd::Completed(done)
         | TaskEnd::Failed { partial: done, .. }
         | TaskEnd::Canceled(done)) = &end;
@@ -295,16 +295,17 @@ impl FileBrowser {
         match end {
             TaskEnd::Completed(outcome) => {
                 run.produced.extend(made);
-                if let FileOperationOutcome::Convert { failures, .. } = &outcome {
-                    run.failures.extend(failures.iter().cloned());
+                match &outcome {
+                    FileOperationOutcome::Convert { failures, .. } => {
+                        run.failures.extend(failures.iter().cloned());
+                    }
+                    FileOperationOutcome::Trash { .. } => {
+                        let kept =
+                            outcome.completion_warning(bennu_localization::current_language());
+                        run.failures.extend(kept);
+                    }
+                    _ => {}
                 }
-                let next = match (follow_up, &outcome) {
-                    (
-                        Some(follow_up),
-                        FileOperationOutcome::CreateDirectories { leaf_paths, .. },
-                    ) => leaf_paths.first().map(|folder| follow_up.operation(folder)),
-                    (_, _) => None,
-                };
                 run.outcomes.push(outcome);
                 if let Some(next) = next {
                     follow_up_task = self.enqueue_follow_up(run_id, next);
@@ -322,11 +323,7 @@ impl FileBrowser {
         Task::batch([follow_up_task, self.settle_action_step(run_id)])
     }
 
-    fn enqueue_follow_up(
-        &mut self,
-        run_id: u64,
-        operation: file_operations::QueuedFileOperation,
-    ) -> Task<Message> {
+    fn enqueue_follow_up(&mut self, run_id: u64, operation: QueuedFileOperation) -> Task<Message> {
         let Some(run) = self.action_runs.runs.get_mut(&run_id) else {
             return Task::none();
         };
@@ -415,6 +412,7 @@ fn produced_paths(outcome: &FileOperationOutcome) -> Vec<PathBuf> {
         | FileOperationOutcome::Rename { .. }
         | FileOperationOutcome::BatchRename { .. }
         | FileOperationOutcome::CreateDirectory { .. }
+        | FileOperationOutcome::MadeMissingDirectories { .. }
         | FileOperationOutcome::CreateEmptyFile { .. }
         | FileOperationOutcome::Trash { .. }
         | FileOperationOutcome::Restore { .. }

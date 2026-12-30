@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use bennu_localization::io_error_text;
 use file_core::{
-    create_directory_tree, gather_entries_into_new_directory, restore_gathered_entries, EntryMove,
-    FileOperationControls,
+    create_directory_tree, gather_entries_into_new_directory, make_missing_directories,
+    restore_gathered_entries, EntryMove, FileOperationControls,
 };
 
 use super::step_pacer::QueuedStepPacer;
@@ -34,6 +34,19 @@ pub(super) async fn run_queued_create_directories(
         created: tree.created,
         moved: completed_transfers(tree.moved),
     })
+}
+
+pub(super) async fn run_queued_make_missing_directories(
+    directories: Vec<PathBuf>,
+    mut controls: FileOperationControls,
+    task_id: u64,
+    output: &FileOperationEventSender,
+) -> Result<FileOperationOutcome, String> {
+    let mut pacer = QueuedStepPacer::new(&mut controls, output, task_id);
+    make_missing_directories(&directories, &mut pacer)
+        .await
+        .map_err(|error| file_error_text(&error))?;
+    Ok(FileOperationOutcome::MadeMissingDirectories { directories })
 }
 
 pub(super) async fn run_queued_gather_selection_into_new_folder(

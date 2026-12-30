@@ -32,6 +32,11 @@ pub enum QueuedFileOperation {
         names: Vec<String>,
         gather_sources: Vec<PathBuf>,
     },
+    /// 往里放东西之前备好文件夹：从外到里建缺的这几级（最后一个是要放进去的），轮到它做时已经有了就用现成的，
+    /// 不另起名字。
+    MakeMissingDirectories {
+        directories: Vec<PathBuf>,
+    },
     /// 空文件，名字被占用时续编号（右键菜单的“新建文件”用 [`new_file_name`]）。
     CreateEmptyFile {
         parent: PathBuf,
@@ -226,7 +231,9 @@ impl QueuedFileOperation {
         match self {
             Self::Rename { .. } => tr_in!(language, "Rename"),
             Self::BatchRename { .. } => tr_in!(language, "Batch Rename"),
-            Self::CreateDirectory { .. } => tr_in!(language, "New Folder"),
+            Self::CreateDirectory { .. } | Self::MakeMissingDirectories { .. } => {
+                tr_in!(language, "New Folder")
+            }
             Self::CreateDirectories { .. } => tr_in!(language, "New Folders"),
             Self::CreateEmptyFile { .. } => tr_in!(language, "New File"),
             Self::Trash { .. } => tr_in!(language, "Move to Trash"),

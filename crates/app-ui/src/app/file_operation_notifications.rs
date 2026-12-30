@@ -39,13 +39,13 @@ impl FileBrowser {
 
         let notification_completion = match terminal_status {
             FileOperationTerminalStatus::Completed => {
-                let warning = match completion {
-                    FileOperationCompletion::Succeeded(outcome) => {
-                        outcome.completion_warning(bennu_localization::current_language())
-                    }
-                    _ => None,
+                let FileOperationCompletion::Succeeded(outcome) = completion else {
+                    unreachable!("completed queue status requires a succeeded operation completion")
                 };
-                match warning {
+                match outcome.completion_warning(self.active_language()) {
+                    Some(warning) if outcome.nothing_could_be_trashed() => {
+                        FileOperationNotificationCompletion::Failed(warning.into())
+                    }
                     Some(warning) => {
                         FileOperationNotificationCompletion::CompletedWithWarning(warning)
                     }
@@ -172,6 +172,7 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         )
         | QueuedFileOperation::CreateDirectory { .. }
         | QueuedFileOperation::CreateDirectories { .. }
+        | QueuedFileOperation::MakeMissingDirectories { .. }
         | QueuedFileOperation::CreateEmptyFile { .. }
         | QueuedFileOperation::ChangeTags { .. }
         | QueuedFileOperation::ReplayTags { .. } => false,

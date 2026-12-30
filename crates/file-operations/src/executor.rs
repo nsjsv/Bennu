@@ -23,7 +23,7 @@ use self::batch_rename::{rename_failure_text, run_queued_batch_rename};
 use self::convert::run_queued_convert;
 use self::entry_gathering::{
     run_queued_create_directories, run_queued_gather_selection_into_new_folder,
-    run_queued_ungather_new_folder,
+    run_queued_make_missing_directories, run_queued_ungather_new_folder,
 };
 use self::extract_members::run_queued_extract_archive_members;
 use self::step_pacer::QueuedStepPacer;
@@ -94,6 +94,9 @@ pub async fn run_file_operation(
         } => {
             run_queued_create_directories(parent, names, gather_sources, controls, task_id, output)
                 .await
+        }
+        QueuedFileOperation::MakeMissingDirectories { directories } => {
+            run_queued_make_missing_directories(directories, controls, task_id, output).await
         }
         QueuedFileOperation::CreateEmptyFile { parent, name } => {
             run_queued_create_empty_file(parent.join(name), controls, task_id, output).await

@@ -314,6 +314,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
         "%1无法放入这里的回收站。要永久删除吗？此操作无法撤销。",
     ),
+    ("%1 can't be moved to Trash here", "%1 无法放入这里的回收站"),
     ("Empty Trash?", "要清空回收站吗？"),
     (
         "Delete all items in Trash permanently? This cannot be undone.",

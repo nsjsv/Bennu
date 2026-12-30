@@ -86,6 +86,7 @@ fn changed_paths(operation: &QueuedFileOperation) -> Vec<Cow<'_, Path>> {
             gather_sources,
             ..
         } => borrowed([parent].into_iter().chain(gather_sources)),
+        QueuedFileOperation::MakeMissingDirectories { directories } => borrowed(directories),
         QueuedFileOperation::Trash { paths } | QueuedFileOperation::DeletePermanently { paths } => {
             borrowed(paths)
         }

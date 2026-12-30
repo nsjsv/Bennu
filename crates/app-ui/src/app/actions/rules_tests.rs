@@ -113,6 +113,61 @@ async fn files_that_come_together_are_announced_together() {
     assert!(browser.rules.unannounced.is_empty(), "最后一个做完就说");
 }
 
+/// 三个文件一起来，规则把它们放进 `{dir}/新/整理`（两级都还没有）。
+async fn three_come_together(folder: &Path, step: ActionStep) -> (FileBrowser, [PathBuf; 3]) {
+    let mut browser = browser_with_rule(folder);
+    let definition = ActionDefinition {
+        steps: vec![step],
+        ..rule(folder)
+    };
+    browser.action_library = ActionLibrary::from_definitions(vec![definition]);
+    let photos = ["a.jpg", "b.jpg", "c.jpg"].map(|name| folder.join(name));
+    let runs = photos.each_ref().map(|photo| {
+        std::fs::write(photo, b"jpeg").unwrap();
+        browser.accept_rule_file_settled(tidy(), photo.clone(), settled(photo))
+    });
+    drive(&mut browser, Task::batch(runs)).await;
+    (browser, photos)
+}
+
+/// 各跑各的，准备时都看见目标文件夹还没有：进的还是同一个。
+#[tokio::test]
+async fn files_that_come_together_go_into_one_new_folder() {
+    let into = || PathTemplate::parse("{dir}/新/整理").unwrap();
+    for step in [ActionStep::MoveTo(into()), ActionStep::CopyTo(into())] {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().canonicalize().unwrap();
+        let (browser, _) = three_come_together(&folder, step.clone()).await;
+        assert_eq!(browser.operation_queue.tasks().len(), 3, "一个文件一条任务");
+        let names = |of: &Path| {
+            let entries = std::fs::read_dir(of).unwrap();
+            let mut names = entries
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&folder.join("新")), ["整理"], "{step:?}");
+        let tidied = names(&folder.join("新/整理"));
+        assert_eq!(tidied, ["a.jpg", "b.jpg", "c.jpg"], "{step:?}");
+    }
+}
+
+/// 谁先建的、谁先做完的都不管：撤到最后一个，新文件夹也没了。
+#[tokio::test]
+async fn undoing_files_that_came_together_takes_the_new_folder_away() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().canonicalize().unwrap();
+    let step = ActionStep::MoveTo(PathTemplate::parse("{dir}/新/整理").unwrap());
+    let (mut browser, photos) = three_come_together(&folder, step).await;
+    for _ in &photos {
+        let undo = browser.undo_file_operation();
+        drive(&mut browser, undo).await;
+    }
+    assert!(photos.iter().all(|photo| photo.exists()));
+    assert!(!folder.join("新").exists());
+}
+
 #[tokio::test]
 async fn a_file_is_handled_only_after_it_stops_changing() {
     let directory = tempfile::tempdir().unwrap();

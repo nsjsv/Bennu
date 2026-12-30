@@ -408,6 +408,25 @@ async fn tree_fails_when_an_intermediate_segment_is_a_file() {
     assert_eq!(tree(root.path()), ["x"]);
 }
 
+#[tokio::test]
+async fn missing_directories_are_made_once_and_never_numbered() {
+    let root = tempdir().unwrap();
+    let make = |levels: &[&str]| {
+        let levels = levels.iter().map(|level| root.path().join(level));
+        let levels = levels.collect::<Vec<_>>();
+        async move { make_missing_directories(&levels, &mut ScriptedPacer::default()).await }
+    };
+    make(&["a", "a/b"]).await.unwrap();
+    // 晚来一步的用现成的。
+    make(&["a", "a/b"]).await.unwrap();
+    assert_eq!(tree(root.path()), ["a", "a/b"]);
+
+    // 名字被文件占着：报错，不另起名字，建了一半的收走。
+    fs::write(root.path().join("file"), b"").unwrap();
+    assert!(make(&["c", "file"]).await.is_err());
+    assert_eq!(tree(root.path()), ["a", "a/b", "file"]);
+}
+
 /// 收纳后的状态：folder 里有 a.txt 与 b/child.txt。
 fn gathered_state(root: &Path) -> (PathBuf, Vec<PathBuf>) {
     let folder = root.join("folder");

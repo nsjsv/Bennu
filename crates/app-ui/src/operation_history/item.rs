@@ -63,6 +63,11 @@ pub(crate) enum FileOperationHistoryItem {
         directory: PathBuf,
         moved: Vec<CompletedTransfer>,
     },
+    /// 往里放东西之前没有的文件夹。撤销时放进去的已经先拿走了，空了就删；一起来的几个文件都记着它，里面还有别的
+    /// 就留给后撤的那个收。
+    MadeMissingDirectories {
+        directories: Vec<PathBuf>,
+    },
     /// 改了一批文件的标签；整支改名、换色、删除的还带着设置里跟着换的那几样。
     ChangeTags {
         changes: Vec<FileTagChange>,
@@ -78,6 +83,9 @@ impl FileOperationHistoryItem {
             Self::BatchRename { renames } => tr!("Batch Rename %1", items(renames.len())),
             Self::CreateDirectory { path } => tr!("New Folder %1", file_name(path)),
             Self::CreateDirectories { created, .. } => tr!("New Folders %1", items(created.len())),
+            Self::MadeMissingDirectories { directories } => {
+                tr!("New Folder %1", file_name(innermost(directories)))
+            }
             Self::CreateEmptyFile { path } => tr!("New File %1", file_name(path)),
             Self::Trash { restore_entries } => {
                 let what = match restore_entries.as_slice() {
@@ -257,6 +265,9 @@ impl FileOperationHistoryItem {
                 Some(Self::GatheredIntoNewFolder { directory, moved })
             }
             FileOperationOutcome::GatheredIntoNewFolder { .. } => None,
+            FileOperationOutcome::MadeMissingDirectories { directories } => {
+                Some(Self::MadeMissingDirectories { directories })
+            }
             FileOperationOutcome::TagsChanged { changes } => {
                 (!changes.is_empty()).then_some(Self::ChangeTags {
                     changes,
@@ -315,6 +326,13 @@ impl FileOperationHistoryItem {
                     created_directories: vec![directory.clone()],
                 }
             }
+            Self::MadeMissingDirectories { directories } => {
+                QueuedFileOperation::UngatherNewFolder {
+                    directory: innermost(directories).to_path_buf(),
+                    restore_targets: Vec::new(),
+                    created_directories: directories.clone(),
+                }
+            }
             Self::ChangeTags { changes, .. } => QueuedFileOperation::ReplayTags {
                 changes: changes
                     .iter()
@@ -363,6 +381,11 @@ impl FileOperationHistoryItem {
                 QueuedFileOperation::GatherSelectionIntoNewFolder {
                     directory: directory.clone(),
                     sources: transfer_sources(moved),
+                }
+            }
+            Self::MadeMissingDirectories { directories } => {
+                QueuedFileOperation::MakeMissingDirectories {
+                    directories: directories.clone(),
                 }
             }
             Self::ChangeTags { changes, .. } => QueuedFileOperation::ReplayTags {
@@ -458,7 +481,8 @@ impl FileOperationHistoryItem {
             | Self::CreateDirectory { .. }
             | Self::CreateDirectories { .. }
             | Self::CreateEmptyFile { .. }
-            | Self::GatheredIntoNewFolder { .. }) => (None, Some(whole)),
+            | Self::GatheredIntoNewFolder { .. }
+            | Self::MadeMissingDirectories { .. }) => (None, Some(whole)),
         }
     }
 }
@@ -469,6 +493,10 @@ fn rename_operation(path: PathBuf, target: &Path) -> QueuedFileOperation {
         path,
         new_name: name.to_os_string(),
     }
+}
+
+fn innermost(directories: &[PathBuf]) -> &Path {
+    directories.last().expect("缺了至少一级才要建")
 }
 
 /// 新建的东西所在的文件夹。

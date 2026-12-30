@@ -11,3 +11,4 @@ app_configure() {
 }
 app_preview_open() { key F11; sleep 1; key Down; }
 app_preview_close() { key F11; }
+SCROLL_SPEED=295  # 见 common.sh

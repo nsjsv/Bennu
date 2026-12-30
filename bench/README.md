@@ -30,8 +30,8 @@ of the system can be moved aside for the duration (here CPUs 4–7 and their sib
 
 ```sh
 for slice in system.slice user.slice init.scope; do sudo systemctl set-property --runtime $slice AllowedCPUs=0-3,8-11; done
-# afterwards
-for slice in system.slice user.slice init.scope; do sudo systemctl set-property --runtime $slice AllowedCPUs=; done
+# afterwards: name every CPU, clearing the property alone leaves the old limit in the kernel
+for slice in system.slice user.slice init.scope; do sudo systemctl set-property --runtime $slice AllowedCPUs=0-$(($(nproc --all) - 1)); done
 ```
 
 ## Conditions
@@ -49,7 +49,8 @@ Programs pick their own rendering path on what they are given; no rendering vari
 See the "Method" section of the report. In short: start-up (`scenarios/startup.sh`), opening 100 000 files,
 memory over a browse–scroll–preview session (`memory.sh`), scrolling (`scroll.sh`), thumbnails
 (`thumbnails.sh`), idle (`idle.sh`), entering and leaving folders (`switch.sh`), copying small files
-(`copy.sh`) and searching by name (`search.sh`). `apps/<program>.sh` holds what differs between programs:
+(`copy.sh`) and searching by name (`search.sh`). `switch-still.sh` is
+`switch.sh` with animations turned off in the desktop settings. `apps/<program>.sh` holds what differs between programs:
 how to start it, how to switch views, which keys open the preview, location bar and search, and which
 background services count towards its memory. CPU time is read from two cgroups instead of adding up
 per-process times: one holds everything the program starts, the other the D-Bus buses and every service
@@ -57,6 +58,12 @@ they start (`lib/proctree.py`). Per-process times lose processes that exit while
 
 `garbled-names.py` makes a folder of long names in every script, with control characters and invalid UTF-8,
 to scroll by hand: each new row is full of characters no earlier row had.
+
+The same touchpad input scrolls up to ten times as far in one program as in another, so each `apps/<program>.sh`
+sets the input that moves its content at 3,000 pixels per second (`SCROLL_SPEED`, see `lib/common.sh`). Caja,
+PCManFM-Qt, COSMIC Files, Strata and Flux are not calibrated yet: do not compare their scrolling.
+
+`install-size.sh` asks pacman in a clean container how many packages each program brings along and how big they are.
 
 Input goes through `lib/input.py`, a virtual keyboard and pointer that stay connected for the whole session
 (like a real keyboard and mouse) and only reach the compositor inside the container.

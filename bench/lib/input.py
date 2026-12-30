@@ -178,24 +178,25 @@ def serve(directory):
     for fifo in (commands, replies):
         if not os.path.exists(fifo):
             os.mkfifo(fifo)
+    # 两个管道都一直开着（读写打开，不等对面）。每条命令开一次关一次的话，脚本紧接着发的下一条会撞上正在关的
+    # 那一刻：命令写进去就丢了，或者读到的是「关了」而不是自己的回复。
+    source, sink = open(os.open(commands, os.O_RDWR)), open(os.open(replies, os.O_RDWR), "w")
     actions = {
         "move": lambda x, y: seat.move(x, y),
         "click": lambda x, y: seat.click(x, y),
         "scroll": lambda seconds, speed, rate: seat.scroll(float(seconds), float(speed), float(rate)),
         "key": lambda chord: seat.key(chord),
     }
-    while True:
-        with open(commands) as source:
-            for line in source:
-                verb, _, rest = line.rstrip("\n").partition(" ")
-                try:
-                    sent = seat.type(rest) if verb == "type" else actions[verb](*rest.split())
-                    reply = f"ok {sent:.6f}"
-                except Exception as error:  # 命令写错时回报给调用的脚本，常驻程序不退出
-                    reply = f"error {error!r}"
-                seat.display.roundtrip()
-                with open(replies, "w") as sink:
-                    sink.write(reply + "\n")
+    for line in source:
+        verb, _, rest = line.rstrip("\n").partition(" ")
+        try:
+            sent = seat.type(rest) if verb == "type" else actions[verb](*rest.split())
+            reply = f"ok {sent:.6f}"
+        except Exception as error:  # 命令写错时回报给调用的脚本，常驻程序不退出
+            reply = f"error {error!r}"
+        seat.display.roundtrip()
+        sink.write(reply + "\n")
+        sink.flush()
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["serve"]:

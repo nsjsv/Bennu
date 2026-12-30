@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="588" height="138" viewBox="0 0 588 138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#52514e">Nemo</text>
+<path d="M112.0,9.0h18.9a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-18.9z" fill="#a9a7a0"/>
+<text x="140.9" y="17.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">1.76 s</text>
+<text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#0b0b0b" font-weight="600">Bennu</text>
+<path d="M112.0,35.0h24.1a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-24.1z" fill="#2a78d6"/>
+<text x="146.1" y="43.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">2.17 s</text>
+<text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#52514e">Thunar</text>
+<path d="M112.0,61.0h187.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-187.8z" fill="#a9a7a0"/>
+<text x="309.8" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">14.79 s</text>
+<text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">Dolphin</text>
+<path d="M112.0,87.0h196.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-196.5z" fill="#a9a7a0"/>
+<text x="318.5" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">15.46 s</text>
+<text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">Nautilus</text>
+<path d="M112.0,113.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#a9a7a0"/>
+<text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">29.30 s</text>
+<line x1="112" y1="2" x2="112" y2="136" stroke="#c3c2b7" stroke-width="1"/>
+</svg>

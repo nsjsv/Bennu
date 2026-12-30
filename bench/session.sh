@@ -30,7 +30,8 @@ case $BENCH_GPU in
     software) export WLR_RENDERER=pixman ;;
 esac
 nodes=(/dev/dri/renderD*)
-[ -e "${nodes[0]}" ] && export WLR_RENDER_DRM_DEVICE=${nodes[0]}
+# 给了两块卡的（桌面用核显、程序用独显）由外面说合成器用哪块。
+[ -e "${nodes[0]}" ] && export WLR_RENDER_DRM_DEVICE=${WLR_RENDER_DRM_DEVICE:-${nodes[0]}}
 sway "${sway_args[@]}" > /tmp/sway.log 2>&1 &
 sway_pid=$!
 socket=

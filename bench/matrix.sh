@@ -33,6 +33,7 @@ for rep in 1 2 3; do
         "thumbnails $rep mixed-3k"
         "idle $rep mixed-300"
         "switch $rep switch-20x1000"
+        "switch-still $rep switch-20x1000"
         "copy $rep copy-10k"
         "search $rep search-100k"
     )

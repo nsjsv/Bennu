@@ -18,8 +18,8 @@ measure() {
     local before after start end
     before=$(cpu_ms)
     start=$(date +%s.%N)
-    input scroll 5 "${SCROLL_SPEED:-3000}" "${SCROLL_RATE:-240}" >/dev/null
-    end=$(input scroll 5 "-${SCROLL_SPEED:-3000}" "${SCROLL_RATE:-240}")
+    input scroll 5 "${SCROLL_SPEED:-$CONTENT_SPEED}" "${SCROLL_RATE:-240}" >/dev/null
+    end=$(input scroll 5 "-${SCROLL_SPEED:-$CONTENT_SPEED}" "${SCROLL_RATE:-240}")
     after=$(cpu_ms)
     grim "$out/final.png"
     stop_app "$pid"

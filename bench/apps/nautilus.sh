@@ -8,3 +8,4 @@ app_preview_open() { key Down; sleep 0.5; key space; }
 app_preview_close() { key Escape; }
 # 边打边搜；回车会打开第一个结果，所以不按。
 app_search() { key ctrl+f; wait_idle; input type "$1"; }
+SCROLL_SPEED=1200  # 见 common.sh

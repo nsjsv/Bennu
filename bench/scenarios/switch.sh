@@ -3,7 +3,7 @@
 # 0.5 秒：过渡动画、加载时的重画间隔都远小于它；悬停提示这类过一阵才出现的不算进来。
 # 终端里的程序由终端画，不测。参数：目录
 VIEW=list
-measure() {
+measure_switch() {
     if [ -n "${terminal:-}" ]; then
         echo "drawn by the terminal" > "$out/skipped"
         return 0
@@ -32,3 +32,4 @@ measure() {
     gzip -c /tmp/wayland.log > "$out/wayland.log.gz"
     python3 "$BENCH_LIB/latency.py" /tmp/wayland.log "$out/keys.txt" 0.5 > "$out/latency.json"
 }
+measure() { measure_switch "$@"; }

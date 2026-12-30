@@ -41,11 +41,16 @@ pointer_to_files() {
     input move "$(awk -v x="$x" -v w="$w" -v at="$SCROLL_AT" 'BEGIN { print int(x + w * at) }')" "$((y + h / 2))" >/dev/null
 }
 
+# 滚动按内容算每秒 3000 像素。同样的触摸板输入，各家走的距离差十倍（GTK3 约 9.5 倍、Dolphin 约 10 倍、GTK4 2.5 倍、
+# Bennu 一比一）：给一样的输入，快的一两秒就滚到底，后面没东西可画，帧数、CPU 都比不了。各家在自己的 apps 文件里把输入
+# 除回去；是滚着时隔 2.5 秒截两张图、读文件编号算出来的，两种视图都在 2950 到 3120 之间。没写的那几家还没量过，它们
+# 的滚动、内存数先别用。
+CONTENT_SPEED=3000
 # 往下滚 $1 秒，再往上滚一半时间。
 scroll_for() {
     pointer_to_files
-    input scroll "$1" "${SCROLL_SPEED:-3000}" "${SCROLL_RATE:-240}" >/dev/null
-    input scroll "$(($1 / 2))" "-${SCROLL_SPEED:-3000}" "${SCROLL_RATE:-240}" >/dev/null
+    input scroll "$1" "${SCROLL_SPEED:-$CONTENT_SPEED}" "${SCROLL_RATE:-240}" >/dev/null
+    input scroll "$(($1 / 2))" "-${SCROLL_SPEED:-$CONTENT_SPEED}" "${SCROLL_RATE:-240}" >/dev/null
 }
 
 # 关掉被测程序和它留下的进程（见 proctree.kill_program_leftovers）；它被 SIGTERM 结束的退出码不是测量的结果。
@@ -76,6 +81,25 @@ gsettings_keyfile() {
     mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
     printf '%s\n' "$@" > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
     export GSETTINGS_BACKEND=keyfile
+}
+
+# 照各个桌面自己的「关掉动画」设：GNOME 的开关（门户也从它报「减少动画」）、GTK 的 settings.ini、KDE 的动画时长。
+# 在 app_configure 之后调（keyfile 是接着写的）；门户热身时已经起来了，关掉让它按新设置重新拉起。
+turn_off_animations() {
+    mkdir -p "$XDG_CONFIG_HOME"/{glib-2.0/settings,gtk-3.0,gtk-4.0}
+    printf '%s\n' '[org/gnome/desktop/interface]' 'enable-animations=false' >> "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
+    printf '[Settings]\ngtk-enable-animations=0\n' | tee "$XDG_CONFIG_HOME/gtk-3.0/settings.ini" > "$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+    printf '[KDE]\nAnimationDurationFactor=0\n' >> "$XDG_CONFIG_HOME/kdeglobals"
+    export GSETTINGS_BACKEND=keyfile
+    dbus-update-activation-environment GSETTINGS_BACKEND
+    # 标准的「减少动画」由 still_portal.py 报（为什么见那个文件）。
+    mkdir -p "$XDG_DATA_HOME/xdg-desktop-portal/portals" "$XDG_CONFIG_HOME/xdg-desktop-portal"
+    printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.still\nInterfaces=org.freedesktop.impl.portal.Settings;\n' \
+        > "$XDG_DATA_HOME/xdg-desktop-portal/portals/still.portal"
+    printf '[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.Settings=still;gtk\n' \
+        > "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
+    (echo "$BASHPID" > /sys/fs/cgroup/services/cgroup.procs && exec python3 "$BENCH_LIB/still_portal.py") &
+    pkill xdg-desktop-por
 }
 
 # 设置、缓存都在容器里的 tmpfs 主目录下（bench/run.sh 挂的），每次测量都是全新的。

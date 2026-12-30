@@ -123,7 +123,8 @@ def read_switch(run):
     if not found:
         return "no latency.json"
     latency = json.loads(found)
-    return {"enter_ms": latency["enter"]["done_median_ms"], "back_ms": latency["back"]["done_median_ms"],
+    return {"enter_first_ms": latency["enter"]["first_median_ms"], "enter_ms": latency["enter"]["done_median_ms"],
+            "back_ms": latency["back"]["done_median_ms"],
             "missed": latency["enter"]["missed"] + latency["back"]["missed"]}
 
 
@@ -164,6 +165,7 @@ MEASUREMENTS = {
     "thumbnails": ("thumbnails", "", read_thumbnails),
     "idle": ("idle", "", read_idle),
     "switch": ("switch", "", read_switch),
+    "switch-still": ("switch-still", "", read_switch),
     "copy": ("copy", "", read_copy),
     "search": ("search", "", read_search),
 }
@@ -330,20 +332,18 @@ SECTIONS = [
          column("Photos", "大照片", "memory-photos", ("loaded_mb", "peak_mb"), "amd", plain),
          column("100,000 list", "10 万个，列表", "memory-100k-list", ("loaded_mb", "peak_mb"), "amd", plain),
      ]},
-    {"marker": "scroll", "chart": ("scroll-list", "cpu_ms_per_shown_frame", "software", ms, True),
-     "alt": both("CPU time per displayed frame scrolling a 100,000-file list, software rendering",
-                 "软件渲染下滚动 10 万个文件的列表，每显示一帧用的 CPU"),
+    # 不列 NVIDIA：headless sway 在它上面一秒只发 56 次左右的帧回调，等回调的程序再快也只有 56 帧，不等回调的
+    # （Dolphin 一秒交近 300 次）看着是 60，比的不是程序。
+    {"marker": "scroll", "chart": ("scroll-icons", "cpu_ms_per_shown_frame", "amd", ms_one_decimal, True),
+     "alt": both("CPU time per displayed frame scrolling 3,000 files shown as icons, AMD GPU",
+                 "滚动图标视图里的 3000 个文件，每显示一帧用的 CPU，AMD 核显"),
      "columns": [
          column("List, software", "列表：软件渲染", "scroll-list", ("shown_fps", "cpu_ms_per_shown_frame"),
                 "software", FRAMES),
          column("List, AMD", "列表：AMD", "scroll-list", ("shown_fps", "cpu_ms_per_shown_frame"), "amd", FRAMES),
-         column("List, NVIDIA", "列表：NVIDIA", "scroll-list", ("shown_fps", "cpu_ms_per_shown_frame"),
-                "nvidia", FRAMES),
          column("Icons, software", "图标：软件渲染", "scroll-icons", ("shown_fps", "cpu_ms_per_shown_frame"),
                 "software", FRAMES),
          column("Icons, AMD", "图标：AMD", "scroll-icons", ("shown_fps", "cpu_ms_per_shown_frame"), "amd", FRAMES),
-         column("Icons, NVIDIA", "图标：NVIDIA", "scroll-icons", ("shown_fps", "cpu_ms_per_shown_frame"),
-                "nvidia", FRAMES),
      ]},
     {"marker": "thumbnails", "chart": ("thumbnails", "seconds", "amd", seconds, True),
      "alt": both("Time until a 3,000-file folder shown as icons has its thumbnails and the program is idle, AMD GPU",
@@ -363,15 +363,17 @@ SECTIONS = [
          column("Processes", "进程", "idle", ("processes",), "amd", plain),
          column("CPU in 60 s, software", "60 秒 CPU：软件渲染", "idle", ("cpu_ms",), "software", ms),
      ]},
-    {"marker": "switch", "chart": ("switch", "enter_ms", "amd", ms, True),
-     "alt": both("Time from the key press until a 1,000-file folder is drawn, AMD GPU",
-                 "从按键到 1000 个文件的子文件夹画完的时间，AMD 核显"),
+    {"marker": "switch", "chart": ("switch-still", "enter_ms", "amd", ms, True),
+     "alt": both("Time from the key press until a 1,000-file folder is drawn, animations off, AMD GPU",
+                 "从按键到 1000 个文件的子文件夹画完的时间，系统里关了动画，AMD 核显"),
      "columns": [
-         column("Enter", "进入", "switch", ("enter_ms",), "amd", ms),
-         column("Back", "退回", "switch", ("back_ms",), "amd", ms),
-         column("Enter, NVIDIA", "进入：NVIDIA", "switch", ("enter_ms",), "nvidia", ms),
-         column("Enter, software", "进入：软件渲染", "switch", ("enter_ms",), "software", ms),
-         column("Back, software", "退回：软件渲染", "switch", ("back_ms",), "software", ms),
+         column("Enter, animations off", "进入：关了动画", "switch-still", ("enter_ms",), "amd", ms),
+         column("Back, animations off", "退回：关了动画", "switch-still", ("back_ms",), "amd", ms),
+         column("Enter: first response", "进入：有反应", "switch", ("enter_first_ms",), "amd", ms_one_decimal),
+         column("Enter: done", "进入：画完", "switch", ("enter_ms",), "amd", ms),
+         column("Back: done", "退回：画完", "switch", ("back_ms",), "amd", ms),
+         column("Enter: done, NVIDIA", "进入画完：NVIDIA", "switch", ("enter_ms",), "nvidia", ms),
+         column("Enter: done, software", "进入画完：软件渲染", "switch", ("enter_ms",), "software", ms),
      ]},
     {"marker": "copy", "chart": ("copy", "seconds", "amd", seconds, True),
      "alt": both("Time to copy 10,000 small files, AMD GPU", "复制 1 万个小文件的用时，AMD 核显"),
@@ -424,7 +426,10 @@ def section_block(collected, section, language, docs):
     lines.append("| | " + " | ".join(header[language] for header, *_ in columns) + " |")
     lines.append("|---|" + "---:|" * len(columns))
     killed = False
-    order = [program for program, _ in ranked] + [program for program in PROGRAMS if program not in dict(ranked)]
+    # 这一轮一项都没测的程序不列出；测了但这项没有数的列「—」。
+    tested = {program for _, _, program in collected}
+    order = [program for program, _ in ranked]
+    order += [program for program in PROGRAMS if program in tested and program not in order]
     for program in order:
         cells = []
         for _, column_measurement, metrics, column_condition, formats in columns:

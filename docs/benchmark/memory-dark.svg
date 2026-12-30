@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="588" height="138" viewBox="0 0 588 138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#f0efec" font-weight="600">Bennu</text>
+<path d="M112.0,9.0h64.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-64.8z" fill="#3987e5"/>
+<text x="186.8" y="17.0" dy="0.35em" fill="#f0efec" font-weight="600" style="font-variant-numeric: tabular-nums">68 MB</text>
+<text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#c3c2b7">Nemo</text>
+<path d="M112.0,35.0h85.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-85.8z" fill="#6b6a65"/>
+<text x="207.8" y="43.0" dy="0.35em" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">88 MB</text>
+<text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#c3c2b7">Dolphin</text>
+<path d="M112.0,61.0h267.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-267.8z" fill="#6b6a65"/>
+<text x="389.8" y="69.0" dy="0.35em" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">267 MB</text>
+<text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#c3c2b7">Thunar</text>
+<path d="M112.0,87.0h299.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-299.0z" fill="#6b6a65"/>
+<text x="421.0" y="95.0" dy="0.35em" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">297 MB</text>
+<text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#c3c2b7">Nautilus</text>
+<path d="M112.0,113.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#6b6a65"/>
+<text x="498.0" y="121.0" dy="0.35em" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">373 MB</text>
+<line x1="112" y1="2" x2="112" y2="136" stroke="#383835" stroke-width="1"/>
+</svg>

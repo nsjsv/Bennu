@@ -8,7 +8,7 @@ FROM archlinux:latest AS base
 # Arch 是滚动发行版，要复现同一套版本只能钉日期：默认用 Arch Linux Archive 那天的快照；
 # 连不上存档源时换成普通镜像（可以给几个，空格隔开，一个卡住 pacman 会换下一个），
 # 实际装进去的版本记在镜像里的 /bench/packages.txt（源外的三家在 releases.txt）。
-ARG MIRRORS=https://archive.archlinux.org/repos/2026/12/08
+ARG MIRRORS=https://archive.archlinux.org/repos/2026/12/29
 RUN for mirror in ${MIRRORS}; do echo "Server = ${mirror}/\$repo/os/\$arch"; done > /etc/pacman.d/mirrorlist \
     && pacman -Syu --noconfirm
 
@@ -28,7 +28,7 @@ RUN pacman -S --noconfirm --needed \
         gtk4 libadwaita
 
 # 不在 Arch 源里的三家用各自的官方发布包，核对校验和。
-ARG BENNU_VERSION=0.6.2-rc.4
+ARG BENNU_VERSION=0.7.0-rc.7
 ARG STRATA_VERSION=1.3.1
 ARG STRATA_SHA256=6a8a07a7a9d3293ce3e2c300d4a93666007847e00cad17aab51eee0b88c8a7c3
 ARG FLUX_VERSION=0.8.0

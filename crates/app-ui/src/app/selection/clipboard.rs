@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::{ask, Task, UiTask};
-use crate::ui_request::{ClipboardTarget, UiRequest};
+use crate::ui_request::{ClipboardFormatRead, ClipboardTarget, UiRequest};
 use desktop_linux::{
     parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent, FileClipboardOperation,
-    FileClipboardSelection,
+    FileClipboardSelection, CUT_SELECTION_MIME, DESKTOP_CLIPBOARD_MIMES, URI_LIST_MIME,
 };
 
 use crate::app::FileBrowser;
@@ -15,6 +15,34 @@ use crate::model::{
 };
 use desktop_linux::FileAccess;
 use file_operations::{AdministratorChange, QueuedFileOperation};
+
+fn read_format(wanted: &'static [&'static str]) -> Task<ClipboardFormatRead> {
+    ask(move |reply| UiRequest::ReadClipboardFormat { wanted, reply })
+}
+
+/// 剪贴板里能粘贴成文件的东西。文件只给了地址时，是不是剪切写在另一种格式里，要再读一次。
+fn read_desktop_clipboard() -> Task<Result<Option<DesktopClipboardContent>, String>> {
+    read_format(&DESKTOP_CLIPBOARD_MIMES).then(|read| match read {
+        Ok(Some((mime, bytes))) => {
+            let addresses_only = mime == URI_LIST_MIME;
+            let content = parse_desktop_clipboard(&mime, bytes).map_err(|error| error.to_string());
+            match content {
+                Ok(Some(DesktopClipboardContent::Files(selection))) if addresses_only => {
+                    read_format(&[CUT_SELECTION_MIME]).map(move |mark| {
+                        let mut selection = selection.clone();
+                        if let Some((_, mark)) = mark? {
+                            selection.operation = FileClipboardOperation::from_cut_selection(&mark);
+                        }
+                        Ok(Some(DesktopClipboardContent::Files(selection)))
+                    })
+                }
+                content => Task::done(content),
+            }
+        }
+        Ok(None) => Task::done(Ok(None)),
+        Err(error) => Task::done(Err(error)),
+    })
+}
 
 /// 复制路径、校验值这类纯文字。
 pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
@@ -190,35 +218,23 @@ impl FileBrowser {
         let Some(paste_target) = paste_target else {
             return Task::none();
         };
-        let own_batch = self.clipboard_batch.clone();
-        ask(UiRequest::ReadDesktopClipboard).map(move |read| {
-            let content = read.and_then(|found| match found {
-                Some((mime, bytes)) => {
-                    parse_desktop_clipboard(&mime, bytes).map_err(|error| error.to_string())
-                }
-                None => Ok(None),
-            });
-            Message::DesktopClipboardReadFinished {
-                paste_target: paste_target.clone(),
-                own_batch: own_batch.clone(),
-                content,
-            }
+        read_desktop_clipboard().map(move |content| Message::DesktopClipboardReadFinished {
+            paste_target: paste_target.clone(),
+            content,
         })
     }
 
+    /// 只贴剪贴板里现在有的。自己放的那批还在的话读到的就是它；读不到就是别人换掉、清空了，不能拿记着的旧的顶上，
+    /// 那会把文件挪走。
     pub(in crate::app) fn accept_desktop_clipboard_paste(
         &mut self,
         paste_target: LandingFolder,
-        own_batch: Option<ClipboardBatch>,
         content: Result<Option<DesktopClipboardContent>, String>,
     ) -> Task<Message> {
-        match (content, own_batch) {
-            (Ok(Some(content)), _) => self.paste_desktop_clipboard_content(paste_target, content),
-            (Ok(None) | Err(_), Some(batch)) => {
-                self.paste_file_clipboard_selection(paste_target, batch.selection().clone())
-            }
-            (Ok(None), None) => Task::none(),
-            (Err(error), None) => {
+        match content {
+            Ok(Some(content)) => self.paste_desktop_clipboard_content(paste_target, content),
+            Ok(None) => Task::none(),
+            Err(error) => {
                 self.show_global_error(error);
                 Task::none()
             }

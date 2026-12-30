@@ -763,8 +763,6 @@ pub(crate) enum Message {
     PastePending,
     DesktopClipboardReadFinished {
         paste_target: LandingFolder,
-        /// 自己放的那一批：剪贴板读不到时照它。
-        own_batch: Option<ClipboardBatch>,
         content: Result<Option<DesktopClipboardContent>, String>,
     },
     ClipboardFileCreated(Result<PathBuf, String>),

@@ -20,9 +20,12 @@ pub(crate) enum UiRequest {
     },
     /// 复制、剪切的这批文件放进剪贴板。
     CopyFiles(ClipboardBatch),
-    /// 粘贴到文件夹里：剪贴板里的文件、图片或文字，挑中的格式和原样的字节交给 `reply`；什么都没有是
-    /// `Ok(None)`。
-    ReadDesktopClipboard(oneshot::Sender<Result<Option<(String, Vec<u8>)>, String>>),
+    /// 粘贴到文件夹里：`wanted` 里排在最前面、剪贴板里也有的那种格式，和原样的字节交给 `reply`；一种都没有
+    /// 是 `Ok(None)`。
+    ReadClipboardFormat {
+        wanted: &'static [&'static str],
+        reply: oneshot::Sender<ClipboardFormatRead>,
+    },
     /// 读出来的字（没有字是 `None`）交给 `reply`。
     ReadClipboard {
         target: ClipboardTarget,
@@ -51,6 +54,8 @@ pub(crate) enum UiRequest {
     /// 键盘交给预览内容（内容刚出现、盖着它的搜索条刚关掉）。
     FocusPreviewContent,
 }
+
+pub(crate) type ClipboardFormatRead = Result<Option<(String, Vec<u8>)>, String>;
 
 /// 改名框拿焦点时名字怎么选。
 pub(crate) enum TextSelection {

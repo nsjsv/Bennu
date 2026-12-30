@@ -84,6 +84,56 @@ fn on_clipboard(
         .prepare();
 }
 
+/// 粘贴一次，剪贴板由 `clipboard` 扮：给它要的几种格式，交回挑中的一种和字节。交回状态机读到的东西。
+fn pasted(
+    browser: &mut FileBrowser,
+    clipboard: &dyn Fn(&[&str]) -> Option<(String, Vec<u8>)>,
+) -> Result<Option<desktop_linux::DesktopClipboardContent>, String> {
+    use futures::StreamExt;
+
+    let mut pasting = browser.paste_pending().into_stream().expect("要读剪贴板");
+    futures::executor::block_on(async {
+        loop {
+            match pasting.next().await {
+                Some(Action::Request(UiRequest::ReadClipboardFormat { wanted, reply })) => {
+                    reply.send(Ok(clipboard(wanted))).expect("还在等");
+                }
+                Some(Action::Output(Message::DesktopClipboardReadFinished { content, .. })) => {
+                    return content;
+                }
+                _ => panic!("读到了没有交回状态机"),
+            }
+        }
+    })
+}
+
+/// 有的程序把「这是剪切」单独放在一种格式里，文件只给地址：两样合起来才知道是移动还是复制。
+#[test]
+fn files_cut_in_a_program_that_marks_it_beside_the_addresses_are_moved() {
+    use desktop_linux::{DesktopClipboardContent, FileClipboardOperation};
+
+    let mut browser = browser_with_entries(&[]);
+    for (mark, expected) in [
+        (Some("1"), FileClipboardOperation::Move),
+        (Some("0"), FileClipboardOperation::Copy),
+        (None, FileClipboardOperation::Copy),
+    ] {
+        let content = pasted(&mut browser, &|wanted| {
+            let mut offered = vec![("text/uri-list", "file:///elsewhere/a.txt")];
+            offered.extend(mark.map(|mark| (desktop_linux::CUT_SELECTION_MIME, mark)));
+            offered
+                .into_iter()
+                .find(|(mime, _)| wanted.contains(mime))
+                .map(|(mime, bytes)| (mime.to_owned(), bytes.as_bytes().to_vec()))
+        });
+        let Ok(Some(DesktopClipboardContent::Files(selection))) = content else {
+            panic!("剪贴板里是文件：{content:?}");
+        };
+        assert_eq!(selection.operation, expected, "标记 {mark:?}");
+        assert_eq!(selection.paths, [PathBuf::from("/elsewhere/a.txt")]);
+    }
+}
+
 /// 复制出去的和粘贴读回来的都走窗口：放进剪贴板的几种格式，读回来还是同一批文件。
 #[test]
 fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
@@ -106,24 +156,10 @@ fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
         })
         .expect("没有交给窗口");
 
-    let mut pasting = browser.paste_pending().into_stream().expect("要读剪贴板");
-    let content = futures::executor::block_on(async {
-        let Some(Action::Request(UiRequest::ReadDesktopClipboard(reply))) = pasting.next().await
-        else {
-            panic!("没有向窗口读");
-        };
-        let mime = desktop_linux::DESKTOP_CLIPBOARD_MIMES[0];
-        let bytes = desktop_linux::file_clipboard_bytes(batch.selection(), mime);
-        reply
-            .send(Ok(Some((mime.to_owned(), bytes))))
-            .expect("还在等");
-        match pasting.next().await {
-            Some(Action::Output(crate::model::Message::DesktopClipboardReadFinished {
-                content,
-                ..
-            })) => content,
-            _ => panic!("读到了没有交回状态机"),
-        }
+    let content = pasted(&mut browser, &|wanted| {
+        assert_eq!(wanted, desktop_linux::DESKTOP_CLIPBOARD_MIMES);
+        let bytes = desktop_linux::file_clipboard_bytes(batch.selection(), wanted[0]);
+        Some((wanted[0].to_owned(), bytes))
     });
 
     assert_eq!(
@@ -136,6 +172,29 @@ fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
             )
         )))
     );
+}
+
+/// 剪切以后剪贴板被别的程序换掉、清空，或者读不出来：粘贴不能拿记着的那一批顶上，把文件挪走。
+#[tokio::test]
+async fn paste_never_falls_back_to_files_that_left_the_clipboard() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().canonicalize().unwrap();
+    let report = folder.join("report.txt");
+    std::fs::write(&report, "report").unwrap();
+    let elsewhere = folder.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let mut browser = browser_with_entries(std::slice::from_ref(&report));
+
+    for (left, told) in [(Ok(None), false), (Err("读不了".to_owned()), true)] {
+        on_clipboard(&mut browser, FileBrowser::move_selected);
+        let pasting = browser.update(Message::DesktopClipboardReadFinished {
+            paste_target: LandingFolder::own(elsewhere.clone()),
+            content: left,
+        });
+        drive(&mut browser, pasting).await;
+        assert!(report.exists());
+        assert_eq!(browser.current_error().is_some(), told);
+    }
 }
 
 #[test]

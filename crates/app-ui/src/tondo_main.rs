@@ -105,7 +105,7 @@ use crate::model::{Message, SearchWorkspaceSessionId};
 use crate::shortcuts::{MoveStep, ShortcutAction, ShortcutTarget};
 use crate::startup_rendering::StartupRendering;
 use crate::task::{Action, Task};
-use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
+use crate::ui_request::{ClipboardFormatRead, ClipboardTarget, TextSelection, UiRequest};
 
 const APP_ID: &str = "bennu";
 
@@ -214,7 +214,7 @@ pub(crate) struct MainShell {
     clipboard_read: Option<ClipboardRead>,
     paste_reply: Option<PasteReply>,
     /// 粘贴到文件夹里读的剪贴板，读到了交给它。
-    format_reply: Option<oneshot::Sender<Result<Option<(String, Vec<u8>)>, String>>>,
+    format_reply: Option<oneshot::Sender<ClipboardFormatRead>>,
     /// 要对着选中的项开右键菜单：框架下次来问时交出去。
     keyboard_menu: bool,
     /// 字母当方向键用时换成的那个键，等框架来取。
@@ -370,10 +370,8 @@ impl MainShell {
                 self.clipboard_writes
                     .push(ClipboardWrite::Clipboard(Transfer::Formats(formats)));
             }
-            UiRequest::ReadDesktopClipboard(reply) => {
-                self.clipboard_read = Some(ClipboardRead::Format(
-                    &desktop_linux::DESKTOP_CLIPBOARD_MIMES,
-                ));
+            UiRequest::ReadClipboardFormat { wanted, reply } => {
+                self.clipboard_read = Some(ClipboardRead::Format(wanted));
                 self.format_reply = Some(reply);
             }
             // 问的那件活已经被丢掉时没人收，不用管。
@@ -584,11 +582,7 @@ impl App for MainShell {
         self.key_instead.take_if(|_| window == MAIN_WINDOW)
     }
 
-    fn pasted_format(
-        &mut self,
-        _window: WindowId,
-        read: Result<Option<(String, Vec<u8>)>, String>,
-    ) {
+    fn pasted_format(&mut self, _window: WindowId, read: ClipboardFormatRead) {
         if let Some(reply) = self.format_reply.take() {
             // 等的那件活已经被丢掉时没人收。
             let _ = reply.send(read);

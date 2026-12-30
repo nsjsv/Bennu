@@ -9,6 +9,9 @@ use crate::FileAccess;
 
 pub const GNOME_COPIED_FILES_MIME: &str = "x-special/gnome-copied-files";
 pub const URI_LIST_MIME: &str = "text/uri-list";
+/// 只说是不是剪切的一种格式，文件在旁边的 `text/uri-list` 里：有的程序不给、也不认
+/// [`GNOME_COPIED_FILES_MIME`]，剪切只看这个。
+pub const CUT_SELECTION_MIME: &str = "application/x-kde-cutselection";
 
 /// 文字的几种叫法，按给出、想要的先后。
 const TEXT_MIME_TYPES: [&str; 5] = [
@@ -30,6 +33,23 @@ const IMAGE_MIME_EXTENSIONS: [(&str, &str); 5] = [
 pub enum FileClipboardOperation {
     Copy,
     Move,
+}
+
+impl FileClipboardOperation {
+    /// [`CUT_SELECTION_MIME`] 的字节：第一个是 `1` 就是剪切。
+    pub fn from_cut_selection(bytes: &[u8]) -> Self {
+        match bytes.first() {
+            Some(b'1') => Self::Move,
+            _ => Self::Copy,
+        }
+    }
+
+    fn cut_selection(self) -> &'static str {
+        match self {
+            Self::Copy => "0",
+            Self::Move => "1",
+        }
+    }
 }
 
 /// 剪贴板上的一批文件。以管理员身份看着的文件夹里复制的写成 `admin:///` 地址：
@@ -164,8 +184,9 @@ pub fn parse_desktop_clipboard(
 }
 
 /// 文件放进剪贴板时给的格式：所有文字格式都是明文路径（终端粘贴出来就是路径），`text/uri-list` 是
-/// 百分号编码的地址（非 UTF-8 文件名也不丢），`x-special/gnome-copied-files` 带着复制还是剪切。
-pub const FILE_CLIPBOARD_MIMES: [&str; 7] = [
+/// 百分号编码的地址（非 UTF-8 文件名也不丢），`x-special/gnome-copied-files` 带着复制还是剪切，
+/// 只认 [`CUT_SELECTION_MIME`] 的程序看它。
+pub const FILE_CLIPBOARD_MIMES: [&str; 8] = [
     TEXT_MIME_TYPES[0],
     TEXT_MIME_TYPES[1],
     TEXT_MIME_TYPES[2],
@@ -173,6 +194,7 @@ pub const FILE_CLIPBOARD_MIMES: [&str; 7] = [
     TEXT_MIME_TYPES[4],
     URI_LIST_MIME,
     GNOME_COPIED_FILES_MIME,
+    CUT_SELECTION_MIME,
 ];
 
 /// `selection` 按 `mime`（[`FILE_CLIPBOARD_MIMES`] 之一）写成的字节。
@@ -180,6 +202,7 @@ pub fn file_clipboard_bytes(selection: &FileClipboardSelection, mime: &str) -> V
     let text = match mime {
         URI_LIST_MIME => uri_list(&selection.paths, selection.access),
         GNOME_COPIED_FILES_MIME => serialize_gnome_copied_files(selection),
+        CUT_SELECTION_MIME => selection.operation.cut_selection().to_owned(),
         _ => serialize_plain_paths(&selection.paths),
     };
     text.into_bytes()
@@ -460,6 +483,16 @@ mod tests {
             file_clipboard_bytes(&selection, GNOME_COPIED_FILES_MIME),
             b"cut\nfile:///tmp/a%20b"
         );
+    }
+
+    #[test]
+    fn the_cut_mark_beside_the_addresses_reads_back_as_written() {
+        for operation in [FileClipboardOperation::Copy, FileClipboardOperation::Move] {
+            let selection =
+                FileClipboardSelection::new(operation, vec!["/tmp/a".into()], FileAccess::Own);
+            let mark = file_clipboard_bytes(&selection, CUT_SELECTION_MIME);
+            assert_eq!(FileClipboardOperation::from_cut_selection(&mark), operation);
+        }
     }
 
     #[test]

@@ -7,11 +7,12 @@ use super::{TextInput, CARET, HEIGHT, ICON, ICON_GAP};
 use crate::units::Align;
 
 /// 字离框的左右边、上下边多远（逻辑像素）。原地改名的贴得近：框要盖住原来的名字，又不挡旁边的。
-const PADDING: (f32, f32) = (14.0, 10.0);
+pub(super) const PADDING: (f32, f32) = (14.0, 10.0);
 pub(crate) const FOLDED_PADDING: (f32, f32) = (8.0, 4.0);
-/// 折着行的框最窄多宽（逻辑像素）、最多露几行。
+/// 折着行的框最窄多宽（逻辑像素）。
 const FOLDED_LEAST: f32 = 176.0;
-const FOLDED_ROWS: f32 = 8.0;
+/// 折着行的、多行的最多露几行，再多就在框里滚。
+const MOST_ROWS: f32 = 8.0;
 
 /// 一行还是多行。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,7 +22,7 @@ pub(super) enum Lines {
     /// 值是一行（回车是提交，打不进换行），框跟着字变宽，到 `most`（逻辑像素）宽才折行；行太多了竖着挪。字比最窄的框
     /// 还窄时按 `align` 摆。
     Folded { most: f32, align: Align },
-    /// 按宽度折行，至少 `rows` 行高，内容多了跟着长高；回车是换行。
+    /// 按宽度折行，至少 `rows` 行高，内容多了跟着长高，长到 [`MOST_ROWS`] 行就在框里滚；回车是换行。
     Multi { rows: u32 },
 }
 
@@ -69,7 +70,7 @@ impl Lines {
         }
     }
 
-    /// 露不下时字往哪边挪：单行往左，折着行的往上，多行的跟着长高、不挪。
+    /// 露不下时字往哪边挪：单行往左，折着行的往上。多行的有滚动条，挪多少归 `scroller` 管，不在这里。
     pub(super) fn scrolls(self) -> (i32, i32) {
         match self {
             Lines::Single => (1, 0),
@@ -104,16 +105,14 @@ impl Shaped {
         self.selection = shown.selection;
     }
 
-    /// 整个框该多高：单行固定，多行装得下所有行、至少 `rows` 行。
+    /// 整个框该多高：单行固定，多行装得下所有行，至少 `rows` 行，最多 [`MOST_ROWS`] 行。
     pub(super) fn height(&self, lines: Lines) -> f32 {
         match lines {
             Lines::Single => HEIGHT * self.scale,
             Lines::Multi { rows } => {
-                let content = self
-                    .text
-                    .height()
-                    .max(rows as f32 * self.text.line_height());
-                content + 2.0 * PADDING.1 * self.scale
+                let most = MOST_ROWS.max(rows as f32) * self.text.line_height();
+                self.whole_height(lines)
+                    .min(most + 2.0 * PADDING.1 * self.scale)
             }
             Lines::Folded { .. } => {
                 self.shown_height() + (2.0 * FOLDED_PADDING.1 * self.scale).round()
@@ -121,11 +120,25 @@ impl Shaped {
         }
     }
 
+    /// 多行框的字全露出来要多高，不到 `rows` 行的按 `rows` 行；别的就是框那么高。
+    pub(super) fn whole_height(&self, lines: Lines) -> f32 {
+        let Lines::Multi { rows } = lines else {
+            return self.height(lines);
+        };
+        let least = rows as f32 * self.text.line_height();
+        self.text.height().max(least) + 2.0 * PADDING.1 * self.scale
+    }
+
+    /// 翻一页挪几行：露着几行就几行，留一行接得上。
+    pub(super) fn page_rows(&self, lines: Lines) -> i32 {
+        let padding = 2.0 * lines.padding().1 * self.scale;
+        let shown = (self.height(lines) - padding) / self.text.line_height();
+        (shown.round() as i32 - 1).max(1)
+    }
+
     /// 折着行的露得出多高的字。
     fn shown_height(&self) -> f32 {
-        self.text
-            .height()
-            .min(FOLDED_ROWS * self.text.line_height())
+        self.text.height().min(MOST_ROWS * self.text.line_height())
     }
 
     /// 折着行的字连末尾的光标、两边的留白多宽。
@@ -184,7 +197,8 @@ impl<S: 'static> TextInput<S> {
         (logical * scale).round() as i32
     }
 
-    /// 字的左上角离框的左上角多远（单行还没往左挪）：单行按排版给的高竖着居中，多行从上边的留白下面开始。
+    /// 字的左上角离框的左上角多远（单行还没往左挪）：单行按排版给的高竖着居中，多行从上边的留白下面开始，滚了多少就
+    /// 往上多少。
     /// 只看排版，不看框被摆在哪：框落在小数像素上、对齐到整像素时高差一点，字也不跟着挪，只重画光标那一小块时
     /// 才算得准。
     fn text_offset(&self, shaped: &Shaped) -> (i32, i32) {
@@ -197,8 +211,9 @@ impl<S: 'static> TextInput<S> {
         };
         let top = match self.lines {
             Lines::Single => ((self.height - shaped.text.line_height()) / 2.0).round() as i32,
-            Lines::Folded { .. } | Lines::Multi { .. } => {
-                (self.lines.padding().1 * shaped.scale).round() as i32
+            Lines::Folded { .. } => (FOLDED_PADDING.1 * shaped.scale).round() as i32,
+            Lines::Multi { .. } => {
+                (PADDING.1 * shaped.scale).round() as i32 - self.scroller.pixel_offset() as i32
             }
         };
         (self.text_left(shaped.scale) + spare, top)

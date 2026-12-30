@@ -19,6 +19,7 @@ impl<S: 'static> TextInput<S> {
                 if command == EditCommand::Cut {
                     self.edit.insert("");
                     self.edited(cx);
+                    self.reveal_caret(cx);
                 }
             }
             EditCommand::Cut | EditCommand::Copy => {}
@@ -43,6 +44,7 @@ impl<S: 'static> TextInput<S> {
                 cx.invalidate(Change::LAYOUT);
             }
             self.retarget(shown);
+            self.fit_rows();
         }
         cx.invalidate(Change::PAINT);
         self.motion.wake_caret(cx.caret_blink());
@@ -94,7 +96,7 @@ impl<S: 'static> TextInput<S> {
             && self.edit.cursor() == self.edit.text().len()
     }
 
-    /// 折了行的上下键、Home、End：按排出来的行挪（按着 Ctrl 的 Home、End 到全文的头尾，不归这里）。返回用掉没有。
+    /// 折了行的上下键、翻页、Home、End：按排出来的行挪（按着 Ctrl 的 Home、End 到全文的头尾，不归这里）。返回用掉没有。
     pub(super) fn move_by_line(&mut self, input: &KeyInput) -> bool {
         let (Lines::Folded { .. } | Lines::Multi { .. }, Some(shaped), false) =
             (self.lines, &self.shaped, input.modifiers.ctrl)
@@ -105,16 +107,22 @@ impl<S: 'static> TextInput<S> {
         let cursor = self.edit.cursor();
         let caret = shaped.text.caret(cursor);
         let middle = caret.top + caret.height / 2.0;
-        let target = match key {
-            Key::Up | Key::Down => {
+        let page = shaped.page_rows(self.lines);
+        let down = match key {
+            Key::Up => Some(-1),
+            Key::Down => Some(1),
+            Key::PageUp => Some(-page),
+            Key::PageDown => Some(page),
+            _ => None,
+        };
+        let target = match (down, key) {
+            (Some(rows), _) => {
                 let column = *self.column.get_or_insert(caret.x);
-                shaped
-                    .text
-                    .vertical(cursor, if key == Key::Up { -1 } else { 1 }, column)
+                shaped.text.vertical(cursor, rows, column)
             }
-            Key::Home => shaped.text.hit(0.0, middle),
-            Key::End => shaped.text.hit(f32::MAX, middle),
-            _ => return false,
+            (None, Key::Home) => shaped.text.hit(0.0, middle),
+            (None, Key::End) => shaped.text.hit(f32::MAX, middle),
+            (None, _) => return false,
         };
         if extend {
             self.edit.extend_to(target);
@@ -201,7 +209,7 @@ impl<S: 'static> TextInput<S> {
         let size = self.caret_box(shaped);
         Some(Rect::new(
             x + caret.x.round() as i32,
-            y + caret.top.round() as i32,
+            y - self.scroll_left() + caret.top.round() as i32,
             size.width as i32,
             size.height as i32,
         ))

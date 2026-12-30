@@ -6,11 +6,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{Key, Painter, PointerButton, PointerShape, Rect, TextEdit, TransferKinds};
+use tondo::{ImeInput, Key, Painter, PointerButton, PointerShape, Rect, TextEdit, TransferKinds};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::icon::{draw_icon, Icon};
 use super::press::{Clicks, Stretch};
+use super::scroller::Scroller;
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame};
@@ -82,6 +83,8 @@ pub struct TextInput<S: 'static> {
     /// 连着按上下键时想停在的横坐标：经过短的行再回到长的行，还在原来那一列。
     column: Option<f32>,
     motion: Motion,
+    /// 多行框的字比框高时在框里滚。
+    scroller: Scroller,
     /// 上次排版定下的高（对齐到整像素之前）：单行的字按它竖着居中。
     height: f32,
     /// 右键的剪切、复制、粘贴、全选。
@@ -229,6 +232,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         };
         let extent = constraints.fit(self.frame, Extent::new(width, self.motion.height()), scale);
         self.height = extent.height;
+        self.fit_rows();
+        self.place_bar(extent.width, extent.height);
         extent
     }
 
@@ -292,13 +297,26 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             let spare = (area.width - cx.px(CLEAR).round() as i32) / 2;
             draw_icon(painter, &Icon::Close, area.inset(spare), tone);
         }
+        if let Some((thumb, color)) = self.scroller.drawn_thumb(palette) {
+            let thumb = thumb.translate(bounds.x, bounds.y);
+            painter.fill_rounded_rect(thumb, thumb.width as f32 / 2.0, color);
+        }
         let inner = self.inner(bounds, cx.scale);
+        // 上下不在留白那里切齐：滚着的多行框，字一直露到框的上下边；单行的字可能伸出那一行（阿拉伯字母下面的点）。
+        // 折着行的留白窄，会露出上一行、下一行的边，只让出字伸出去的那一点。
+        let (top, bottom) = match self.lines {
+            Lines::Single | Lines::Multi { .. } => (bounds.y, bounds.bottom()),
+            Lines::Folded { .. } => {
+                let overhang = shaped.text.overhang().ceil() as i32;
+                (inner.y - overhang, inner.bottom() + overhang)
+            }
+        };
         // 光标在最右边时有两个像素宽，裁的时候给它留出来。
         let mut inside = painter.clipped(Rect::from_edges(
             inner.x,
-            inner.y,
+            top,
             inner.right() + cx.px(CARET).round() as i32,
-            inner.bottom(),
+            bottom,
         ));
         let (x, y) = self.text_origin(bounds, shaped, motion.scroll());
         let placeholder = motion.placeholder();
@@ -375,7 +393,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             self.edit_command(command, cx);
             return Status::Handled;
         }
-        if self.clear_on(event, cx) {
+        if self.clear_on(event, cx) || self.scroll_event(event, cx) == Status::Handled {
             return Status::Handled;
         }
         match event {
@@ -418,6 +436,10 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     let (anchor, cursor) = self.stretch.to(byte, &shaped.text);
                     self.select_shown(anchor, cursor);
                     self.edited(cx);
+                    // 拖到了框外面才跟：在里面拖时字从指针底下滑走，会多选。
+                    if !cx.visible().contains(*x, *y) {
+                        self.reveal_caret(cx);
+                    }
                 }
                 Status::Handled
             }
@@ -466,6 +488,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                         self.edit.insert("\n");
                         self.column = None;
                         self.edited(cx);
+                        self.reveal_caret(cx);
                         Status::Handled
                     }
                     (Lines::Single | Lines::Folded { .. }, Some(submit)) => {
@@ -488,6 +511,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             Event::Pasted(transfer) => {
                 self.insert_transfer(transfer);
                 self.edited(cx);
+                self.reveal_caret(cx);
                 Status::Handled
             }
             Event::DragOver { offered, .. } if TransferKinds::TEXT_AND_FILES.any_of(*offered) => {
@@ -504,6 +528,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 }
                 cx.request_focus();
                 self.edited(cx);
+                self.reveal_caret(cx);
                 Status::Handled
             }
             Event::Key(input) if self.past_end(input) => {
@@ -522,7 +547,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 Status::Handled
             }
             Event::Key(input) => {
-                if !matches!(input.key, Key::Up | Key::Down) {
+                if !matches!(input.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
                     self.column = None;
                 }
                 let used = self.move_by_line(input) || self.edit.key(input);
@@ -534,11 +559,20 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     self.offer_primary(cx);
                 }
                 self.edited(cx);
+                self.reveal_caret(cx);
                 Status::Handled
             }
             Event::Ime(input) => {
+                let composing = self.edit.preedit().is_some();
                 self.edit.ime(input.clone());
                 self.edited(cx);
+                // 没在拼字时送来的空拼写什么都没改，输入法激活时会来一份：不把滚开的页面拉回光标。
+                let nothing = matches!(input, ImeInput::Preedit(_))
+                    && !composing
+                    && self.edit.preedit().is_none();
+                if !nothing {
+                    self.reveal_caret(cx);
+                }
                 Status::Handled
             }
             Event::Hovered(inside) => {
@@ -589,13 +623,25 @@ impl<S: 'static> Widget<S> for TextInput<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let caret = self.shaped.as_ref().map(|shaped| self.caret_box(shaped));
-        self.motion.step(seconds, caret)
+        let before = self.motion.height();
+        let mut animation = self.motion.step(seconds, caret);
+        // 框还在长高：外面的滚动区一帧帧才滚得到光标。
+        if self.has_focus && self.motion.height() != before {
+            animation.change |= Change::REVEAL;
+        }
+        self.step_scroll(seconds, &mut animation);
+        animation
+    }
+
+    fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
+        self.caret(bounds)
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        match self.over_clear {
-            true => PointerShape::Pointer,
-            false => PointerShape::Text,
+        match (self.over_clear, self.scroller.gutter_hovered()) {
+            (true, _) => PointerShape::Pointer,
+            (false, true) => PointerShape::Default,
+            (false, false) => PointerShape::Text,
         }
     }
 
@@ -615,6 +661,8 @@ mod edit;
 pub(crate) use edit::clipboard_key;
 #[path = "text_input_motion.rs"]
 mod motion;
+#[path = "text_input_scroll.rs"]
+mod scroll;
 #[path = "text_input_shape.rs"]
 mod shape;
 pub(crate) use shape::FOLDED_PADDING;

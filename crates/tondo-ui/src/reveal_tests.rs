@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use tondo::Application;
+use tondo::{Application, ImeInput, InputEvent, Key, KeyInput, Modifiers, Rect, Transfer};
 
 use super::harness::Harness;
 use crate::markdown::{Document, Mark, Marks};
 use crate::{
-    button, column, fill, marked_markdown, reveal, row, scroll, text_input, App, Button, Element,
-    TextInput, WindowId, MAIN_WINDOW,
+    button, column, fill, marked_markdown, reveal, row, scroll, text_area, text_input, App, Button,
+    Element, TextInput, WindowId, MAIN_WINDOW,
 };
 
 /// 改过没交时后面多一个「确定」。
@@ -222,4 +222,115 @@ fn a_marked_markdown_scrolls_to_its_current_match() {
     harness.change(|app| app.current = 1);
     harness.settle();
     assert_eq!(top(&harness), near, "下一处本来就看得见");
+}
+
+/// 一页里的多行框，下面还有一个按钮。
+struct Page {
+    words: String,
+}
+
+impl App for Page {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let words =
+            text_area(self.words.as_str()).on_change(|page: &mut Page, words| page.words = words);
+        scroll(column![words, button("send")]).into()
+    }
+}
+
+/// 名单有几千行时框不再长高，在框里滚；窗口比框还矮时页面也跟着滚。贴、打字、挪光标以后光标都看得见，自己滚开了，
+/// 输入法激活时不拉回来。
+#[test]
+fn a_text_area_stops_growing_and_keeps_its_caret_in_sight() {
+    for height in [100, 600] {
+        let page = Page {
+            words: String::new(),
+        };
+        let mut harness = Harness::new(page, 400, height);
+        harness.settle();
+        harness.click(100.0, 30.0);
+        harness.settle();
+        let field =
+            |harness: &Harness<Page>| harness.runtime.bounds_of::<TextInput<Page>>(MAIN_WINDOW)[0];
+        let shown = |harness: &mut Harness<Page>| {
+            harness.settle();
+            let caret = harness.runtime.text_cursor(MAIN_WINDOW).expect("在打字");
+            let window = Rect::new(0, 0, 400, height as i32);
+            window.intersect(field(harness)).contains_rect(caret)
+        };
+        let key = |harness: &mut Harness<Page>, key, ctrl| {
+            harness.send(InputEvent::Key(KeyInput {
+                key,
+                text: None,
+                modifiers: Modifiers {
+                    ctrl,
+                    ..Modifiers::default()
+                },
+            }));
+        };
+        let lines: String = (1..=3000).map(|line| format!("{line}\n")).collect();
+        harness.send(InputEvent::Pasted(Transfer::Text(lines)));
+        assert!(shown(&mut harness), "贴完停在最后一行");
+        assert!(field(&harness).height < 200, "{:?}", field(&harness));
+        key(&mut harness, Key::Home, true);
+        assert!(shown(&mut harness), "Ctrl+Home 回到开头");
+        harness.wheel(100.0, 60.0, 20.0);
+        assert!(!shown(&mut harness), "滚开了");
+        harness.send(InputEvent::Ime(ImeInput::Preedit(None)));
+        assert!(!shown(&mut harness), "没拼字就不拉回来");
+        key(&mut harness, Key::Enter, false);
+        assert!(shown(&mut harness), "打了字就回来");
+    }
+}
+
+/// 翻页键一次挪一屏，留一行接得上；到头了停在头尾。
+#[test]
+fn page_keys_turn_a_text_area_by_what_it_shows() {
+    let words: String = (1..=300).map(|line| format!("{line}\n")).collect();
+    let mut harness = Harness::new(Page { words }, 400, 600);
+    harness.settle();
+    harness.click(100.0, 30.0);
+    let press = |harness: &mut Harness<Page>, key, ctrl| {
+        harness.send(InputEvent::Key(KeyInput {
+            key,
+            text: None,
+            modifiers: Modifiers {
+                ctrl,
+                ..Modifiers::default()
+            },
+        }));
+        harness.settle();
+    };
+    press(&mut harness, Key::Home, true);
+    let top = harness.runtime.text_cursor(MAIN_WINDOW).expect("在打字");
+    press(&mut harness, Key::PageDown, false);
+    let lower = harness.runtime.text_cursor(MAIN_WINDOW).expect("在打字");
+    assert!(lower.y > top.y, "露着的那一屏里往下走：{top:?} {lower:?}");
+    harness.send(InputEvent::Pasted(Transfer::Text("*".to_owned())));
+    let marked = |harness: &Harness<Page>| {
+        let words = &harness.runtime.app().words;
+        words.lines().position(|line| line.contains('*')).unwrap() + 1
+    };
+    assert_eq!(marked(&harness), 8, "露着 8 行，挪 7 行");
+    press(&mut harness, Key::PageUp, false);
+    press(&mut harness, Key::PageUp, false);
+    harness.send(InputEvent::Pasted(Transfer::Text("*".to_owned())));
+    assert_eq!(marked(&harness), 1);
+}
+
+/// 点在滚到一半的框里，光标落在指针底下的那一行，框不自己滚。
+#[test]
+fn clicking_in_a_scrolled_text_area_puts_the_caret_under_the_pointer() {
+    let words: String = (1..=300).map(|line| format!("{line}\n")).collect();
+    let mut harness = Harness::new(Page { words }, 400, 600);
+    harness.settle();
+    harness.wheel(100.0, 60.0, 5.0);
+    harness.settle();
+    let at = (100.0, 60.0);
+    harness.click(at.0, at.1);
+    harness.settle();
+    let caret = harness.runtime.text_cursor(MAIN_WINDOW).expect("在打字");
+    assert!(
+        f64::from(caret.y) <= at.1 && at.1 <= f64::from(caret.bottom()),
+        "{caret:?}"
+    );
 }

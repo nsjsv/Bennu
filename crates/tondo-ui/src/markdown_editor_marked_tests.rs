@@ -130,6 +130,21 @@ fn a_match_in_hidden_markup_shows_once_jumped_to() {
     }
 }
 
+/// 跳到的那一块换成原文样子时从头淡入：淡得完，不停在看不见的那一帧。
+#[test]
+fn the_block_jumped_into_fades_in_to_the_end() {
+    let source = "| name | about |\n| - | - |\n| pear | needle |\n\nend";
+    let mut harness = searched(source, "needle");
+    harness.change(|app| app.draft.select(source.len()..source.len()));
+    harness.settle();
+    jump(&mut harness, 0);
+    let tree = harness.tree();
+    let id = tree.collect(|widget| widget.as_any().is::<MarkdownEditor<Searched>>())[0];
+    let editor = tree.widget(id).as_any();
+    let editor = editor.downcast_ref::<MarkdownEditor<Searched>>();
+    assert_eq!(editor.expect("刚按类型找到").probe().progress, 1.0);
+}
+
 /// 当前那处的底色在，上面还盖着选中的颜色，所以比的是「偏蓝」。
 fn shows_current(harness: &Harness<Searched>) -> bool {
     (0..300).any(|y| {

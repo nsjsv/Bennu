@@ -243,6 +243,23 @@ fn enter_continues_a_list_and_an_empty_item_ends_it() {
     assert_eq!(source(&harness), "- a\n- b\nafter");
 }
 
+/// Tab 不把焦点带到别的按钮上：接着打的字还在文章里。
+#[test]
+fn tab_stays_in_the_editor_and_moves_a_list_item_in_and_out() {
+    let mut harness = writer("- a\n- b\n\nafter");
+    focus(&mut harness);
+    key(&mut harness, Key::Down);
+    key(&mut harness, Key::End);
+    key(&mut harness, Key::Tab);
+    typed(&mut harness, "c");
+    assert_eq!(source(&harness), "- a\n  - bc\n\nafter");
+    shift_key(&mut harness, Key::Tab);
+    ctrl_key(&mut harness, Key::End);
+    key(&mut harness, Key::Tab);
+    typed(&mut harness, "!");
+    assert_eq!(source(&harness), "- a\n- bc\n\nafter!");
+}
+
 #[test]
 fn left_and_right_step_over_the_gap_between_blocks() {
     let mut harness = writer("One\n\nTwo");

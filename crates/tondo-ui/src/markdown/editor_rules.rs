@@ -78,21 +78,21 @@ pub(super) fn list_marker(line: &str) -> Option<Range<usize>> {
 }
 
 /// 一行开头的符号：引用的 `>`（连着后面的空格），列表项的缩进、符号、待办框。
-struct Prefix {
-    quote: usize,
-    list: Option<List>,
+pub(super) struct Prefix {
+    pub(super) quote: usize,
+    pub(super) list: Option<List>,
     /// 符号一共多长（字节）。
     len: usize,
 }
 
-struct List {
+pub(super) struct List {
     /// 引用符号后面的缩进（行里的范围）。
-    indent: Range<usize>,
-    marker: Marker,
+    pub(super) indent: Range<usize>,
+    pub(super) marker: Marker,
     task: bool,
 }
 
-enum Marker {
+pub(super) enum Marker {
     Bullet(char),
     Ordered { number: u64, delimiter: char },
 }
@@ -112,7 +112,7 @@ impl List {
 }
 
 impl Prefix {
-    fn of(line: &str) -> Self {
+    pub(super) fn of(line: &str) -> Self {
         let mut quote = 0;
         loop {
             let rest = &line[quote..];
@@ -156,7 +156,7 @@ impl Prefix {
 }
 
 /// 列表项的符号和它连着后面一个空格一共多长：`-`、`*`、`+`，或者一到九位数字跟着 `.`、`)`；后面得是空格或行尾。
-fn marker(body: &str) -> Option<(Marker, usize)> {
+pub(super) fn marker(body: &str) -> Option<(Marker, usize)> {
     let digits = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let (marker, len) = match body.chars().next()? {
         bullet @ ('-' | '*' | '+') => (Marker::Bullet(bullet), 1),

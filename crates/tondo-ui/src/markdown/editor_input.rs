@@ -1,4 +1,5 @@
-//! 编辑器收到的事件：打字、删、撤销（[`tondo::TextEdit`]）；回车、Ctrl+B、Ctrl+I（`editor_rules.rs`）；上下键、翻页、
+//! 编辑器收到的事件：打字、删、撤销（[`tondo::TextEdit`]）；回车、Ctrl+B、Ctrl+I（`editor_rules.rs`）；Tab
+//! （`editor_tab.rs`）；上下键、翻页、
 //! Home、End 按排好的样子挪；块和块之间的空隙一下跳过、退格一下删掉；输入法；剪切、复制、粘贴（复制的是原文）。
 //! 按着指针做的（点、拖着选、拖着挪字、拖进来的）见 `editor_drag.rs`。
 
@@ -6,6 +7,7 @@ use tondo::{ImeInput, Key, KeyInput, PointerButton, Transfer, TransferKinds};
 
 use super::editor::{caret_spot, places, MarkdownEditor};
 use super::editor_rules::{enter, toggle, Rewrite};
+use super::editor_tab::{back_tab, tab};
 use super::insets::{point, pointer_at};
 use crate::widget::{Change, Event, EventCx, Status};
 use crate::widgets::edit_menu::EditCommand;
@@ -191,7 +193,7 @@ impl<S: 'static> MarkdownEditor<S> {
         Status::Handled
     }
 
-    /// 回车、Shift+回车（就是换行）、Ctrl+B、Ctrl+I。
+    /// 回车、Shift+回车（就是换行）、Tab、Shift+Tab、Ctrl+B、Ctrl+I。
     fn rule_key(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> bool {
         let modifiers = input.modifiers;
         let letter = input.text.as_deref().map(str::to_ascii_lowercase);
@@ -207,6 +209,13 @@ impl<S: 'static> MarkdownEditor<S> {
                     self.refresh(cx.text());
                 }
                 self.enter_rewrite()
+            }
+            (Key::Tab, false, _) if !modifiers.alt => {
+                // 没有要做的也算用掉：焦点跑到按钮上，接着打的字就丢了，回车还按了那个按钮。
+                let Some(rewrite) = self.tab_rewrite(input) else {
+                    return true;
+                };
+                rewrite
             }
             (_, true, Some("b")) => self.toggle_rewrite("**"),
             (_, true, Some("i")) => self.toggle_rewrite("*"),
@@ -228,6 +237,17 @@ impl<S: 'static> MarkdownEditor<S> {
         let caret = state.edit.cursor();
         let (within, end) = self.within(caret);
         enter(state.edit.text(), caret, within, end)
+    }
+
+    fn tab_rewrite(&self, input: &KeyInput) -> Option<Rewrite> {
+        let state = self.draft.state();
+        let caret = state.edit.cursor();
+        let selection = state.edit.selection().unwrap_or(caret..caret);
+        let (within, end) = self.within(selection.start);
+        match input.modifiers.shift {
+            true => back_tab(state.edit.text(), selection, within),
+            false => tab(state.edit.text(), selection, within, end),
+        }
     }
 
     fn toggle_rewrite(&self, mark: &str) -> Rewrite {

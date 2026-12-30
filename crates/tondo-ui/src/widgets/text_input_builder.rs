@@ -9,6 +9,7 @@ use crate::units::{fill, Align, Frame, Length};
 use crate::widgets::edit_menu::EditMenu;
 use crate::widgets::icon::Icon;
 use crate::widgets::press::{Clicks, Stretch};
+use crate::widgets::scroller::Scroller;
 
 use super::motion::Motion;
 use super::shape::Lines;
@@ -34,7 +35,7 @@ pub fn folded_input<S: 'static>(value: impl Into<String>, most: f32) -> TextInpu
     input
 }
 
-/// 多行输入框：按宽度折行，至少三行高，内容多了跟着长高（要限高就放进 `scroll`）。
+/// 多行输入框：按宽度折行，至少三行高，内容多了跟着长高，长到八行就在框里滚。
 pub fn text_area<S: 'static>(value: impl Into<String>) -> TextInput<S> {
     field(value.into(), Lines::Multi { rows: 3 }, Shown::Plain)
 }
@@ -44,6 +45,7 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
     edit.set_text(value.clone());
     TextInput {
         motion: Motion::new(value.is_empty()),
+        scroller: Scroller::new(tondo::Axis::Vertical),
         value,
         placeholder: String::new(),
         invalid: false,

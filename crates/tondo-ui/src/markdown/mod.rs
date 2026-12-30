@@ -13,6 +13,7 @@ mod editor_links;
 mod editor_motion;
 mod editor_pieces;
 mod editor_rules;
+mod editor_tab;
 mod grid;
 mod insets;
 mod links;

@@ -23,6 +23,7 @@ pub struct Scroll<S: 'static> {
     header: Option<Element<S>>,
     frame: Frame,
     scroller: Scroller,
+    keeps_end: bool,
     /// 顶栏多高（物理像素，上次排版量的；没有顶栏是 0）：看得清的、滚动条、翻页都从它下面算起。
     top: i32,
 }
@@ -37,6 +38,7 @@ pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
             height: fill(),
         },
         scroller: Scroller::new(Axis::Vertical),
+        keeps_end: false,
         top: 0,
     }
 }
@@ -81,6 +83,12 @@ impl<S: 'static> Scroll<S> {
         self
     }
 
+    /// 滚到底以后内容又长了、短了，还停在底（侧栏末尾给浮着的圆钮让出一截）。还没滚过的不动：不然开头的反而被推出去。
+    pub fn keeping_end(mut self) -> Self {
+        self.keeps_end = true;
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
@@ -99,6 +107,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         self.content = incoming.content;
         self.header = incoming.header;
         self.frame = incoming.frame;
+        self.keeps_end = incoming.keeps_end;
         self.scroller.follow_bar(incoming.scroller);
         change
     }
@@ -165,9 +174,14 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             }
             Length::Fill(_) | Length::Hug | Length::Shrink | Length::Fixed(_) => measured.height,
         };
-        let offset =
-            self.scroller
-                .arrange(f64::from(height / scale), f64::from(shown / scale), scale);
+        let (whole, viewport) = (f64::from(height / scale), f64::from(shown / scale));
+        // 按上次排的高看：停在最后没有。
+        let at_end = self.scroller.has_room(-1.0) && self.scroller.resting_at_end();
+        let mut offset = self.scroller.arrange(whole, viewport, scale);
+        if self.keeps_end && at_end {
+            self.scroller.hold(whole);
+            offset = self.scroller.arrange(whole, viewport, scale);
+        }
         cx.place(content, 0.0, top - offset as f32);
         let (width, height) = (own.width.round() as i32, own.height.round() as i32);
         self.top = top as i32;

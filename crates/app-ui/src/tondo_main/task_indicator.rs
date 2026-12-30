@@ -21,6 +21,8 @@ use crate::right_dock::DockPanel;
 /// 圆钮离边多远、外面那圈多大（逻辑像素）。
 pub(super) const INDICATOR_MARGIN: f32 = 14.0;
 const RING: f32 = 34.0;
+/// 圆钮压着的地方滚到底时让出多高（逻辑像素）：最后一行停在圆钮上头，读得到、点得到。
+pub(super) const INDICATOR_ROOM: f32 = INDICATOR_MARGIN + RING + 4.0;
 /// 弹出的列表多宽、最多多高（逻辑像素）。
 const LIST_WIDTH: f32 = 360.0;
 const LIST_MAX_HEIGHT: f32 = 320.0;
@@ -110,3 +112,7 @@ fn task_list(shell: &MainShell) -> Element<MainShell> {
     .width(LIST_WIDTH)
     .into()
 }
+
+#[cfg(test)]
+#[path = "task_indicator_tests.rs"]
+mod tests;

@@ -12,7 +12,7 @@ use tondo_ui::{
 
 use super::search_bar::search_bar;
 use super::tag_bar::tag_bar;
-use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
+use super::task_indicator::{task_indicator, INDICATOR_MARGIN, INDICATOR_ROOM};
 use super::toolbar::{self, settings_button, window_controls};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
@@ -125,11 +125,14 @@ fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
 
 /// 侧栏里：给顶上那一条（[`rail_header`]）空出来，下面是位置。
 fn rail_content(shell: &MainShell) -> Element<MainShell> {
+    let indicator = task_indicator(shell);
+    let room = indicator.is_some().then(|| space(0, INDICATOR_ROOM).into());
+    let places = column![sidebar::sidebar(shell), unfold(room)].width(fill());
     column![
         space(0, HEADER_HEIGHT),
         with_task_indicator(
             // 侧栏放不下（标签多、设备多）时上下滚。
-            container(scroll(sidebar::sidebar(shell)).hiding_bar(RAIL_INSET))
+            container(scroll(places).hiding_bar(RAIL_INSET).keeping_end())
                 .padding(Edges {
                     left: RAIL_INSET,
                     ..Edges::ZERO
@@ -137,7 +140,7 @@ fn rail_content(shell: &MainShell) -> Element<MainShell> {
                 .width(fill())
                 .height(fill())
                 .into(),
-            task_indicator(shell),
+            indicator,
             Align::End,
         ),
     ]

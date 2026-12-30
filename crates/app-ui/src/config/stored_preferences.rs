@@ -199,8 +199,12 @@ pub(crate) struct StoredUserPreferences {
     /// 可点的控件上显示手形指针；None = 还没改过，用默认（关）。
     #[serde(default)]
     pub hand_pointer_on_controls: Option<bool>,
+    /// 只有开和关时写下的，只读不写；选过以后看 `gpu_use`。
     #[serde(default)]
     pub gpu_acceleration: bool,
+    /// `smart` / `always` / `off`；None = 还没选过，看上面那个。
+    #[serde(default)]
+    pub gpu_use: Option<String>,
     /// 文件、文件夹图标：`colored`（彩色）/ `monochrome`（跟文字同色的线条图标）；None = 旧版本
     /// 数据，读取端用默认的彩色。
     #[serde(default)]
@@ -402,6 +406,7 @@ impl Default for StoredUserPreferences {
             color_scheme: default_color_scheme(),
             hand_pointer_on_controls: None,
             gpu_acceleration: false,
+            gpu_use: None,
             file_icon_style: None,
             launch_window_policy: default_launch_window_policy(),
             column_width_adjust_mode: default_column_width_adjust_mode(),

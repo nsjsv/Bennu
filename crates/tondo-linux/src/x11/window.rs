@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use calloop::RegistrationToken;
 use tondo::{
-    Activation, Backdrop, Damage, FrameContext, InputEvent, Parent, PointerShape, Resize, Size,
-    WindowId, WindowState,
+    Activation, Backdrop, Damage, FrameContext, InputEvent, Parent, PointerShape, Rendering,
+    Resize, Size, WindowId, WindowState,
 };
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
@@ -21,6 +21,7 @@ use super::client::Client;
 use super::frame::WindowFrame;
 use super::output::{Drawable, Framed, Output, Sent};
 use super::popups::Popups;
+use crate::motion::{self, Motion};
 use crate::parent::{modal_blockers, own_parent};
 use crate::wakeup::Armed;
 
@@ -58,6 +59,9 @@ pub(crate) struct X11Window {
     /// 最早什么时候画下一帧（上一帧开始画加一次刷新）。
     pub(crate) next_frame: Instant,
     pub(crate) frame_timer: Option<RegistrationToken>,
+    /// 智能模式：大片在动得多不多，和换回 CPU 的定时。
+    motion: Motion,
+    calming: Option<RegistrationToken>,
     /// 按应用要求定好的唤醒时刻。
     pub(crate) wakeup: Armed,
     /// 定时器到点了、露出来了：下一次有机会就画一帧，不管应用说要不要。
@@ -99,6 +103,7 @@ impl X11Window {
             .map(|(_, token)| token)
             .into_iter()
             .chain(self.frame_timer)
+            .chain(self.calming)
     }
 
     /// 窗口底现在真画成哪种。
@@ -269,6 +274,8 @@ impl Client {
             frame_on: None,
             next_frame: Instant::now(),
             frame_timer: None,
+            motion: Motion::default(),
+            calming: None,
             wakeup: None,
             woken: true,
             previous_frame: Duration::ZERO,
@@ -495,6 +502,8 @@ impl Client {
         };
         self.app
             .paint(top.id, frame, top.output.canvas(), &mut damage);
+        self.watch_motion(index, started, &damage);
+        let top = &mut self.windows[index];
         if std::mem::take(&mut top.exposed) {
             damage.add(top.output.bounds());
             top.frame.invalidate();
@@ -555,8 +564,8 @@ impl Client {
     /// 应用要的画法和窗口现在用的不一样（开始、结束用显卡，显卡用不了了）：窗口和它的弹出面都换上新的画布，
     /// 应用看到新画布会整面画。
     fn sync_rendering(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
-        let top = &self.windows[index];
-        let wanted = self.gpu.wanted(&*self.app, top.id);
+        let top = &mut self.windows[index];
+        let wanted = self.gpu.wanted(&*self.app, top.id, &mut top.motion);
         if top.output.uses(wanted.as_ref()) {
             return Ok(());
         }
@@ -568,6 +577,33 @@ impl Client {
         self.switch_popups(index);
         self.gpu.release_unused();
         Ok(())
+    }
+
+    /// 智能模式：记下在 `now` 画的这一帧变了 `damage`；用上显卡了就定时去看停没停下来。
+    fn watch_motion(&mut self, index: usize, now: Instant, damage: &Damage) {
+        let top = &mut self.windows[index];
+        if self.gpu.rendering(&*self.app, top.id) != Rendering::Auto {
+            return;
+        }
+        top.motion.drawn(now, damage);
+        let Some(calm) = top.motion.calm_at().filter(|_| top.calming.is_none()) else {
+            return;
+        };
+        let window = top.id;
+        top.calming = Some(motion::watch(&self.loop_handle, calm, move |client| {
+            let index = client.index_of(window)?;
+            let motion = &mut client.windows[index].motion;
+            if motion.wants_gpu(Instant::now()) {
+                return motion.calm_at();
+            }
+            client.windows[index].calming = None;
+            if let Err(error) = client.draw(index) {
+                client.fail(error.into());
+            }
+            client.gpu.release_unused();
+            client.after_event();
+            None
+        }));
     }
 
     /// 在 X 窗口 `xid` 上用 `wanted`（`None` 是 CPU）画的画布。显卡交不了画面时退回 CPU。

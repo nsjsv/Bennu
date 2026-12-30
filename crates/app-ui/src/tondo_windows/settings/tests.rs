@@ -135,10 +135,11 @@ fn controls_send_the_main_window_its_own_messages() {
     ));
 }
 
-/// 没试通显卡的机器上「显卡加速」点不动；试通了的点一下就换，独立显卡那一项不受影响。
+/// 没试通显卡的机器上「显卡加速」没得选；试通了的点哪段换哪段，独立显卡那一项不受影响。
 #[test]
-fn gpu_acceleration_can_only_be_turned_on_where_the_gpu_works() {
+fn how_much_to_use_the_gpu_can_only_be_chosen_where_the_gpu_works() {
     use crate::startup_rendering::StartupRenderingBackend;
+    use bennu_tondo::GpuUse;
     for (backend, usable) in [
         (StartupRenderingBackend::Software, false),
         (StartupRenderingBackend::Vulkan, true),
@@ -146,16 +147,18 @@ fn gpu_acceleration_can_only_be_turned_on_where_the_gpu_works() {
         let mut browser = browser_on(SettingsCategory::General);
         browser.start_rendering_with(backend);
         let mut window = open(&browser);
-        let [acceleration, discrete] = window.spots(Role::Switch)[..] else {
-            panic!("通用页只有显卡那两个开关");
+        let [discrete] = window.spots(Role::Switch)[..] else {
+            panic!("通用页只有独立显卡那一个开关");
         };
-        window.click(acceleration);
-        let sent = window.sent();
-        assert_eq!(
-            matches!(sent.as_slice(), [Message::GpuAccelerationToggled]),
-            usable,
-            "{sent:?}"
-        );
+        let choices = window.spots(Role::RadioButton);
+        assert_eq!(choices.len(), if usable { 3 } else { 0 });
+        if let [_smart, always, _off] = choices[..] {
+            window.click(always);
+            assert!(matches!(
+                window.sent().as_slice(),
+                [Message::GpuUseSelected(GpuUse::Always)]
+            ));
+        }
         window.click(discrete);
         assert!(matches!(
             window.sent().as_slice(),

@@ -562,12 +562,16 @@ impl App for MainShell {
             && std::mem::take(&mut self.content_keyboard)
     }
 
-    /// 放着视频的窗口、开了「显卡加速」时每个窗口，能用显卡画就用。暂停了还算，接着放时不用再换。
+    /// 放着视频的窗口能用显卡画就用：转颜色、缩放一秒几十遍，CPU 画要多花一个核。暂停了还算，接着放时不用再换。
+    /// 别的窗口照设置里的「显卡加速」。
     fn rendering(&self, window: WindowId) -> tondo_ui::Rendering {
         let shows_video = window == preview_window::content_window(self)
             && self.browser.preview_engine.video_preview.is_some();
         match shows_video {
-            true => self.browser.startup_rendering_backend().gpu_if_usable(),
+            true => {
+                let gpu_works = self.browser.startup_rendering_backend().gpu_works();
+                bennu_tondo::GpuUse::Always.rendering(gpu_works)
+            }
             false => self.browser.interface_rendering(),
         }
     }

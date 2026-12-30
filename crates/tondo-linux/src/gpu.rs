@@ -9,9 +9,12 @@
 use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use tondo::{Application, Rendering, WindowId};
 use tondo_gpu::{wgpu, GpuContext};
+
+use crate::motion::Motion;
 
 /// 一个事件循环（一个线程上的窗口们）怎么画。
 pub(crate) struct Gpu {
@@ -49,10 +52,15 @@ impl Gpu {
         let forced = match std::env::var("TONDO_RENDERER").as_deref() {
             Ok("gpu") => Some(Rendering::Gpu),
             Ok("cpu") => Some(Rendering::Cpu),
+            Ok("auto") => Some(Rendering::Auto),
             _ => None,
         };
         card().event_loops += 1;
         Self { forced }
+    }
+
+    pub(crate) fn rendering(&self, app: &dyn Application, window: WindowId) -> Rendering {
+        self.forced.unwrap_or_else(|| app.rendering(window))
     }
 
     /// 窗口 `window` 现在该用哪块显卡画；`None` 是用 CPU 画（应用没要，显卡还在建或者用不了）。
@@ -60,10 +68,15 @@ impl Gpu {
         &self,
         app: &dyn Application,
         window: WindowId,
+        motion: &mut Motion,
     ) -> Option<Arc<GpuContext>> {
-        match self.forced.unwrap_or_else(|| app.rendering(window)) {
-            Rendering::Cpu => return None,
-            Rendering::Gpu => {}
+        let gpu = match self.rendering(app, window) {
+            Rendering::Cpu => false,
+            Rendering::Auto => motion.wants_gpu(Instant::now()),
+            Rendering::Gpu => true,
+        };
+        if !gpu {
+            return None;
         }
         let mut card = card();
         match &card.state {

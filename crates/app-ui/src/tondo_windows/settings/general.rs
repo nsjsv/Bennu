@@ -1,7 +1,8 @@
 //! 「常规」：语言、启动、终端、显卡。
 
+use bennu_tondo::GpuUse;
 use desktop_linux::TerminalChoice;
-use tondo_ui::{switch, Rendering};
+use tondo_ui::{switch, text};
 
 use super::chrome::page;
 use crate::app::FileBrowser;
@@ -21,43 +22,9 @@ pub(crate) struct GeneralPage {
     launch: Choices<LaunchWindowPolicy>,
     terminal: Choices<TerminalChoice>,
     shell: Choices<String>,
-    acceleration: Acceleration,
+    /// 「显卡加速」；这台机器上没有能用的显卡时是 `None`。
+    gpu_use: Option<Choices<GpuUse>>,
     gpu: RenderingGpuPreference,
-}
-
-/// 「显卡加速」开没开，或者这台机器上没有能用的显卡。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Acceleration {
-    Unusable,
-    Off,
-    On,
-}
-
-impl Acceleration {
-    fn of(browser: &FileBrowser) -> Self {
-        match (
-            browser.startup_rendering_backend().gpu_if_usable(),
-            browser.user_config().gpu_acceleration,
-        ) {
-            (Rendering::Cpu, _) => Self::Unusable,
-            (Rendering::Gpu, false) => Self::Off,
-            (Rendering::Gpu, true) => Self::On,
-        }
-    }
-
-    fn view(self) -> tondo_ui::Element<WindowsApp> {
-        let toggle = switch(String::new(), self == Self::On);
-        let (note, toggle) = match self {
-            Self::Unusable => (tr!("No graphics card here can draw the interface"), toggle),
-            Self::Off | Self::On => (
-                tr!("Smoother on high-resolution screens, uses more memory"),
-                toggle.on_toggle(|app: &mut WindowsApp, _| {
-                    app.send(Message::GpuAccelerationToggled);
-                }),
-            ),
-        };
-        setting(tr!("GPU acceleration"), Some(Note::Hint(note)), toggle)
-    }
 }
 
 impl GeneralPage {
@@ -100,7 +67,13 @@ impl GeneralPage {
             ),
             terminal: terminal_choices(browser),
             shell: shell_choices(&config.terminal_shell),
-            acceleration: Acceleration::of(browser),
+            gpu_use: browser.startup_rendering_backend().gpu_works().then(|| {
+                Choices::new(
+                    GpuUse::ALL,
+                    |choice| gpu_use_label(*choice),
+                    &config.gpu_use,
+                )
+            }),
             gpu: browser.rendering_gpu_preference,
         }
     }
@@ -168,7 +141,7 @@ impl GeneralPage {
                 group(
                     Some(tr!("Graphics")),
                     vec![
-                        self.acceleration.view(),
+                        self.gpu_use_row(),
                         setting(
                             tr!("Discrete GPU"),
                             None,
@@ -182,6 +155,28 @@ impl GeneralPage {
                 ),
             ],
         )
+    }
+
+    fn gpu_use_row(&self) -> tondo_ui::Element<WindowsApp> {
+        let (note, choice) = match &self.gpu_use {
+            Some(choices) => (
+                tr!("Smart: only while a lot is moving"),
+                choices.segmented(Message::GpuUseSelected),
+            ),
+            None => (
+                tr!("No graphics card here can draw the interface"),
+                text(tr!("Off")).into(),
+            ),
+        };
+        setting(tr!("GPU acceleration"), Some(Note::Hint(note)), choice)
+    }
+}
+
+fn gpu_use_label(choice: GpuUse) -> String {
+    match choice {
+        GpuUse::Smart => tr!("Smart"),
+        GpuUse::Always => tr!("Always"),
+        GpuUse::Off => tr!("Off"),
     }
 }
 

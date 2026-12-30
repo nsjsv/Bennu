@@ -136,12 +136,14 @@ impl Backdrop {
     }
 }
 
-/// 用什么画。环境变量 `TONDO_RENDERER=gpu|cpu` 盖过应用说的（排查用）。
+/// 用什么画。环境变量 `TONDO_RENDERER=gpu|cpu|auto` 盖过应用说的（排查用）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rendering {
     /// CPU 画，只重画变了的块：省电、不唤醒显卡、占用小。
     #[default]
     Cpu,
+    /// 平时 CPU 画，不碰显卡；大片的画面连着在动（滚动、拖着改大小）时自己换成显卡，停下来一会儿换回去、放开它。
+    Auto,
     /// 显卡画：放视频、4K 以上的大窗口快。显卡在后台建，建好以前先用 CPU 画，用不了就一直用 CPU。哪一块照
     /// `WGPU_POWER_PREF`，没说就是强的那块（有独显就是独显）。
     Gpu,

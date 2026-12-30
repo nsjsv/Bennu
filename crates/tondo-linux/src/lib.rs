@@ -11,6 +11,7 @@ mod icon;
 mod inhibit;
 mod keys;
 mod launch;
+mod motion;
 mod parent;
 mod pixels;
 mod settings;

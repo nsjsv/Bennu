@@ -349,7 +349,7 @@ fn hand_pointer_on_controls_is_off_for_old_settings_and_survives_a_round_trip_wh
 
     let mut config = default.clone();
     config.hand_pointer_on_controls = true;
-    config.gpu_acceleration = true;
+    config.gpu_use = bennu_tondo::GpuUse::Off;
     let stored = UserPreferences::from_user_config(&config).to_stored();
     assert_eq!(stored.hand_pointer_on_controls, Some(true));
     let interpreted = UserPreferences::from_stored(stored, &default);
@@ -357,7 +357,7 @@ fn hand_pointer_on_controls_is_off_for_old_settings_and_survives_a_round_trip_wh
     let mut reloaded = default.clone();
     interpreted.preferences.apply_to_user_config(&mut reloaded);
     assert!(reloaded.hand_pointer_on_controls);
-    assert!(reloaded.gpu_acceleration);
+    assert_eq!(reloaded.gpu_use, bennu_tondo::GpuUse::Off);
 }
 
 #[test]

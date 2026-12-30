@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use bennu_localization::tr;
 use bennu_tondo::launch_tokens::LaunchTokens;
-use bennu_tondo::Pictures;
+use bennu_tondo::{GpuUse, Pictures};
 use bennu_ui_types::window;
 use futures::channel::oneshot;
 use futures::StreamExt;
@@ -39,8 +39,8 @@ use crate::{Message, PickerDaemon};
 /// 程序名：窗口规则按它写（调用方没给父窗口时选择窗不会自动悬浮），和主程序的 `bennu-*` 窗口一家。
 const APP_ID: &str = "bennu-filechooser";
 
-/// `zoom` 是主程序设置里的界面字号，`gpu_if_usable` 是能用显卡画时用的画法。
-pub(crate) fn run(zoom: f32, gpu_if_usable: Rendering) -> Result<(), tondo_linux::RunError> {
+/// `zoom` 是主程序设置里的界面字号，`gpu_works` 是启动时在显卡上真画出过一帧。
+pub(crate) fn run(zoom: f32, gpu_works: bool) -> Result<(), tondo_linux::RunError> {
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("bennu-portal-tasks")
@@ -50,13 +50,13 @@ pub(crate) fn run(zoom: f32, gpu_if_usable: Rendering) -> Result<(), tondo_linux
     let runtime = executor.enter();
     let daemon = PickerDaemon::new();
     drop(runtime);
-    let shell = PortalShell::new(daemon, executor, zoom, gpu_if_usable);
+    let shell = PortalShell::new(daemon, executor, zoom, gpu_works);
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
 
 pub(crate) struct PortalShell {
     zoom: f32,
-    gpu_if_usable: Rendering,
+    gpu_works: bool,
     daemon: PickerDaemon,
     executor: tokio::runtime::Runtime,
     handle: Option<Handle<PortalShell>>,
@@ -156,11 +156,11 @@ impl PortalShell {
         daemon: PickerDaemon,
         executor: tokio::runtime::Runtime,
         zoom: f32,
-        gpu_if_usable: Rendering,
+        gpu_works: bool,
     ) -> Self {
         PortalShell {
             zoom,
-            gpu_if_usable,
+            gpu_works,
             daemon,
             executor,
             handle: None,
@@ -455,14 +455,15 @@ impl App for PortalShell {
         preview::content_window(self) == Some(window) && std::mem::take(&mut self.content_keyboard)
     }
 
-    /// 放着视频的窗口、开了「显卡加速」时每个窗口，能用显卡画就用，和主程序一样。暂停了还算，接着放时不用再换。
+    /// 放着视频的窗口能用显卡画就用，别的照设置里的「显卡加速」，和主程序一样。暂停了还算，接着放时不用再换。
     fn rendering(&self, window: WindowId) -> Rendering {
         let shows_video = preview::content_window(self) == Some(window)
             && self.daemon.preview.engine.video_preview.is_some();
-        match shows_video || self.daemon.look.gpu_acceleration {
-            true => self.gpu_if_usable,
-            false => Rendering::Cpu,
-        }
+        let gpu_use = match shows_video {
+            true => GpuUse::Always,
+            false => self.daemon.look.gpu_use,
+        };
+        gpu_use.rendering(self.gpu_works)
     }
 
     fn clipboard_read(&mut self, window: WindowId) -> Option<ClipboardRead> {
@@ -632,22 +633,22 @@ mod tests {
     use bennu_preview::preview::VideoPreviewPlayback;
 
     #[test]
-    fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
+    fn the_gpu_paints_videos_right_away_and_the_rest_as_chosen_in_the_settings() {
         let executor = tokio::runtime::Runtime::new().expect("build runtime");
-        let mut shell = PortalShell::new(crate::test_daemon(), executor, 1.0, Rendering::Gpu);
+        let mut shell = PortalShell::new(crate::test_daemon(), executor, 1.0, true);
         let (picker, preview) = (window::Id::unique(), window::Id::unique());
         shell.windows.ids.insert(picker, 1);
         shell.daemon.preview.engine.owner_window = Some(picker);
         shell.daemon.preview.engine.preview_window = Some(preview);
-        assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Cpu);
+        assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Auto);
 
         let playback = VideoPreviewPlayback::ready("/videos/clip.mp4".into(), None, false);
         shell.daemon.preview.engine.video_preview = Some(playback);
         assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Gpu);
-        assert_eq!(shell.rendering(1), Rendering::Cpu);
+        assert_eq!(shell.rendering(1), Rendering::Auto);
 
         shell.daemon.preview.engine.video_preview = None;
-        shell.daemon.look.gpu_acceleration = true;
+        shell.daemon.look.gpu_use = GpuUse::Always;
         for window in [preview::PREVIEW_WINDOW, 1] {
             assert_eq!(shell.rendering(window), Rendering::Gpu);
         }

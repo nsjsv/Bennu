@@ -89,9 +89,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("When off, only links show the hand", "关掉时只有链接显示手形"),
     ("Graphics", "显卡"),
     ("GPU acceleration", "显卡加速"),
+    ("Smart", "智能"),
+    ("Always", "总是开"),
     (
-        "Smoother on high-resolution screens, uses more memory",
-        "高分屏更流畅，多占一些内存",
+        "Smart: only while a lot is moving",
+        "智能：大片画面在动时才用",
     ),
     (
         "No graphics card here can draw the interface",

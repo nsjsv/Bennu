@@ -9,8 +9,8 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use tondo::{
-    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, InputEvent, Resize, Screen,
-    Size, WindowAction, WindowId, WindowState,
+    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, InputEvent, Rendering, Resize,
+    Screen, Size, WindowAction, WindowId, WindowState,
 };
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -25,6 +25,7 @@ use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::scale::Scaling;
 use super::window::Client;
 use crate::decoration::{Decorated, Decoration, Edge, Look, Zone, RESIZE_REACH};
+use crate::motion::{self, Motion};
 use crate::wakeup::Armed;
 
 /// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
@@ -57,6 +58,9 @@ pub(crate) struct Toplevel {
     retry: Option<RegistrationToken>,
     /// 换过大小：过一会儿丢掉旧大小的缓冲区。
     tidying: Option<RegistrationToken>,
+    /// 智能模式：大片在动得多不多，和换回 CPU 的定时。
+    motion: Motion,
+    calming: Option<RegistrationToken>,
     /// 按应用要求定好的唤醒时刻。
     pub(crate) wakeup: Armed,
     /// 定时器到点了、弹出面刚配置好：下一次有机会就画一帧，不管应用说要不要。
@@ -131,6 +135,8 @@ impl Toplevel {
             frame_on: None,
             retry: None,
             tidying: None,
+            motion: Motion::default(),
+            calming: None,
             wakeup: None,
             woken: false,
             resized: false,
@@ -240,6 +246,7 @@ impl Toplevel {
             .into_iter()
             .chain(self.retry)
             .chain(self.tidying)
+            .chain(self.calming)
     }
 
     /// 窗口底现在真画成哪种。
@@ -457,6 +464,7 @@ impl Client {
         };
         self.app
             .paint(top.id, frame, top.output.canvas(), &mut damage);
+        self.watch_motion(index, started, &damage);
         self.sync_popups(index);
         // 这一帧画的时候换了配色（换主题时的渐变）：外框是照画之前的画的，再来一帧跟上。
         if self.windows[index].frame_style != self.app.frame_style() {
@@ -489,8 +497,9 @@ impl Client {
     /// 应用要的画法和窗口现在用的不一样（开始、结束用显卡，显卡用不了了）：窗口和它的弹出面都换上新的画布，
     /// 应用看到新画布会整面画。
     fn sync_rendering(&mut self, index: usize) {
-        let wanted = self.gpu.wanted(&*self.app, self.windows[index].id);
-        if self.windows[index].output.uses(wanted.as_ref()) {
+        let top = &mut self.windows[index];
+        let wanted = self.gpu.wanted(&*self.app, top.id, &mut top.motion);
+        if top.output.uses(wanted.as_ref()) {
             return;
         }
         let surface = self.windows[index].surface().clone();
@@ -501,6 +510,31 @@ impl Client {
         top.output.resize(bounds.width as u32, bounds.height as u32);
         self.switch_popups(index);
         self.gpu.release_unused();
+    }
+
+    /// 智能模式：记下在 `now` 画的这一帧变了 `damage`；用上显卡了就定时去看停没停下来。
+    fn watch_motion(&mut self, index: usize, now: Instant, damage: &Damage) {
+        let top = &mut self.windows[index];
+        if self.gpu.rendering(&*self.app, top.id) != Rendering::Auto {
+            return;
+        }
+        top.motion.drawn(now, damage);
+        let Some(calm) = top.motion.calm_at().filter(|_| top.calming.is_none()) else {
+            return;
+        };
+        let window = top.id;
+        top.calming = Some(motion::watch(&self.loop_handle, calm, move |client| {
+            let index = client.index_of(window)?;
+            let motion = &mut client.windows[index].motion;
+            if motion.wants_gpu(Instant::now()) {
+                return motion.calm_at();
+            }
+            client.windows[index].calming = None;
+            // 不等帧回调：窗口看不见时它一直不来，显卡就一直占着。
+            client.draw(index);
+            client.gpu.release_unused();
+            None
+        }));
     }
 
     /// 在 `surface` 上用 `wanted`（`None` 是 CPU）画的画布。显卡交不了画面时退回 CPU。

@@ -160,7 +160,7 @@ fn main() -> std::process::ExitCode {
             let _state_database =
                 bennu_state::StateDatabase::open(config::default_state_database_path());
             let rendering = startup_rendering::choose_startup_rendering();
-            return match portal_backend::run(rendering.backend.gpu_if_usable()) {
+            return match portal_backend::run(rendering.backend.gpu_works()) {
                 Ok(()) => std::process::ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("bennu: file chooser service failed: {error}");

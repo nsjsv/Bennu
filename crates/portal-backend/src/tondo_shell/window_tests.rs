@@ -9,7 +9,7 @@ use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
     PointerButton, ScrollDelta, Size,
 };
-use tondo_ui::{Rendering, Runtime, WindowId};
+use tondo_ui::{Runtime, WindowId};
 
 use super::PortalShell;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
@@ -92,7 +92,7 @@ impl Picker {
         // 窗口一开就要监视文件夹，那是 tokio 的活。
         let tasks = executor.handle().clone();
         let _entered = tasks.enter();
-        let mut shell = PortalShell::new(daemon, executor, 1.0, Rendering::Cpu);
+        let mut shell = PortalShell::new(daemon, executor, 1.0, false);
         shell.windows.follow(&shell.daemon);
         let mut runtime = Runtime::new(shell);
         runtime.set_waker(Arc::new(|| {}));

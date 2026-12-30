@@ -1,3 +1,5 @@
+use bennu_tondo::GpuUse;
+
 use crate::task::Task;
 
 use super::FileBrowser;
@@ -13,14 +15,13 @@ impl FileBrowser {
 
     /// 没放视频的窗口用什么画。
     pub(crate) fn interface_rendering(&self) -> tondo_ui::Rendering {
-        match self.user_config.gpu_acceleration {
-            true => self.startup_rendering_backend().gpu_if_usable(),
-            false => tondo_ui::Rendering::Cpu,
-        }
+        self.user_config
+            .gpu_use
+            .rendering(self.startup_rendering_backend().gpu_works())
     }
 
-    pub(super) fn toggle_gpu_acceleration(&mut self) -> Task<Message> {
-        self.user_config.gpu_acceleration = !self.user_config.gpu_acceleration;
+    pub(super) fn select_gpu_use(&mut self, gpu_use: GpuUse) -> Task<Message> {
+        self.user_config.gpu_use = gpu_use;
         self.persist_user_preferences_command()
     }
 

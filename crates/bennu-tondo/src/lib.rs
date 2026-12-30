@@ -4,6 +4,7 @@
 mod decoded_pictures;
 pub mod entry_looks;
 pub mod entry_parts;
+pub mod gpu_use;
 pub mod launch_errors;
 pub mod launch_tokens;
 pub mod pictures;
@@ -15,6 +16,7 @@ pub mod theme;
 pub mod thumbnails;
 pub mod verification_icons;
 
+pub use gpu_use::GpuUse;
 pub use pictures::Pictures;
 pub use thumbnails::Thumbnails;
 pub use verification_icons::VerificationIcons;

@@ -17,6 +17,7 @@ use bennu_theme::{
     ThemeMode, UiColorRoles,
 };
 use bennu_tondo::theme::clickable_pointer;
+use bennu_tondo::GpuUse;
 use serde::{Deserialize, Serialize};
 use tondo_ui::PointerShape;
 
@@ -27,7 +28,7 @@ pub(crate) struct StoredAppearance {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
-    pub(crate) gpu_acceleration: bool,
+    pub(crate) gpu_use: GpuUse,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) hand_pointer_on_controls: bool,
@@ -42,7 +43,7 @@ pub(crate) struct PickerLook {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
-    pub(crate) gpu_acceleration: bool,
+    pub(crate) gpu_use: GpuUse,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) clickable_pointer: PointerShape,
@@ -63,7 +64,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: appearance.sidebar_style,
             window_transparency: appearance.window_transparency,
             corner_roundness: appearance.corner_roundness,
-            gpu_acceleration: appearance.gpu_acceleration,
+            gpu_use: appearance.gpu_use,
             window_controls: appearance.window_controls,
             file_icon_style: appearance.file_icon_style,
             clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
@@ -74,7 +75,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: SidebarStyle::default(),
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
-            gpu_acceleration: false,
+            gpu_use: GpuUse::default(),
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             clickable_pointer: clickable_pointer(false),
@@ -116,6 +117,8 @@ struct AppearanceSettings {
     corner_roundness: u8,
     #[serde(default)]
     gpu_acceleration: bool,
+    #[serde(default)]
+    gpu_use: Option<String>,
     #[serde(default = "default_window_controls")]
     window_controls: Vec<StoredWindowControl>,
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
@@ -143,6 +146,7 @@ impl Default for AppearanceSettings {
             window_transparency: default_window_transparency(),
             corner_roundness: default_corner_roundness(),
             gpu_acceleration: false,
+            gpu_use: None,
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
             file_icon_style: None,
@@ -235,7 +239,8 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
             .and_then(FileIconStyle::from_config_value)
             .unwrap_or_default(),
         hand_pointer_on_controls: stored.hand_pointer_on_controls.unwrap_or_default(),
-        gpu_acceleration: stored.gpu_acceleration,
+        gpu_use: GpuUse::from_stored(stored.gpu_use.as_deref(), stored.gpu_acceleration)
+            .unwrap_or_default(),
     })
 }
 
@@ -361,7 +366,7 @@ mod tests {
             sidebar_style: SidebarStyle::Embedded,
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
-            gpu_acceleration: false,
+            gpu_use: GpuUse::default(),
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             hand_pointer_on_controls: false,
@@ -447,10 +452,10 @@ mod tests {
         assert_eq!(appearance.sidebar_style, SidebarStyle::Floating);
         assert_eq!(appearance.window_transparency.percent(), 7);
         assert_eq!(appearance.corner_roundness.percent(), 0);
-        assert!(appearance.gpu_acceleration);
+        assert_eq!(appearance.gpu_use, GpuUse::Always);
 
         write(
-            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass","window_transparency":90}"#,
+            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass","window_transparency":90,"gpu_acceleration":true,"gpu_use":"off"}"#,
         );
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Embedded);
@@ -459,6 +464,7 @@ mod tests {
             WindowTransparency::default()
         );
         assert_eq!(appearance.color_scheme, ColorSchemePreset::Nord);
+        assert_eq!(appearance.gpu_use, GpuUse::Off);
     }
 
     #[test]

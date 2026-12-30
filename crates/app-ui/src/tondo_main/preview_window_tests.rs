@@ -203,8 +203,9 @@ fn the_window_showing_a_playing_video_keeps_the_screen_awake() {
 }
 
 #[test]
-fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
+fn the_gpu_paints_videos_right_away_and_the_rest_as_chosen_in_the_settings() {
     use crate::startup_rendering::StartupRenderingBackend;
+    use bennu_tondo::GpuUse;
     use tondo_ui::{App, Rendering};
     let mut shell = shell();
     shell
@@ -217,20 +218,30 @@ fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
     };
     assert_eq!(
         painted_by(&shell),
-        [Rendering::Cpu, Rendering::Cpu],
-        "没有视频不碰显卡"
+        [Rendering::Auto, Rendering::Cpu],
+        "默认是智能"
     );
     let playback = VideoPreviewPlayback::ready("/videos/clip.mp4".into(), None, false);
     shell.browser.preview_engine.video_preview = Some(playback);
     assert_eq!(painted_by(&shell), [Rendering::Gpu, Rendering::Cpu]);
     opened(&mut shell);
-    assert_eq!(painted_by(&shell), [Rendering::Cpu, Rendering::Gpu]);
+    assert_eq!(painted_by(&shell), [Rendering::Auto, Rendering::Gpu]);
+    drop(shell.browser.update(Message::GpuUseSelected(GpuUse::Off)));
+    assert_eq!(
+        painted_by(&shell),
+        [Rendering::Cpu, Rendering::Gpu],
+        "关了视频照样用显卡"
+    );
     shell.browser.preview_engine.video_preview = None;
-    drop(shell.browser.update(Message::GpuAccelerationToggled));
+    drop(
+        shell
+            .browser
+            .update(Message::GpuUseSelected(GpuUse::Always)),
+    );
     assert_eq!(
         painted_by(&shell),
         [Rendering::Gpu, Rendering::Gpu],
-        "开了显卡加速，马上换"
+        "马上换"
     );
     shell
         .browser

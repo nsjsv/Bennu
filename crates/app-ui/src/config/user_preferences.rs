@@ -37,6 +37,7 @@ use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode};
+use bennu_tondo::GpuUse;
 
 use list_view_storage::{list_view_preferences_from_stored, stored_list_view_columns};
 use window_control_storage::{stored_window_controls, window_controls_from_stored};
@@ -99,7 +100,7 @@ pub(crate) struct UserPreferences {
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) hand_pointer_on_controls: bool,
-    pub(crate) gpu_acceleration: bool,
+    pub(crate) gpu_use: GpuUse,
     pub(crate) updates: super::UpdatePreferences,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) context_menus: ContextMenuPreferences,
@@ -177,7 +178,7 @@ impl UserPreferences {
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
             hand_pointer_on_controls: config.hand_pointer_on_controls,
-            gpu_acceleration: config.gpu_acceleration,
+            gpu_use: config.gpu_use,
             updates: config.updates.clone(),
             file_icon_style: config.file_icon_style,
             context_menus: config.context_menus.clone(),
@@ -254,7 +255,7 @@ impl UserPreferences {
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
         config.hand_pointer_on_controls = self.hand_pointer_on_controls;
-        config.gpu_acceleration = self.gpu_acceleration;
+        config.gpu_use = self.gpu_use;
         config.updates = self.updates.clone();
         config.file_icon_style = self.file_icon_style;
         config.context_menus = self.context_menus.clone();
@@ -375,7 +376,7 @@ impl UserPreferences {
         stored.theme_mode = self.theme_mode.config_value().to_owned();
         stored.color_scheme = self.color_scheme.config_value().to_owned();
         stored.hand_pointer_on_controls = Some(self.hand_pointer_on_controls);
-        stored.gpu_acceleration = self.gpu_acceleration;
+        stored.gpu_use = Some(self.gpu_use.config_value().to_owned());
         stored.updates = self.updates.clone();
         stored.file_icon_style = Some(self.file_icon_style.config_value().to_owned());
         stored.context_menu_layouts = Some(stored_context_menu_layouts(&self.context_menus));
@@ -649,7 +650,11 @@ impl UserPreferences {
             hand_pointer_on_controls: stored
                 .hand_pointer_on_controls
                 .unwrap_or(default_preferences.hand_pointer_on_controls),
-            gpu_acceleration: stored.gpu_acceleration,
+            gpu_use: unrecognized.value_or_default(
+                "gpu_use",
+                GpuUse::from_stored(stored.gpu_use.as_deref(), stored.gpu_acceleration),
+                default_preferences.gpu_use,
+            ),
             updates: stored.updates.clone(),
             // None = 旧版本数据，用默认的彩色图标。
             file_icon_style: match stored.file_icon_style.as_deref() {

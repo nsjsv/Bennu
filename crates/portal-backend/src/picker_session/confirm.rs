@@ -59,17 +59,76 @@ pub(super) enum SaveHoldReason {
     Impossible(String),
 }
 
+/// 交出去之前要看盘的：断着的网络盘不答，在界面线程上看，这个和别的程序的选择窗都定住了，连取消都按不了。
+#[derive(Debug, Clone)]
+pub(crate) enum UncheckedAnswer {
+    /// 选文件夹时什么都没选。还没读出来的可能根本不存在。
+    Folder(PathBuf),
+    Save(SaveTargets),
+}
+
+/// 点「保存」那一刻要存到哪。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SaveTargets {
+    /// 名字框里写的地方，还没补扩展名。
+    typed: Option<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum CheckedAnswer {
+    Folder {
+        folder: PathBuf,
+        exists: bool,
+    },
+    Save {
+        asked: SaveTargets,
+        found: FoundThere,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum FoundThere {
+    /// 名字框里写的是已有的文件夹。
+    TypedFolder(PathBuf),
+    /// 要存的里面哪些已经有了；存不进去的话是为什么。
+    Files(Result<Vec<PathBuf>, String>),
+}
+
+pub(crate) async fn check_answer(unchecked: UncheckedAnswer) -> CheckedAnswer {
+    match unchecked {
+        UncheckedAnswer::Folder(folder) => CheckedAnswer::Folder {
+            exists: is_folder(&folder).await,
+            folder,
+        },
+        UncheckedAnswer::Save(asked) => {
+            let found = match &asked.typed {
+                Some(typed) if is_folder(typed).await => FoundThere::TypedFolder(typed.clone()),
+                Some(_) | None => FoundThere::Files(already_there(&asked.files).await),
+            };
+            CheckedAnswer::Save { asked, found }
+        }
+    }
+}
+
+async fn is_folder(path: &Path) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|metadata| metadata.is_dir())
+}
+
 /// 里面哪些已经有了；有一个存不进去（没有那个文件夹、名字太长、进不去）就说为什么：交出去的话只有别的程序知道写不成。
-fn already_there(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+async fn already_there(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut taken = Vec::new();
     for target in targets {
-        match std::fs::metadata(target) {
+        match tokio::fs::metadata(target).await {
             Ok(_) => taken.push(target.clone()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if let Some(folder) = target.parent().filter(|folder| !folder.is_dir()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match target.parent() {
+                Some(folder) if !is_folder(folder).await => {
                     return Err(tr!("There is no folder “%1”", folder.display()));
                 }
-            }
+                Some(_) | None => {}
+            },
             Err(error) => return Err(tr!("Cannot save here: %1", error)),
         }
     }
@@ -98,14 +157,14 @@ impl PickerSession {
         }
         match &self.kind {
             PickerKind::OpenFile { directory, .. } => {
-                let mut paths = self.selected_paths();
-                if paths.is_empty() && *directory {
-                    // 还没读出来的可能根本不存在。
-                    let folder = self.folder_itself().filter(|folder| folder.is_dir());
-                    paths.extend(folder.map(Path::to_path_buf));
-                }
+                let paths = self.selected_paths();
                 if paths.is_empty() {
-                    return SessionEffect::None;
+                    return match self.folder_itself().filter(|_| *directory) {
+                        Some(folder) => SessionEffect::CheckAnswer(UncheckedAnswer::Folder(
+                            folder.to_path_buf(),
+                        )),
+                        None => SessionEffect::None,
+                    };
                 }
                 // 格式不合调用方规则的先转换，转完再交回（见 conversion 子模块）。
                 if let Some(conversion) = self.begin_conversion(&paths) {
@@ -114,24 +173,60 @@ impl PickerSession {
                 self.reply_confirmed(paths)
             }
             PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => {
-                // 名字是已有的文件夹：进去、名字框清空，不是要覆盖它。
-                if let Some(folder) = self.typed_target().filter(|typed| typed.is_dir()) {
-                    self.name_input.clear();
-                    return self.begin_navigation(PickerLocation::Directory(folder));
-                }
+                let asked = self.asked_targets();
                 // 没地方存（回收站、空名字）：按钮已经禁用，这里拦住名字框里的回车。
-                let targets = self.save_targets();
-                if targets.is_empty() {
+                if asked.typed.is_none() && asked.files.is_empty() {
                     return SessionEffect::None;
                 }
-                let reason = match already_there(&targets) {
-                    Ok(taken) if taken.is_empty() => return self.reply_confirmed(targets),
+                SessionEffect::CheckAnswer(UncheckedAnswer::Save(asked))
+            }
+        }
+    }
+
+    /// 等的时候改了名字、换了文件夹、又选了别的，就不是现在要交的了，回信不算。
+    pub(super) fn accept_checked_answer(&mut self, checked: CheckedAnswer) -> SessionEffect {
+        match checked {
+            CheckedAnswer::Folder { folder, exists } => {
+                let still_asked = self.selected_paths().is_empty()
+                    && self.folder_itself() == Some(folder.as_path());
+                match exists && still_asked {
+                    true => self.reply_confirmed(vec![folder]),
+                    false => SessionEffect::None,
+                }
+            }
+            CheckedAnswer::Save { asked, .. } if asked != self.asked_targets() => {
+                SessionEffect::None
+            }
+            // 进去、名字框清空，不是要覆盖它。
+            CheckedAnswer::Save {
+                found: FoundThere::TypedFolder(folder),
+                ..
+            } => {
+                self.name_input.clear();
+                self.begin_navigation(PickerLocation::Directory(folder))
+            }
+            CheckedAnswer::Save {
+                asked: SaveTargets { files: targets, .. },
+                found: FoundThere::Files(found),
+            } => {
+                let reason = match found {
+                    Ok(taken) if taken.is_empty() && !targets.is_empty() => {
+                        return self.reply_confirmed(targets)
+                    }
+                    Ok(taken) if taken.is_empty() => return SessionEffect::None,
                     Ok(taken) => SaveHoldReason::Overwrites(taken),
                     Err(problem) => SaveHoldReason::Impossible(problem),
                 };
                 self.save_hold = Some(SaveHold { targets, reason });
                 SessionEffect::None
             }
+        }
+    }
+
+    fn asked_targets(&self) -> SaveTargets {
+        SaveTargets {
+            typed: self.typed_target(),
+            files: self.save_targets(),
         }
     }
 

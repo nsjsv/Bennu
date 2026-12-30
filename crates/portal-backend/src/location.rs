@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use file_core::FileKind;
 use serde::{Deserialize, Serialize};
 
 use crate::picker_session::conversion::{ImageSize, PhotoLocation};
@@ -50,11 +51,10 @@ impl PortalMemory {
         toml::from_str(text).unwrap_or_default()
     }
 
-    /// 起始目录候选：只在绝对路径且真实存在时有效。
     pub(crate) fn remembered_directory(&self) -> Option<&Path> {
         self.last_directory
             .as_deref()
-            .filter(|dir| dir.is_absolute() && dir.is_dir())
+            .filter(|dir| dir.is_absolute())
     }
 
     /// 存储的视图模式原始值（语义映射在 PickerViewMode::from_storage_value）。
@@ -96,23 +96,25 @@ impl PortalMemory {
 }
 
 /// 起始目录优先级：调用方 `current_folder` > 上次记忆 > 主目录。
-/// 各级候选必须存在且是目录，否则顺延下一级。记忆值由调用方注入，
-/// 避免逻辑分支依赖真实 HOME 的文件状态。
-pub(crate) fn resolve_start_directory(
+/// 各级候选必须存在且是目录，否则顺延下一级；在断着的网络盘上、到时间不答的也顺延，不然选过一次网络盘里的文件，
+/// 断网以后哪个程序都打不开选择窗。记忆值由调用方注入，避免逻辑分支依赖真实 HOME 的文件状态。
+pub(crate) async fn resolve_start_directory(
     current_folder: Option<&Path>,
     remembered_directory: Option<&Path>,
 ) -> PathBuf {
-    if let Some(folder) = current_folder {
-        if folder.is_dir() {
+    for folder in [current_folder, remembered_directory].into_iter().flatten() {
+        if kind_in_time(folder).await == Some(FileKind::Directory) {
             return folder.to_path_buf();
         }
     }
-    if let Some(remembered) = remembered_directory {
-        if remembered.is_dir() {
-            return remembered.to_path_buf();
-        }
-    }
     file_core::app_dirs::home_dir()
+}
+
+/// 是文件还是文件夹（链接看它指向的）；没有、看不了、盘到时间不答的是 `None`。
+pub(crate) async fn kind_in_time(path: &Path) -> Option<FileKind> {
+    let looking = tokio::fs::metadata(path);
+    let metadata = tokio::time::timeout(desktop_linux::DISK_ANSWERS_WITHIN, looking).await;
+    Some(FileKind::of(metadata.ok()?.ok()?.file_type()))
 }
 
 /// 读取记忆；文件缺失、损坏视为无记忆。目录有效性由 `remembered_directory`
@@ -151,41 +153,42 @@ mod tests {
     // 行为通过 resolve_start_directory 的降级链验证（临时 HOME 不可移植
     // 的部分留给手动验收）。
 
-    #[test]
-    fn resolve_prefers_existing_caller_folder() {
+    #[tokio::test]
+    async fn resolve_prefers_existing_caller_folder() {
         let existing = tempfile::tempdir().unwrap();
         let remembered = tempfile::tempdir().unwrap();
         assert_eq!(
-            resolve_start_directory(Some(existing.path()), Some(remembered.path())),
+            resolve_start_directory(Some(existing.path()), Some(remembered.path())).await,
             existing.path()
         );
     }
 
-    #[test]
-    fn resolve_prefers_remembered_when_caller_folder_missing() {
+    #[tokio::test]
+    async fn resolve_prefers_remembered_when_caller_folder_missing() {
         let remembered = tempfile::tempdir().unwrap();
         assert_eq!(
             resolve_start_directory(
                 Some(Path::new("/nonexistent-picker-folder")),
                 Some(remembered.path())
-            ),
+            )
+            .await,
             remembered.path()
         );
     }
 
-    #[test]
-    fn resolve_skips_missing_remembered_directory() {
+    #[tokio::test]
+    async fn resolve_skips_missing_remembered_directory() {
         // 记忆路径无效时跳过该级，落到主目录。
         assert_eq!(
-            resolve_start_directory(None, Some(Path::new("/nonexistent-picker-memory"))),
+            resolve_start_directory(None, Some(Path::new("/nonexistent-picker-memory"))).await,
             file_core::app_dirs::home_dir()
         );
     }
 
-    #[test]
-    fn resolve_final_fallback_is_home() {
+    #[tokio::test]
+    async fn resolve_final_fallback_is_home() {
         assert_eq!(
-            resolve_start_directory(None, None),
+            resolve_start_directory(None, None).await,
             file_core::app_dirs::home_dir()
         );
     }

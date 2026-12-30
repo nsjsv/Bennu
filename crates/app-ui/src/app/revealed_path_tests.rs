@@ -290,7 +290,8 @@ async fn a_hidden_entry_someone_asks_for_is_listed_whatever_the_way() {
             *browser.tab_mut() = session.panes[0].tabs[0].to_browser_tab();
         }),
         (".bashrc", "a search result", |browser, path| {
-            drop(browser.open_search_containing_directory(path));
+            let folder = path.parent().unwrap().to_path_buf();
+            drop(browser.show_in_folder(folder, path));
         }),
         (".bashrc", "typed into the super box", |browser, path| {
             drop(browser.open_super_box());

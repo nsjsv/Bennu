@@ -11,11 +11,11 @@ use file_search::{
 use tempfile::tempdir;
 
 use super::FileBrowser;
-use crate::app::task_driving_tests::plan_now;
+use crate::app::task_driving_tests::{look_now, plan_now};
 use crate::config;
 use crate::model::{
     BrowserLocation, BrowserViewMode, DestructiveActionConfirmation, HistoryEntry,
-    IndexedSearchOutcome, ListColumnKind,
+    IndexedSearchOutcome, ListColumnKind, NavigationMode,
 };
 use crate::shortcuts::ShortcutAction;
 use file_operations::QueuedFileOperation;
@@ -178,7 +178,8 @@ fn opening_a_missing_result_reports_it_and_removes_it() {
     let mut fixture = searched_folder();
     std::fs::remove_file(&fixture.first).unwrap();
 
-    drop(fixture.browser.activate_path(fixture.first.clone()));
+    let opening = fixture.browser.activate_path(fixture.first.clone());
+    look_now(&mut fixture.browser, opening);
 
     assert!(fixture.browser.active_search().is_some());
     assert!(fixture
@@ -190,12 +191,33 @@ fn opening_a_missing_result_reports_it_and_removes_it() {
     assert!(fixture.browser.global_error_notification.is_some());
 }
 
+/// 看它的时候又去了别处：迟来的回信不把人拉回来。
+#[test]
+fn a_result_looked_at_after_leaving_the_search_is_not_opened() {
+    let mut fixture = searched_folder();
+    let elsewhere = fixture.root.clone();
+    let opening = fixture.browser.activate_path(fixture.folder.clone());
+    drop(
+        fixture
+            .browser
+            .navigate_to(elsewhere.clone(), NavigationMode::RecordHistory),
+    );
+
+    look_now(&mut fixture.browser, opening);
+
+    assert_eq!(
+        fixture.browser.tab().current_directory(),
+        Some(elsewhere.as_path())
+    );
+}
+
 #[test]
 fn opening_a_result_folder_records_the_search_and_back_searches_again() {
     let mut fixture = searched_folder();
     let session = fixture.browser.active_search().unwrap().session_id();
 
-    drop(fixture.browser.activate_path(fixture.folder.clone()));
+    let opening = fixture.browser.activate_path(fixture.folder.clone());
+    look_now(&mut fixture.browser, opening);
     assert_eq!(
         fixture.browser.tab().current_directory(),
         Some(fixture.folder.as_path())

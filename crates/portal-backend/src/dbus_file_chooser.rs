@@ -10,6 +10,7 @@ use zbus::fdo;
 use zbus::object_server::{ObjectServer, SignalEmitter};
 use zbus::zvariant::{ObjectPath, Value};
 
+use crate::location::{self, PortalMemory};
 use crate::picker_request::{FilePattern, FilterRule, PickerKind, PickerRequestSpec};
 
 /// UI 侧回传的选择结果载荷：choices 与激活过滤规则跟 paths 一起回信，
@@ -33,6 +34,9 @@ pub(crate) struct PickerInvocation {
     /// 请求的对象路径，同时充当窗口的唯一标识。
     pub(crate) request_path: String,
     pub(crate) spec: PickerRequestSpec,
+    pub(crate) memory: PortalMemory,
+    /// 从哪个文件夹看起。交给窗口之前就定好：要看盘，断着的网络盘不答，所有选择窗在同一个界面线程上。
+    pub(crate) start: std::path::PathBuf,
     /// 调用方的窗口（`parent_window`）：选择窗挂在它下面；没给、认不出就是独立窗口。
     pub(crate) parent: Option<Parent>,
     pub(crate) reply: oneshot::Sender<PickerResolution>,
@@ -40,7 +44,7 @@ pub(crate) struct PickerInvocation {
 
 /// D-Bus 事件到 UI 的通道消息。
 pub(crate) enum BridgeEvent {
-    Invocation(PickerInvocation),
+    Invocation(Box<PickerInvocation>),
     /// 别的程序不要了（它自己关了、取消了）：这个请求的窗口跟着关。
     Withdrawn {
         request_path: String,
@@ -119,15 +123,24 @@ impl FileChooserInterface {
         server: &ObjectServer,
     ) -> fdo::Result<(u32, HashMap<String, Value<'_>>)> {
         let (reply_sender, reply_receiver) = oneshot::channel();
+        let spec = PickerRequestSpec::from_options(kind_seed, title, options);
+        let memory = location::load_portal_memory();
+        let start = location::resolve_start_directory(
+            spec.start_folder.as_deref(),
+            memory.remembered_directory(),
+        )
+        .await;
         let invocation = PickerInvocation {
             request_path: handle.to_string(),
-            spec: PickerRequestSpec::from_options(kind_seed, title, options),
+            spec,
+            memory,
+            start,
             parent: parent_window_of(parent_window),
             reply: reply_sender,
         };
 
         // 先交给窗口再放请求对象：收回的那一声总在开窗之后到。
-        send_to_window(&self.bridge, BridgeEvent::Invocation(invocation)).await?;
+        send_to_window(&self.bridge, BridgeEvent::Invocation(Box::new(invocation))).await?;
         let request = PickerRequestObject {
             request_path: handle.to_string(),
             bridge: self.bridge.clone(),

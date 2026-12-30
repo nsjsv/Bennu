@@ -196,14 +196,14 @@ fn receiver_failure_text_names_the_port_in_both_languages() {
     );
 }
 
-#[test]
-fn qr_items_classify_directories_and_files() {
+#[tokio::test]
+async fn qr_items_classify_directories_and_files() {
     let mut dir = std::env::temp_dir();
     dir.push(format!("bennu-transfer-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("note.txt");
     std::fs::write(&file, b"hello").unwrap();
-    let items = qr_items_from_paths(vec![dir.clone(), file]);
+    let items = qr_items_from_paths(vec![dir.clone(), file]).await;
     assert!(matches!(items[0].source, QrSource::Dir(_)));
     assert!(matches!(items[1].source, QrSource::File(_)));
     assert_eq!(items[1].display_name, "note.txt");

@@ -360,6 +360,26 @@ impl BrowserTab {
             .retain(|entry| !entry.lies_in(unavailable_directory));
     }
 
+    /// 看着的文件夹没了，改看 `landing`；它的条目等着读。
+    pub(crate) fn leave_unavailable_directory(
+        &mut self,
+        unavailable_directory: &Path,
+        landing: PathBuf,
+        view_mode: BrowserViewMode,
+    ) {
+        self.forget_history_into(unavailable_directory, &landing);
+        self.location = BrowserLocation::Directory(landing);
+        self.choose_view_mode(view_mode);
+        self.invalidate_cached_directory_tree();
+        self.directory_collection_phase = DirectoryCollectionPhase::Discovering;
+    }
+
+    /// 看着的是 `directory` 或者它里面的文件夹。
+    pub(crate) fn lies_in(&self, directory: &Path) -> bool {
+        self.current_directory()
+            .is_some_and(|current| current.starts_with(directory))
+    }
+
     /// 离开当前位置时记进历史的一站；回收站不进历史。
     pub(crate) fn history_entry(&self) -> Option<HistoryEntry> {
         match &self.location {

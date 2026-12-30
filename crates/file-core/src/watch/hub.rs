@@ -5,6 +5,7 @@
 //! 线程）；inotify 实例每个用户默认只有 128 个，开几个窗口、展开一棵树就用完，只能退回轮询。
 
 use std::collections::HashMap;
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +13,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rustix::fs::Access;
+use rustix::io::Errno;
 use tokio::sync::mpsc;
 
 use super::above::{Above, Levels};
@@ -91,6 +94,7 @@ pub(super) fn subscribe(
         .as_ref()
         .map_err(|error| notify::Error::generic(error))?;
     let id = hub.next_id.fetch_add(1, Ordering::Relaxed);
+    answers(directory).map_err(notify::Error::io)?;
     // 先听上级再认目录：认完以后上级才让人换掉的，会要求重新登记。
     let above = hub
         .above
@@ -134,6 +138,16 @@ pub(super) fn subscribe(
         id,
         _above: above,
     })
+}
+
+/// 先不拿锁碰一下路径，等盘答了再去登记：登记时拿着全进程共用的锁，盘断着就一直拿着，别的文件夹都不刷新、撤不掉。登记要问的
+/// （在不在、让不让读）和这里问的一样，刚答过的内核记着几秒，不会再等。
+pub(super) fn answers(path: &Path) -> io::Result<()> {
+    match rustix::fs::access(path, Access::READ_OK) {
+        // 不让读的登记时自己报。
+        Ok(()) | Err(Errno::ACCESS) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 impl Drop for Registration {

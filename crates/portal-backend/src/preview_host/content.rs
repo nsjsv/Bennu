@@ -75,7 +75,7 @@ fn open_in_picker(daemon: &mut PickerDaemon, path: PathBuf, kind: FileKind) -> T
         close,
         Task::done(Message::Session(
             window,
-            SessionMessage::PreviewEntryOpened { path, kind },
+            SessionMessage::OpenedByPath { path, kind },
         )),
     ])
 }

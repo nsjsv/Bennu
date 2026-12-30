@@ -88,10 +88,10 @@ fn watch_plan(paths: &[PathBuf]) -> BTreeMap<PathBuf, Interest> {
 
 /// 等到任何一个位置有相关变化。监视器都停了时返回 false。
 async fn wait_for_change(paths: &[PathBuf]) -> bool {
-    let plan = watch_plan(paths).into_iter();
-    let mut watchers: Vec<_> = plan
-        .map(|(watched, interest)| (watch_directory(&watched, RELOAD_DEBOUNCE), interest))
-        .collect();
+    let mut watchers = Vec::new();
+    for (watched, interest) in watch_plan(paths) {
+        watchers.push((watch_directory(&watched, RELOAD_DEBOUNCE).await, interest));
+    }
     let waits = watchers
         .iter_mut()
         .map(|(watcher, interest)| next_relevant_change(watcher, interest).boxed())

@@ -154,7 +154,7 @@ fn trash_navigation_scans_and_openfile_confirms_payload_path() {
     assert_eq!(session.rows().len(), 1);
 
     session.update(session.entry_click(0, false, false));
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(
         matches!(effect, SessionEffect::Confirmed(paths) if paths == vec![PathBuf::from(
             "/home/user/.local/share/Trash/files/old.txt"
@@ -181,7 +181,7 @@ fn savefile_cannot_confirm_in_trash_view() {
 
     assert!(!session.can_confirm());
     // 回车（输入框 on_submit）也不得消费 reply。
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(matches!(effect, SessionEffect::None));
     assert!(receiver.try_recv().is_err());
 }

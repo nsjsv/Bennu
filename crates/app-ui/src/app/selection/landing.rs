@@ -105,7 +105,7 @@ pub(super) async fn plan_landing(
     let (mode, sources) = match operation {
         PendingOperation::Copy(sources) => (TransferConflictMode::Copy, sources),
         PendingOperation::Move(sources) => (TransferConflictMode::Move, sources),
-        PendingOperation::Link(sources) => return folder.links_to(&sources.paths),
+        PendingOperation::Link(sources) => return folder.links_to(&sources.paths).await,
     };
     let access = TransferAccess {
         sources: sources.access,
@@ -117,7 +117,7 @@ pub(super) async fn plan_landing(
         FileAccess::Administrator => (Vec::new(), sources.paths.prepared().iter().collect()),
     };
     let transfers = match mode {
-        TransferConflictMode::Copy => folder.copies_of(files),
+        TransferConflictMode::Copy => folder.copies_of(files).await,
         TransferConflictMode::Move => folder.moves_of(files),
     };
     let transfers = if transfers.is_empty() {
@@ -157,11 +157,11 @@ impl LandingNames {
     }
 
     /// 复制进来的；原来就在这里的是再来一份副本，不和自己撞名。
-    fn copies_of(&self, sources: Vec<&PathBuf>) -> Vec<QueuedTransfer> {
+    async fn copies_of(&self, sources: Vec<&PathBuf>) -> Vec<QueuedTransfer> {
         let mut transfers = transfers_into_directory(&self.directory, sources);
         for transfer in &mut transfers {
             if transfer.source == transfer.target {
-                let kind = self.name_kind(&transfer.source);
+                let kind = self.name_kind(&transfer.source).await;
                 *transfer = duplicate_transfer(&transfer.source, &self.directory, kind);
             }
         }
@@ -169,12 +169,13 @@ impl LandingNames {
     }
 
     /// 指向包里的链接只会悬空：有包里的时整批不做，不留下只建了一半的。
-    fn links_to(&self, sources: &PreparedPaths) -> PlannedLanding {
+    async fn links_to(&self, sources: &PreparedPaths) -> PlannedLanding {
         let (members, files) = apart_from_archive_members(sources.prepared());
-        let links = files
-            .into_iter()
-            .map(|source| symbolic_link_creation(source, &self.directory, self.name_kind(source)))
-            .collect();
+        let mut links = Vec::with_capacity(files.len());
+        for source in files {
+            let kind = self.name_kind(source).await;
+            links.push(symbolic_link_creation(source, &self.directory, kind));
+        }
         PlannedLanding {
             unasked: members
                 .is_empty()
@@ -184,15 +185,18 @@ impl LandingNames {
     }
 
     /// 起副本、链接的名字时目录不拆扩展名。列着的看列表（网络上一个一个读很慢）；读不到的按文件，动手时会报出来。
-    fn name_kind(&self, source: &Path) -> EntryNameKind {
+    async fn name_kind(&self, source: &Path) -> EntryNameKind {
         let listed = self.listed.as_ref().and_then(|listed| {
             let position = listed.position(source)?;
             Some(DirectoryEntry::followed_kind(&listed[position]))
         });
-        let kind = listed.unwrap_or_else(|| match std::fs::metadata(source) {
-            Ok(metadata) if metadata.is_dir() => FileKind::Directory,
-            Ok(_) | Err(_) => FileKind::File,
-        });
+        let kind = match listed {
+            Some(kind) => kind,
+            None => match tokio::fs::metadata(source).await {
+                Ok(metadata) if metadata.is_dir() => FileKind::Directory,
+                Ok(_) | Err(_) => FileKind::File,
+            },
+        };
         EntryNameKind::from(kind)
     }
 }

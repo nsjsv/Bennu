@@ -1,6 +1,7 @@
-//! 听着的目录的各级上级被挪走、换掉了没有。目录自己的监听只报它自己和它里面的事，上级挪走时一声不响，列表就停在
-//! 老样子（B-109）。每一级只问「你自己挪了没有」，里面怎么变内核都不报，平时一次都不醒。不交给 `hub` 的 notify：
-//! 它听一个目录就连里面的变化一起报，家目录、`/tmp` 会一直响。
+//! 听着的目录和它的各级上级被挪走、换掉、连盘一起卸下了没有。`hub` 的监听只报目录里面和它自己的事，上级挪走时一声不响，
+//! 列表就停在老样子（B-109）；目录是盘的最上面一层时，盘卸了内核撤掉监听，notify 也不往外说（2026-12-30：拔掉 U 盘，
+//! 窗口还列着里面的文件）。每一级只问「你自己还在不在」，里面怎么变内核都不报，平时一次都不醒。上级不交给 notify：它听
+//! 一个目录就连里面的变化一起报，家目录、`/tmp` 会一直响。
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -13,6 +14,7 @@ use std::thread;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use rustix::io::Errno;
 
+use super::hub::answers;
 use super::{RawChangeSender, RawEntryChange};
 
 /// 按监听号记着它下面在听的各处。一级上级（同一个 inode）不管多少处在听，内核只给一个号。
@@ -42,7 +44,7 @@ impl Above {
         Ok(Self { inotify, below })
     }
 
-    /// `directory` 的哪一级上级挪走了，都要求 `sender` 那边重读。
+    /// `directory` 自己、它的哪一级上级没了，都要求 `sender` 那边重读。
     pub(super) fn follow(
         &'static self,
         directory: &Path,
@@ -50,11 +52,11 @@ impl Above {
         sender: &RawChangeSender,
     ) -> io::Result<Levels> {
         let real = std::fs::canonicalize(directory)?;
-        // 经符号链接打开的，链接换了、它指到的那一串挪了都算。真的那个目录自己由 `hub` 听，根挪不走。
+        // 经符号链接打开的，链接换了、它指到的那一串挪了都算。根挪不走。
         let levels: HashSet<&Path> = directory
             .ancestors()
             .chain(real.ancestors())
-            .filter(|level| *level != real && level.parent().is_some())
+            .filter(|level| level.parent().is_some())
             .collect();
         let moved = WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF | WatchFlags::DONT_FOLLOW;
         // 排在 `below` 前面：半路失败时先放开锁，它再把听上的几级撤掉。
@@ -63,6 +65,9 @@ impl Above {
             id,
             watched: HashSet::with_capacity(levels.len()),
         };
+        for level in &levels {
+            answers(level)?;
+        }
         let mut below = self.below.lock().expect("folders above");
         for level in levels {
             let descriptor = match inotify::add_watch(&self.inotify, level, moved) {

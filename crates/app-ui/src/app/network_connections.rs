@@ -70,9 +70,10 @@ impl FileBrowser {
                 self.handle_unsaved_network_location_message(message)
             }
             NetworkConnectionMessage::MountStatesLoaded(Ok(mounts)) => {
+                let mounted_before = self.listed_mounts();
                 self.network_connections.accept_loaded(mounts.states);
                 self.network_connections.unsaved = mounts.unsaved;
-                Task::none()
+                self.leave_lost_mounts(mounted_before)
             }
             NetworkConnectionMessage::MountStatesLoaded(Err(error)) => {
                 self.network_connections.accept_unavailable(error);
@@ -423,13 +424,17 @@ impl FileBrowser {
         }
         match result {
             Ok(()) => {
+                let mounted_before = self.listed_mounts();
                 if !self
                     .network_connections
                     .accept_unmounted(&expected_connection)
                 {
                     return Task::none();
                 }
-                self.refresh_network_mount_states()
+                Task::batch([
+                    self.leave_lost_mounts(mounted_before),
+                    self.refresh_network_mount_states(),
+                ])
             }
             Err(error) => {
                 let id = expected_connection.id;

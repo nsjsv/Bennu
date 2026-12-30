@@ -6,6 +6,7 @@ use chrono::Local;
 use file_search::{SearchExcludeRules, SearchMatchMode, SearchQuery, SearchScope, SearchTextScope};
 use tokio_util::sync::CancellationToken;
 
+use super::look_first::{look_first, LookPurpose};
 use super::FileBrowser;
 use crate::commands::{
     directory_fallback_search_command, read_directory_fallback_preferences, search_command,
@@ -561,23 +562,17 @@ impl FileBrowser {
 
     /// 打开结果所在的文件夹并选中它；这次搜索记进历史。
     pub(super) fn open_search_containing_directory(&mut self, path: PathBuf) -> Task<Message> {
-        let Some(parent) = path.parent().map(std::path::Path::to_path_buf) else {
+        let Some(search) = self.active_search().map(|search| search.session_id()) else {
+            return Task::none();
+        };
+        let Some(folder) = path.parent().map(std::path::Path::to_path_buf) else {
             self.fail_active_search(tr!("The result has no containing directory"));
             return Task::none();
         };
-        if !parent.is_dir() {
-            self.fail_active_search(tr!(
-                "Containing directory is unavailable: %1",
-                parent.display()
-            ));
-            return Task::none();
-        }
-        let navigation = self.navigate_to(parent, NavigationMode::RecordHistory);
-        let selected = self.reveal_and_select(path);
-        Task::batch([navigation, selected, self.request_browser_session_save()])
+        look_first(path, LookPurpose::ShowResultIn { folder, search })
     }
 
-    fn fail_active_search(&mut self, message: String) {
+    pub(super) fn fail_active_search(&mut self, message: String) {
         if let Some(search) = self.active_search_mut() {
             search.window.failure = Some(message);
             search.window.is_loading = false;

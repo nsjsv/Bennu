@@ -509,6 +509,7 @@ pub(crate) enum Message {
     SearchDirectoryBatchLoaded(SearchRunId, FoundEntries),
     SearchDirectoryFinished(SearchRunId, DirectoryFallbackOutcome),
     SearchOpenContainingDirectory(PathBuf),
+    LookedAt(crate::app::look_first::LookedAt),
     SearchServiceEnsured(
         SearchServiceStatusRequest,
         Result<SearchServiceStatus, SearchServiceDiagnostic>,

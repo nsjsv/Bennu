@@ -9,10 +9,7 @@ use bennu_theme::address_bar::{
     AddressSuggestionRequest,
 };
 
-use file_core::entry::FileKind;
-
-use super::{PickerSession, SessionEffect};
-use crate::picker_session::PickerLocation;
+use super::{PickerLocation, PickerSession, SessionEffect};
 
 /// 补全选择的循环方向（键盘 ↓/Tab → Next，↑/Shift+Tab → Previous）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +102,8 @@ impl PickerSession {
         let Some(target) = selected_suggestion.or(parsed_draft) else {
             return self.cancel_address_editing();
         };
-        self.finish_address_submission(target)
+        self.address_editing = None;
+        SessionEffect::LookAtTypedPath(target)
     }
 
     /// 补全面板行点击：仅当目标仍在当前建议列表中才提交，防止陈旧
@@ -119,7 +117,8 @@ impl PickerSession {
         if !suggestion_is_current {
             return SessionEffect::None;
         }
-        self.finish_address_submission(target)
+        self.address_editing = None;
+        SessionEffect::LookAtTypedPath(target)
     }
 
     pub(crate) fn cancel_address_editing(&mut self) -> SessionEffect {
@@ -212,15 +211,6 @@ impl PickerSession {
         self.address_editing
             .as_ref()
             .is_some_and(|editing| editing.matches_suggestion_request(request, directory))
-    }
-
-    fn finish_address_submission(&mut self, target: PathBuf) -> SessionEffect {
-        self.address_editing = None;
-        // 输的是文件：进它的文件夹，载好后按双击处理（选文件时就是确认），不当文件夹进去报错。
-        if target.is_file() {
-            return self.open_in_containing_folder(target, FileKind::File);
-        }
-        self.begin_navigation(PickerLocation::Directory(target))
     }
 }
 

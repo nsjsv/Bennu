@@ -138,7 +138,7 @@ fn properties_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
     bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
-        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE).await;
         while let Some(change) = watcher.recv().await {
             let message = Message::FileProperties(FilePropertiesMessage::DiskChanged(change));
             if output.send(message).await.is_err() {
@@ -161,7 +161,7 @@ fn git_dir_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let (root, git_dir) = (root.clone(), git_dir.clone());
     bennu_ui_types::stream::channel(1, async move |mut output| {
-        let mut watcher = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE).await;
         while watcher.recv().await.is_some() {
             let message = Message::GitStatus(GitStatusMessage::GitDirChanged(root.clone()));
             if output.send(message).await.is_err() {
@@ -232,7 +232,7 @@ fn state_database_stream(
         else {
             return futures::future::pending().await;
         };
-        let mut watcher = watch_directory(directory, OPERATION_STORE_WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(directory, OPERATION_STORE_WATCH_DEBOUNCE).await;
         while let Some(observed) = watcher.recv().await {
             let touches_database = observed
                 .changes
@@ -360,8 +360,8 @@ pub(super) fn directory_watch_stream(
         ..ScanOptions::default()
     };
     bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
-        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE);
-        if changed_lately(&path) {
+        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE).await;
+        if changed_lately(&path).await {
             let read_again = Message::ObservedDirectoryChanges(DirectoryEntryChanges {
                 directory: path.clone(),
                 changes: vec![ResolvedEntryChange::RescanRequired],
@@ -401,8 +401,9 @@ pub(super) fn directory_watch_stream(
 /// 重读一遍。
 const LISTED_BEFORE_WATCHED: Duration = Duration::from_secs(2);
 
-fn changed_lately(directory: &Path) -> bool {
-    let modified = std::fs::metadata(directory).and_then(|metadata| metadata.modified());
+async fn changed_lately(directory: &Path) -> bool {
+    let metadata = tokio::fs::metadata(directory).await;
+    let modified = metadata.and_then(|metadata| metadata.modified());
     let settled = |modified: SystemTime| {
         (modified.elapsed()).is_ok_and(|since| since > LISTED_BEFORE_WATCHED)
     };
@@ -426,7 +427,7 @@ fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message>
             futures::future::pending().await
         }
 
-        let mut watcher = watch_directory(directory, DIRECTORY_WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(directory, DIRECTORY_WATCH_DEBOUNCE).await;
 
         if output
             .send(Message::MatugenColorsUpdated(

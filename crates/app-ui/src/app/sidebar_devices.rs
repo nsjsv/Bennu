@@ -21,11 +21,18 @@ impl FileBrowser {
         &mut self,
         result: StorageDeviceSnapshot,
     ) -> Task<Message> {
+        // 有读不出来的设备时，少了的不一定是卸了：不动。
+        let whole_list = result.provider_failures.is_empty();
+        let mounted_before = self.listed_mounts();
         let reload = match self.sidebar_devices.accept_loaded(result) {
             true => sidebar_devices_command(),
             false => Task::none(),
         };
-        Task::batch([reload, self.rekey_sidebar_devices()])
+        let left = match whole_list {
+            true => self.leave_lost_mounts(mounted_before),
+            false => Task::none(),
+        };
+        Task::batch([reload, left, self.rekey_sidebar_devices()])
     }
 
     /// 0.7.0-rc.2 和更早的版本按系统给的名字记设备的先后，那时拖好的换成按分区编号记。
@@ -155,7 +162,11 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use desktop_linux::{StorageDevice, StorageDeviceAccess, StorageDeviceMountState};
+    use crate::model::{BrowserPane, BrowserTab, HistoryEntry};
+    use desktop_linux::{
+        StorageDevice, StorageDeviceAccess, StorageDeviceMountState, StorageDeviceProvider,
+        StorageDeviceProviderFailure,
+    };
 
     #[test]
     fn file_browser_remote_mount_includes_portable_device_path() {
@@ -205,6 +216,58 @@ mod tests {
             can_power_off: false,
             removal: None,
         }
+    }
+
+    /// 拔掉 U 盘：看着它的标签都回主目录，后退也不再回到里面；看着别处的不动。有设备读不出来时，少了的不一定是卸了。
+    #[test]
+    fn folders_on_a_disk_that_is_gone_go_home() {
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let [home, stick] = ["/home/me", "/run/media/me/USB"].map(PathBuf::from);
+        browser.home_dir = home.clone();
+        let mounted = StorageDevice {
+            mount_state: StorageDeviceMountState::Mounted(vec![stick.clone()]),
+            ..disk("sdb1", "USB")
+        };
+        let listed = |device, provider_failures| StorageDeviceSnapshot {
+            devices: vec![device],
+            provider_failures,
+        };
+        drop(browser.accept_sidebar_devices(listed(mounted, Vec::new())));
+        let photos = stick.join("photos");
+        let elsewhere = home.join("work");
+        let pane = browser.pane_mut();
+        pane.tabs = vec![
+            BrowserTab::directory(0, photos.clone()),
+            BrowserTab::directory(1, stick.clone()),
+            BrowserTab::directory(2, elsewhere.clone()),
+        ];
+        pane.active_tab_id = 0;
+        pane.tab_mut().back_stack = vec![HistoryEntry::Directory(stick.clone())];
+        let beside = BrowserPaneId(9);
+        browser
+            .panes
+            .push(BrowserPane::new(beside, BrowserTab::directory(3, stick)));
+        let shown = |browser: &FileBrowser| -> Vec<PathBuf> {
+            let tabs = browser.panes.iter().flat_map(|pane| &pane.tabs);
+            tabs.map(|tab| tab.current_directory().unwrap().to_path_buf())
+                .collect()
+        };
+
+        let unread = StorageDeviceProviderFailure {
+            provider: StorageDeviceProvider::Udisks,
+            message: "no answer".to_owned(),
+        };
+        let before = browser.sidebar_devices.clone();
+        drop(browser.accept_sidebar_devices(listed(disk("sda1", "music"), vec![unread])));
+        assert_eq!(shown(&browser)[0], photos, "没读全的不算");
+
+        browser.sidebar_devices = before;
+        drop(browser.accept_sidebar_devices(listed(disk("sdb1", "USB"), Vec::new())));
+        assert_eq!(
+            shown(&browser),
+            [home.clone(), home.clone(), elsewhere, home]
+        );
+        assert!(browser.tab().back_stack.is_empty());
     }
 
     /// 重启后系统把两块盘的名字对调了，侧栏里的先后还跟着盘走；原来按名字记下的也一样。

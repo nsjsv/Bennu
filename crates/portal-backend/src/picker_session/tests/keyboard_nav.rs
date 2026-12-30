@@ -7,6 +7,7 @@ use crate::picker_request::PickerKind;
 use crate::picker_session::scan::DirectoryScanOutcome;
 
 use crate::picker_session::PickerSession;
+use crate::picker_session::PickerViewMode;
 use crate::picker_session::SelectionGesture;
 use crate::picker_session::{DirectoryScanResult, SessionMessage};
 use file_core::entry::FileKind;
@@ -260,6 +261,40 @@ fn cursor_revalidates_after_row_set_shrinks() {
     });
     assert_eq!(session.rows().len(), 2);
     assert_eq!(session.list_cursor(), Some(1));
+}
+
+/// 选着的被别的程序删了、改了名字：光标留在原位置、指着下一个，按回车不能把它交出去，用户没选过它。
+#[test]
+fn enter_never_hands_over_a_file_the_user_did_not_choose() {
+    for view in [PickerViewMode::List, PickerViewMode::Columns] {
+        let (mut session, mut receiver) = session(PickerKind::OpenFile {
+            multiple: true,
+            directory: false,
+        });
+        files(&mut session, 3);
+        session.update(SessionMessage::ViewModeSelected { mode: view });
+        session.update(session.entry_click(1, false, false));
+        let left = [0, 2].map(|row| session.scope().entry(row).clone());
+        session.apply_scan(DirectoryScanResult {
+            location: session.location().clone(),
+            outcome: Ok(DirectoryScanOutcome {
+                entries: left.to_vec(),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(session.list_cursor(), Some(1), "光标还在那个位置");
+        assert!(!session.can_confirm());
+
+        let path = session.scope().entry(1).path().to_path_buf();
+        session.update(match view {
+            PickerViewMode::Columns => SessionMessage::ColumnEntryDoubleClicked { lane: 0, path },
+            PickerViewMode::List | PickerViewMode::Icons => {
+                SessionMessage::EntryDoubleClicked { path }
+            }
+        });
+
+        assert!(receiver.try_recv().is_err(), "{view:?}");
+    }
 }
 
 #[test]

@@ -254,22 +254,13 @@ impl FileBrowser {
         self.restart_search(session_id)
     }
 
-    /// 搜索结果是搜索那一刻的样子，在别处删掉的文件还留在结果里。打开前确认它还在；不在就
-    /// 提示并从结果里拿掉，返回善后任务。还在（或不在搜索里）时返回 None。
-    pub(super) fn drop_missing_search_result(&mut self, path: &Path) -> Option<Task<Message>> {
-        self.active_search()?;
-        let missing = matches!(
-            std::fs::symlink_metadata(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        );
-        if !missing {
-            return None;
-        }
+    /// 搜索结果是搜索那一刻的样子，在别处删掉的文件还留在结果里：要打开才发现不在了，提示并从结果里拿掉。
+    pub(super) fn drop_missing_search_result(&mut self, path: &Path) -> Task<Message> {
         let name = path
             .file_name()
             .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
         self.show_global_error(tr!("“%1” no longer exists", name));
-        Some(self.remove_deleted_search_results(&PathBatch::from_iter([path])))
+        self.remove_deleted_search_results(&PathBatch::from_iter([path]))
     }
 
     /// 删掉或移到回收站的文件从所有搜索结果里拿掉（含删掉的文件夹里的结果）。

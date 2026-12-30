@@ -56,6 +56,7 @@ mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod listing_order;
 mod listing_resort;
+pub(crate) mod look_first;
 pub(crate) mod main_window_preview;
 mod menu_target;
 mod modal;

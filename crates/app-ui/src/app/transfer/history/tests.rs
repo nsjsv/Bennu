@@ -3,6 +3,7 @@
 use local_send::{FileFailure, FileReport, ReceiveEvent, ReceivedFile, TransferFailure};
 
 use super::*;
+use crate::app::task_driving_tests::look_now;
 use crate::app::transfer::tests::{report, sample_device, start_sending};
 use crate::app::transfer::{DirectSendFailure, DirectSendOutcome, DirectSendState, TransferKind};
 
@@ -337,7 +338,8 @@ fn opening_a_file_record_selects_it_in_a_new_tab_or_says_it_is_gone() {
     let tabs_before = browser.pane().tabs.len();
     let present = record_with(&mut browser, file_record(Some(file.clone()), 0));
 
-    drop(browser.handle_transfer_message(TransferMessage::HistoryRecordOpened(present)));
+    let opening = browser.handle_transfer_message(TransferMessage::HistoryRecordOpened(present));
+    look_now(&mut browser, opening);
 
     assert_eq!(browser.pane().tabs.len(), tabs_before + 1);
     assert_eq!(browser.tab().current_directory().unwrap(), dir.path());
@@ -347,7 +349,8 @@ fn opening_a_file_record_selects_it_in_a_new_tab_or_says_it_is_gone() {
         &mut browser,
         file_record(Some(dir.path().join("gone.txt")), 0),
     );
-    drop(browser.handle_transfer_message(TransferMessage::HistoryRecordOpened(gone)));
+    let opening = browser.handle_transfer_message(TransferMessage::HistoryRecordOpened(gone));
+    look_now(&mut browser, opening);
     assert!(browser
         .current_error()
         .is_some_and(|error| error.contains("gone.txt")));

@@ -1,6 +1,6 @@
 //! 选中：行怎么变，选中的都还是用户点的那个；键盘扩选、选文件夹、双击确认。
 
-use super::{seeded_listing, session};
+use super::{press_confirm, seeded_listing, session, submit_address};
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::PickerKind;
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
@@ -105,8 +105,8 @@ fn a_folder_that_is_not_there_is_not_the_chosen_one() {
     });
     session.update(SessionMessage::AddressEditingStarted);
     session.update(SessionMessage::AddressEditChanged("/没有这个".to_owned()));
-    session.update(SessionMessage::AddressEditingSubmitted);
-    session.update(SessionMessage::ConfirmPressed);
+    submit_address(&mut session);
+    press_confirm(&mut session);
     assert!(receiver.try_recv().is_err(), "还没读出来");
 
     let missing = PickerLocation::Directory("/没有这个".into());
@@ -115,7 +115,7 @@ fn a_folder_that_is_not_there_is_not_the_chosen_one() {
         outcome: Err("没有".to_owned()),
     });
     assert!(!session.can_confirm());
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     assert!(receiver.try_recv().is_err());
 }
 
@@ -128,7 +128,7 @@ fn choosing_a_folder_with_nothing_selected_returns_the_current_folder() {
     seeded_listing(&mut session, &[("a.txt", FileKind::File)]);
     let current = session.current_directory().unwrap().to_path_buf();
     assert!(session.can_confirm());
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let PickerResolution::Confirmed(payload) = receiver.try_recv().unwrap() else {
         panic!("应确认");
     };

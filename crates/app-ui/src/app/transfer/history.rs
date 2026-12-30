@@ -11,10 +11,11 @@ use bennu_state::{
     StoredPath, StoredTransferDirection, StoredTransferItem, StoredTransferRecord,
     StoredTransferResult, TransferHistoryStore,
 };
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 use crate::store_error_text::store_error_text;
 use local_send::{FileOutcome, ReceiveReport, ReceivedOutcome, SendReport};
 
+use super::super::look_first::{look_first, LookPurpose};
 use super::super::FileBrowser;
 use super::failures::transfer_failure_message;
 use super::{IncomingMessage, MessageTitle, TransferMessage};
@@ -341,39 +342,38 @@ impl FileBrowser {
         else {
             return Task::none();
         };
-        let opened = match record.item {
+        match record.item {
             HistoryItem::Text(text) => {
                 let title = match record.direction {
                     Direction::Sent => MessageTitle::Sent(record.device),
                     Direction::Received => MessageTitle::Received(record.device),
                 };
-                self.show_message(IncomingMessage {
+                let shown = self.show_message(IncomingMessage {
                     title,
                     text,
                     lease: None,
                     copied: false,
                     notification: None,
-                })
+                });
+                Task::batch([shown, self.raise_main_window(None)])
             }
             HistoryItem::File {
                 path: Some(path),
                 more: 0,
                 ..
-            } => {
-                let Some(parent) = path.parent().filter(|_| path.exists()) else {
-                    self.show_global_error(tr!("The file is no longer there: %1", path.display()));
-                    return Task::none();
-                };
-                let open = self.open_directory_in_new_tab(parent.to_path_buf());
-                Task::batch([open, self.reveal_and_select(path)])
-            }
+            } => look_first(path, LookPurpose::ShowReceived),
             // 整次没传成的、没有落盘位置的：没东西可开。
-            HistoryItem::File { .. } => return Task::none(),
-        };
-        self.focused_window = self.main_window;
+            HistoryItem::File { .. } => Task::none(),
+        }
+    }
+
+    pub(in crate::app) fn show_received_file(&mut self, path: PathBuf) -> Task<Message> {
+        let folder = path.parent().expect("收到的文件都存在文件夹里");
+        let opened = self.open_directory_in_new_tab(folder.to_path_buf());
         Task::batch([
             opened,
-            Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token: None }),
+            self.reveal_and_select(path),
+            self.raise_main_window(None),
         ])
     }
 

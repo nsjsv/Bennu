@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use crate::task::Task;
 
@@ -58,8 +59,8 @@ impl FileBrowser {
         }
     }
 
-    /// 目录消失：退回最近的存活上级。活动窗格走完整导航（清交互上下文、
-    /// 地址栏同步），其它窗格只换自己标签的目录并重新加载。
+    /// 目录消失：退回最近的存活上级。盘的挂载点自己没了就是盘没了，不是里面的哪个文件夹被删了：上级只是放挂载点的
+    /// 空文件夹，回主目录。
     fn recover_unavailable_directory(
         &mut self,
         request: DirectoryLoadRequest,
@@ -70,29 +71,75 @@ impl FileBrowser {
             self.show_global_error_from(GlobalErrorSource::DirectoryLoad, unavailable_message);
             return Task::none();
         };
+        let landing = match self.listed_mounts().contains(&request.path) {
+            true => self.home_dir.clone(),
+            false => parent_directory,
+        };
+        self.leave_unavailable_directory(request.pane_id, &request.path, landing)
+    }
 
-        if request.pane_id == self.active_pane_id() {
+    /// 侧栏里的盘、网络位置现在都挂在哪。
+    pub(super) fn listed_mounts(&self) -> HashSet<PathBuf> {
+        let disks = self.sidebar_devices.devices.iter();
+        let disks = disks.flat_map(|device| device.mount_points.iter().cloned());
+        let connections = self.network_connections.entries.iter();
+        let connections = connections.filter_map(|entry| entry.mount_path().map(PathBuf::from));
+        disks.chain(connections).collect()
+    }
+
+    /// `before` 里挂着、现在没挂着的，看着它们的标签都回主目录。挂载点有的跟着没了，有的留下底下的空文件夹：停在那里
+    /// 像是文件全丢了。
+    pub(super) fn leave_lost_mounts(&mut self, before: HashSet<PathBuf>) -> Task<Message> {
+        let mounted = self.listed_mounts();
+        let mut left = Vec::new();
+        for lost in before.difference(&mounted) {
+            let home = self.home_dir.clone();
+            let arrival = BrowserLocation::Directory(home.clone());
+            let view_mode = self.view_mode_on_arrival(&arrival);
+            for pane in &mut self.panes {
+                let shown = pane.active_tab_id;
+                for tab in pane.tabs.iter_mut().filter(|tab| tab.id != shown) {
+                    if tab.lies_in(lost) {
+                        tab.leave_unavailable_directory(lost, home.clone(), view_mode);
+                    }
+                }
+            }
+            let panes = self.panes.iter().filter(|pane| pane.tab().lies_in(lost));
+            for pane in panes.map(|pane| pane.id).collect::<Vec<_>>() {
+                left.push(self.leave_unavailable_directory(pane, lost, home.clone()));
+            }
+        }
+        Task::batch(left)
+    }
+
+    /// 活动窗格走完整导航（清交互上下文、地址栏同步），其它窗格只换自己标签的目录并重新加载。
+    fn leave_unavailable_directory(
+        &mut self,
+        pane_id: BrowserPaneId,
+        unavailable_directory: &Path,
+        landing: PathBuf,
+    ) -> Task<Message> {
+        if pane_id == self.active_pane_id() {
             self.tab_mut()
-                .forget_history_into(&request.path, &parent_directory);
-            return self.navigate_to(parent_directory, NavigationMode::KeepHistory);
+                .forget_history_into(unavailable_directory, &landing);
+            return self.navigate_to(landing, NavigationMode::KeepHistory);
         }
 
-        let parent = BrowserLocation::Directory(parent_directory.clone());
-        let view_mode = self.view_mode_on_arrival(&parent);
-        self.pane_by_id_mut(request.pane_id)
-            .expect("the failed request belongs to an existing pane")
-            .recover_from_unavailable_directory(&request.path, parent_directory.clone(), view_mode);
+        let arrival = BrowserLocation::Directory(landing.clone());
+        let view_mode = self.view_mode_on_arrival(&arrival);
+        self.pane_by_id_mut(pane_id)
+            .expect("it was just looked at")
+            .leave_unavailable_directory(unavailable_directory, landing.clone(), view_mode);
         self.follow_terminal_panel_directory();
-        let options = self.listing_options(request.pane_id, &parent_directory);
-        let (parent_request, cancellation) =
-            self.begin_directory_load(request.pane_id, parent_directory);
+        let options = self.listing_options(pane_id, &landing);
+        let (request, cancellation) = self.begin_directory_load(pane_id, landing);
         Task::batch([
             load_directory_command(
-                parent_request,
+                request,
                 options,
                 cancellation,
                 None,
-                self.root_groups_request(request.pane_id),
+                self.root_groups_request(pane_id),
             ),
             self.request_browser_session_save(),
         ])
@@ -147,8 +194,6 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use super::*;
@@ -241,6 +286,40 @@ mod tests {
         assert!(browser.tab().directory_collection_phase.is_discovering());
         assert_eq!(browser.current_error(), None);
         assert_eq!(recorded_global_error_count(), 0);
+    }
+
+    /// 设备列表还没跟上时挂载点先没了：上一级只是放挂载点的空文件夹，不停在那里。
+    #[test]
+    fn a_mount_point_that_is_gone_recovers_to_home() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        let [home, stick] = ["/home/me", "/run/media/me/USB"].map(PathBuf::from);
+        browser.home_dir = home.clone();
+        browser.sidebar_devices.devices = vec![crate::sidebar_devices::SidebarDeviceEntry {
+            id: desktop_linux::StorageDeviceId::new("sdb1"),
+            uuid: None,
+            label: "USB".to_owned(),
+            detail: None,
+            size_bytes: 8,
+            mount_points: vec![stick.clone()],
+            access: desktop_linux::StorageDeviceAccess::LocalFilesystem,
+            locked: false,
+            can_mount: true,
+            can_unmount: true,
+            removal: None,
+        }];
+        browser.tab_mut().location = BrowserLocation::Directory(stick.clone());
+        browser.pane_mut().directory_load_generation = 7;
+
+        drop(browser.accept_directory_load_failure(
+            DirectoryLoadRequest {
+                pane_id: BrowserPaneId::PRIMARY,
+                path: stick.clone(),
+                generation: 7,
+            },
+            unavailable_failure(&stick),
+        ));
+
+        assert_eq!(browser.tab().current_directory(), Some(home.as_path()));
     }
 
     #[test]

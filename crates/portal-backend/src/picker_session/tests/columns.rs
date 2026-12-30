@@ -205,7 +205,7 @@ fn confirmation_takes_rightmost_lane_with_selection() {
     session.click_in_column(0, 0, false, false);
     scan(&mut session, &adir, &[("deep", FileKind::Directory)]);
     session.click_in_column(1, 0, false, false);
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let crate::dbus_file_chooser::PickerResolution::Confirmed(payload) =
         receiver.try_recv().unwrap()
     else {
@@ -233,7 +233,7 @@ fn multi_selection_in_one_lane_confirms_as_a_set() {
     );
     session.click_in_column(1, 1, false, false);
     session.click_in_column(1, 2, true, false);
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let crate::dbus_file_chooser::PickerResolution::Confirmed(payload) =
         receiver.try_recv().unwrap()
     else {
@@ -284,7 +284,7 @@ fn save_file_saves_into_focused_lane_directory() {
     session.click_in_column(0, 0, false, false);
     // 焦点在第 1 栏（点击目录后进入）：保存路径 = 第 1 栏目录 + 名字。
     assert_eq!(session.columns_focused(), 1);
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let crate::dbus_file_chooser::PickerResolution::Confirmed(payload) =
         receiver.try_recv().unwrap()
     else {
@@ -453,7 +453,7 @@ fn enter_key_activates_directory_cursor_and_otherwise_confirms() {
         to_end: true,
         gesture: SelectionGesture::Replace,
     });
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     match receiver.try_recv().unwrap() {
         crate::dbus_file_chooser::PickerResolution::Confirmed(payload) => {
             assert_eq!(payload.paths, vec![adir.join("note.txt")]);

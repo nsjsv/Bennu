@@ -364,7 +364,7 @@ fn rule_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let (rule, folder) = (rule.clone(), folder.clone());
     bennu_ui_types::stream::channel(8, async move |mut output| {
-        let mut watcher = watch_directory(&folder, WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(&folder, WATCH_DEBOUNCE).await;
         while let Some(changes) = watcher.recv().await {
             let message = Message::Action(ActionMessage::RuleFolderChanged {
                 rule: rule.clone(),

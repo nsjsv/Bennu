@@ -13,6 +13,7 @@ use crate::search_filter_labels::result_count_label;
 use crate::task::Task;
 
 use super::FileBrowser;
+use crate::app::task_driving_tests::look_now;
 use crate::config;
 use crate::model::search::{SearchProvider, SEARCH_RESULT_WINDOW};
 use crate::model::BrowserLocation;
@@ -482,7 +483,8 @@ fn opening_containing_directory_closes_workspace_and_reveals_result() {
     let mut browser = browser_for_search_tests(root.path().to_path_buf());
     drop(submit_search(&mut browser));
 
-    drop(browser.open_search_containing_directory(path.clone()));
+    let opening = browser.open_search_containing_directory(path.clone());
+    look_now(&mut browser, opening);
 
     assert!(browser.active_search().is_none());
     assert!(matches!(
@@ -501,7 +503,8 @@ fn missing_containing_directory_keeps_workspace_and_reports_failure() {
     let mut browser = browser_for_search_tests(root.path().to_path_buf());
     drop(submit_search(&mut browser));
 
-    drop(browser.open_search_containing_directory(path));
+    let opening = browser.open_search_containing_directory(path);
+    look_now(&mut browser, opening);
 
     let workspace = browser.active_search().unwrap();
     assert!(workspace
@@ -531,7 +534,8 @@ fn activating_non_utf8_directory_result_preserves_native_path() {
         )),
     ));
 
-    drop(browser.activate_path(path.clone()));
+    let opening = browser.activate_path(path.clone());
+    look_now(&mut browser, opening);
 
     assert_eq!(browser.tab().current_directory().unwrap(), path);
     assert!(browser.active_search().is_none());

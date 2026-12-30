@@ -553,6 +553,7 @@ impl FileBrowser {
             Message::SearchOpenContainingDirectory(path) => {
                 self.open_search_containing_directory(path)
             }
+            Message::LookedAt(looked) => self.accept_look(looked),
             Message::SearchServiceEnsured(request, outcome) => {
                 self.accept_search_service_status(request, outcome)
             }

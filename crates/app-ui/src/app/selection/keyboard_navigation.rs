@@ -5,7 +5,10 @@ use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use file_core::{archive_opens_as_folder, FileKind};
 
 use super::super::{
-    global_error::GlobalErrorSource, main_window_preview::PreviewLoadSurface, FileBrowser,
+    global_error::GlobalErrorSource,
+    look_first::{look_first, LookPurpose},
+    main_window_preview::PreviewLoadSurface,
+    FileBrowser,
 };
 use crate::commands::{
     image_preview_dimensions_command, load_expanded_directory_command, open_file_command,
@@ -60,9 +63,13 @@ impl FileBrowser {
             }
             return self.restore_selected();
         }
-        if let Some(dropped) = self.drop_missing_search_result(&path) {
-            return dropped;
+        match self.active_search().map(|search| search.session_id()) {
+            Some(search) => look_first(path, LookPurpose::OpenResult(search)),
+            None => self.activate_listed_path(path),
         }
+    }
+
+    pub(in crate::app) fn activate_listed_path(&mut self, path: PathBuf) -> Task<Message> {
         // 以管理员身份看着时，子文件夹也以管理员身份进；文件拷副本给别的程序。
         if self.tab().location.administrator_directory().is_some() {
             return match self.followed_entry_kind(&path) {

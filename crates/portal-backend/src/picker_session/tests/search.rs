@@ -108,6 +108,7 @@ fn a_search_result_confirms_with_its_real_path_and_sorts_back_to_relevance() {
     assert_eq!(session.active_sort(), None);
     assert_eq!(session.row_path(0), found[0]);
 
+    session.update(session.entry_click(0, false, false));
     session.update(session.entry_double_click(0));
     let Ok(PickerResolution::Confirmed(payload)) = receiver.try_recv() else {
         panic!("the result is returned");

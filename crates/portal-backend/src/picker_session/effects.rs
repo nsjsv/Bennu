@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::picker_session::confirm::UncheckedAnswer;
 use crate::picker_session::PickerLocation;
 use bennu_theme::address_bar::AddressSuggestionRequest;
 
@@ -22,6 +23,10 @@ pub(crate) enum SessionEffect {
     Rescan(Vec<PickerLocation>),
     /// 用户确认，携带选中路径。
     Confirmed(Vec<PathBuf>),
+    /// 点了「保存」「选择」，交出去之前先在后台看看盘上是什么：回信 `AnswerChecked`。
+    CheckAnswer(UncheckedAnswer),
+    /// 地址栏交的是文件还是文件夹，在后台看：回信 `OpenedByPath`。
+    LookAtTypedPath(PathBuf),
     /// 用户取消（Esc / 取消按钮）。
     Dismissed,
     /// 确认前先处理这些文件（转成调用方要的格式、去掉照片的拍摄地点）：main 层逐个处理，回信

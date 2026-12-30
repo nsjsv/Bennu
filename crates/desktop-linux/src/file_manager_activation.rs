@@ -11,9 +11,10 @@ use crate::running_bennu::{ShownFoldersReply, FILES_RECEIVED_SIGNAL};
 use zbus::fdo::RequestNameFlags;
 use zbus::proxy::MethodFlags;
 
+pub use targets::DISK_ANSWERS_WITHIN;
 use targets::{
-    classify_workspace, local_paths_from_uris, validate_absolute_path, validate_path_batch_shape,
-    WorkspaceClassification,
+    answer_in_time, classify_workspace, local_paths_from_uris, validate_absolute_path,
+    validate_path_batch_shape, WorkspaceClassification,
 };
 
 pub const FILE_MANAGER_ACTIVATION_BUS_NAME: &str = "io.github.nsjsv.Bennu";
@@ -108,33 +109,40 @@ pub struct LocalPropertyTargets {
 impl LocalPropertyTargets {
     fn new(paths: Vec<PathBuf>) -> Result<Self, LocalRequestError> {
         validate_path_batch_shape(&paths)?;
-        let mut deduplicated = Vec::new();
-        let mut seen = HashSet::new();
-        for path in paths {
-            validate_absolute_path(&path)?;
-            let metadata = std::fs::symlink_metadata(&path).map_err(|source| {
-                LocalRequestError::PathUnavailable {
-                    path: path.clone(),
-                    source,
-                }
-            })?;
-            if !metadata.file_type().is_file()
-                && !metadata.file_type().is_dir()
-                && !metadata.file_type().is_symlink()
-            {
-                return Err(LocalRequestError::UnsupportedPath { path });
-            }
-            if seen.insert(path.clone()) {
-                deduplicated.push(path);
-            }
+        for path in &paths {
+            validate_absolute_path(path)?;
         }
-        Ok(Self {
-            paths: deduplicated,
-        })
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| seen.insert(path.clone()))
+            .collect();
+        let asked = paths.clone();
+        let looked_at = answer_in_time(DISK_ANSWERS_WITHIN, move || {
+            asked.iter().try_for_each(|path| shown_in_properties(path))
+        });
+        // 盘断着的照样开，属性窗口自己在后台读。
+        looked_at.unwrap_or(Ok(()))?;
+        Ok(Self { paths })
     }
 
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
+    }
+}
+
+fn shown_in_properties(path: &Path) -> Result<(), LocalRequestError> {
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|source| LocalRequestError::PathUnavailable {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let kind = metadata.file_type();
+    match kind.is_file() || kind.is_dir() || kind.is_symlink() {
+        true => Ok(()),
+        false => Err(LocalRequestError::UnsupportedPath {
+            path: path.to_path_buf(),
+        }),
     }
 }
 

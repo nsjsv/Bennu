@@ -108,7 +108,7 @@ fn a_typed_file_path_opens_its_folder_and_confirms_the_file() {
     session.update(SessionMessage::AddressEditChanged(
         file.to_string_lossy().into_owned(),
     ));
-    let effect = session.update(SessionMessage::AddressEditingSubmitted);
+    let effect = submit_address(&mut session);
     let folder = PickerLocation::Directory(elsewhere.path().to_path_buf());
     assert!(matches!(&effect, SessionEffect::NavigateLocation(location) if *location == folder));
 
@@ -127,7 +127,7 @@ fn a_folder_typed_into_the_save_name_is_entered_instead_of_overwritten() {
     fs::create_dir(base.join("photos")).unwrap();
 
     session.update(SessionMessage::NameInputChanged("photos".to_string()));
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(matches!(
         &effect,
         SessionEffect::NavigateLocation(location)
@@ -142,7 +142,7 @@ fn a_folder_typed_into_the_save_name_is_entered_instead_of_overwritten() {
         &[],
     ));
     session.update(SessionMessage::NameInputChanged("../x.txt".to_string()));
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(
         matches!(&effect, SessionEffect::Confirmed(paths) if *paths == vec![base.join("x.txt")])
     );

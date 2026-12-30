@@ -449,10 +449,9 @@ fn a_link_to_a_file_takes_the_picker_to_its_folder_without_choosing_it() {
     let sent = futures::executor::block_on(actions);
     let opened: Vec<_> = (sent.iter())
         .filter_map(|action| match action {
-            Action::Output(Message::Session(
-                to,
-                SessionMessage::PreviewEntryOpened { path, kind },
-            )) => Some((*to, path.as_path(), *kind)),
+            Action::Output(Message::Session(to, SessionMessage::OpenedByPath { path, kind })) => {
+                Some((*to, path.as_path(), *kind))
+            }
             _ => None,
         })
         .collect();

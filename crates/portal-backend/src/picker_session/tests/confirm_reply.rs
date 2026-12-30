@@ -99,7 +99,7 @@ fn savefiles_confirm_requires_names_and_blocks_trash() {
     });
     assert!(!trash_session.can_confirm());
     assert!(matches!(
-        trash_session.update(SessionMessage::ConfirmPressed),
+        press_confirm(&mut trash_session),
         SessionEffect::None
     ));
     assert!(receiver.try_recv().is_err());
@@ -142,13 +142,10 @@ fn savefile_extension_completion_lands_before_overwrite_check() {
         reply,
     );
 
-    assert!(matches!(
-        session.update(SessionMessage::ConfirmPressed),
-        SessionEffect::None
-    ));
+    assert!(matches!(press_confirm(&mut session), SessionEffect::None));
     assert_eq!(session.overwrite_targets(), [existing_png.as_path()]);
 
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
         PickerResolution::Confirmed(payload) if payload.paths == vec![existing_png]
@@ -173,7 +170,7 @@ fn savefile_without_filter_or_with_user_extension_stays_put() {
         crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
         PickerResolution::Confirmed(payload) if payload.paths == vec![base.path().join("照片")]
@@ -195,7 +192,7 @@ fn savefile_without_filter_or_with_user_extension_stays_put() {
         crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
         PickerResolution::Confirmed(payload) if payload.paths == vec![base.path().join("照片.bmp")]
@@ -225,10 +222,7 @@ fn savefiles_confirm_returns_all_targets_and_conflict_gates_overwrite() {
     );
 
     // 第一次确认：b.txt 冲突 → 只把冲突子集送进覆盖确认，不完成。
-    assert!(matches!(
-        session.update(SessionMessage::ConfirmPressed),
-        SessionEffect::None
-    ));
+    assert!(matches!(press_confirm(&mut session), SessionEffect::None));
     assert_eq!(
         session.overwrite_targets(),
         [base.path().join("b.txt").as_path()]
@@ -237,7 +231,7 @@ fn savefiles_confirm_returns_all_targets_and_conflict_gates_overwrite() {
     assert!(receiver.try_recv().is_err());
 
     // 二次确认：返回全部目标（含未冲突项）+ choices 回传。
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let PickerResolution::Confirmed(payload) = receiver.blocking_recv().unwrap() else {
         panic!("应为 Confirmed 载荷");
     };
@@ -280,7 +274,7 @@ fn confirmed_reply_carries_active_filter_rule() {
         }),
     });
     session.update(session.entry_click(0, false, false));
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let PickerResolution::Confirmed(payload) = receiver.blocking_recv().unwrap() else {
         panic!("应为 Confirmed 载荷");
     };
@@ -338,7 +332,7 @@ fn agreeing_to_overwrite_counts_only_for_the_file_asked_about() {
     ];
     for (moved, saved) in moves {
         let (mut session, receiver) = saving_as("photo", base.path());
-        session.update(SessionMessage::ConfirmPressed);
+        press_confirm(&mut session);
         assert_eq!(
             session.overwrite_targets(),
             [base.path().join("photo.png").as_path()]
@@ -348,7 +342,7 @@ fn agreeing_to_overwrite_counts_only_for_the_file_asked_about() {
         assert!(session.overwrite_targets().is_empty());
         assert_eq!(session.accept_button_label(), tr!("Save"));
 
-        session.update(SessionMessage::ConfirmPressed);
+        press_confirm(&mut session);
         let PickerResolution::Confirmed(payload) = receiver.blocking_recv().unwrap() else {
             panic!("应为 Confirmed 载荷");
         };
@@ -363,20 +357,42 @@ fn a_place_nothing_can_be_saved_to_is_explained_instead_of_handed_over() {
     let too_long = "长".repeat(100);
     for name in ["missing/photo.png", "note.txt/photo.png", &too_long] {
         let (mut session, mut receiver) = saving_as(name, base.path());
-        session.update(SessionMessage::ConfirmPressed);
+        press_confirm(&mut session);
         assert!(session.save_problem().is_some(), "{name}");
         assert!(receiver.try_recv().is_err(), "{name}");
 
         session.update(SessionMessage::NameInputChanged("photo.png".to_string()));
         assert_eq!(session.save_problem(), None);
-        session.update(SessionMessage::ConfirmPressed);
+        press_confirm(&mut session);
         assert!(receiver.try_recv().is_ok(), "{name}");
     }
 
     // 建好了缺的文件夹，再点一次就行。
     let (mut session, mut receiver) = saving_as("missing/photo.png", base.path());
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     fs::create_dir(base.path().join("missing")).unwrap();
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     assert!(receiver.try_recv().is_ok());
+}
+
+/// 点「保存」只交代要看哪里，自己不碰盘；看的时候又改了名字，迟来的回信说的就不是要存的那个了。
+#[test]
+fn an_answer_about_a_name_typed_over_meanwhile_is_not_used() {
+    let base = tempfile::tempdir().unwrap();
+    let (mut session, mut receiver) = saving_as("photo", base.path());
+    let SessionEffect::CheckAnswer(unchecked) = session.update(SessionMessage::ConfirmPressed)
+    else {
+        panic!("要先在后台看");
+    };
+    session.update(SessionMessage::NameInputChanged("other".to_string()));
+
+    let checked = now(confirm::check_answer(unchecked));
+    session.update(SessionMessage::AnswerChecked(checked));
+
+    assert!(receiver.try_recv().is_err());
+    press_confirm(&mut session);
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        PickerResolution::Confirmed(payload) if payload.paths == [base.path().join("other.png")]
+    ));
 }

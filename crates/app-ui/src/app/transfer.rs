@@ -282,10 +282,9 @@ impl FileBrowser {
             cancel: cancel.clone(),
             paths: paths.clone(),
         });
-        let items = qr_items_from_paths(paths);
         crate::task::Task::batch([
             self.prepare_auxiliary_window_open(),
-            qr_transfer_session_command(self.effective_transfer_device_alias(), items, cancel),
+            qr_transfer_session_command(self.effective_transfer_device_alias(), paths, cancel),
         ])
     }
 
@@ -665,38 +664,41 @@ impl FileBrowser {
 }
 
 /// 选中集合 → 下载会话条目：目录走 zip 流式，文件直接流式。
-fn qr_items_from_paths(paths: Vec<PathBuf>) -> Vec<QrItem> {
-    paths
-        .into_iter()
-        .map(|path| {
-            let display_name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string_lossy().into_owned());
-            let source = if path.is_dir() {
-                QrSource::Dir(path)
-            } else {
-                QrSource::File(path)
-            };
-            QrItem {
-                display_name,
-                source,
-            }
-        })
-        .collect()
+async fn qr_items_from_paths(paths: Vec<PathBuf>) -> Vec<QrItem> {
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        let display_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let found = tokio::fs::metadata(&path).await;
+        let source = if found.is_ok_and(|metadata| metadata.is_dir()) {
+            QrSource::Dir(path)
+        } else {
+            QrSource::File(path)
+        };
+        items.push(QrItem {
+            display_name,
+            source,
+        });
+    }
+    items
 }
 
 /// 二维码下载会话：服务句柄随流存活，窗口关闭走 cancel 收尾。
 fn qr_transfer_session_command(
     computer_name: String,
-    items: Vec<QrItem>,
+    paths: Vec<PathBuf>,
     cancel: CancellationToken,
 ) -> crate::task::Task<Message> {
     crate::task::Task::stream(
         bennu_ui_types::stream::channel(32, async move |mut output| {
+            let server = async {
+                QrDownloadServer::start(computer_name, qr_items_from_paths(paths).await).await
+            };
             let server = tokio::select! {
                 _ = cancel.cancelled() => return,
-                server = QrDownloadServer::start(computer_name, items) => server,
+                server = server => server,
             };
             let handle = match server {
                 Ok(handle) => handle,

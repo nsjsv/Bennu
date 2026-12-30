@@ -104,14 +104,20 @@ struct WatchedDirectory {
 fn directory_changes(watched: &WatchedDirectory) -> BoxStream<'static, Message> {
     let window = watched.window;
     let directory = watched.directory.clone();
-    let watcher = file_core::watch_directory(&directory, DIRECTORY_WATCH_DEBOUNCE);
-    stream::unfold(watcher, move |mut watcher| {
+    let listened_to = directory.clone();
+    stream::once(
+        async move { file_core::watch_directory(&listened_to, DIRECTORY_WATCH_DEBOUNCE).await },
+    )
+    .flat_map(move |watcher| {
         let directory = directory.clone();
-        async move {
-            watcher.recv().await?;
-            let changed = SessionMessage::DirectoryChanged { directory };
-            Some((Message::Session(window, changed), watcher))
-        }
+        stream::unfold(watcher, move |mut watcher| {
+            let directory = directory.clone();
+            async move {
+                watcher.recv().await?;
+                let changed = SessionMessage::DirectoryChanged { directory };
+                Some((Message::Session(window, changed), watcher))
+            }
+        })
     })
     // 监视停了不再报，也不重开：订阅身份没变就一直挂着，换了文件夹才是新的一条。
     .chain(stream::pending())

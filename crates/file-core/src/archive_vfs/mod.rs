@@ -94,9 +94,11 @@ pub(crate) struct ResolvedArchivePath {
 ///
 /// 首个「真实存在且为文件、扩展名命中受支持归档」的前缀即归档边界；
 /// 其后的段按扩展名继续切出嵌套边界，剩余段为最内层成员路径。
-/// 本函数只做逐前缀 stat 与字符串切分，不做包内成员查证。
+/// 本函数只看名字像归档的前缀在不在、再切分字符串，不做包内成员查证。
 pub(crate) fn resolve_archive_virtual_path(path: &Path) -> Option<ResolvedArchivePath> {
-    let boundary = first_archive_file_prefix(path)?;
+    let boundary = outermost_archive(path, |prefix| {
+        std::fs::symlink_metadata(prefix).is_ok_and(|metadata| !metadata.is_dir())
+    })?;
     let remainder = path
         .strip_prefix(&boundary)
         .expect("boundary is a prefix of the given path");
@@ -138,9 +140,7 @@ pub fn archive_path_identity(path: &Path) -> ArchivePathIdentity {
 }
 
 /// 判断一批路径在不在压缩包里（`ArchivePathIdentity::InsideArchive`），同一个上级目录只判断一次。
-/// 在不在只看上级：上级在包里、或上级就是包本身，它就在包里。逐个判断时每个路径都要把前缀链从根
-/// stat 一遍，粘贴、拖动一万个同目录的文件就是四万次 stat，在界面线程上卡一下（2026-12-09 实测
-/// 167 ms）；按上级记住以后只 stat 一条前缀链。
+/// 在不在只看上级：上级在包里、或上级就是包本身，它就在包里。按上级记住：包里的一万个一起拖动时，包在不在只看一次盘。
 #[derive(Debug, Default)]
 pub struct ArchiveMembership {
     parents: std::collections::HashMap<PathBuf, bool>,
@@ -167,23 +167,13 @@ pub fn real_directory_outside_archive(path: &Path) -> Option<PathBuf> {
     resolved.boundaries.first()?.parent().map(Path::to_path_buf)
 }
 
-/// 在路径前缀链中找到第一个「真实存在且为文件、扩展名命中归档」的前缀。
-fn first_archive_file_prefix(path: &Path) -> Option<PathBuf> {
-    let mut prefix = PathBuf::new();
-    for segment in path.iter() {
-        prefix.push(segment);
-        let Ok(metadata) = std::fs::symlink_metadata(&prefix) else {
-            // 前缀链断裂：后续更深的段不可能再指向真实文件。
-            return None;
-        };
-        if metadata.is_dir() {
-            continue;
-        }
-        if archive_extraction_format_for_path(&prefix).is_some() {
-            return Some(prefix);
-        }
-    }
-    None
+/// 路径最靠外的那个归档。先看名字：界面每走一步都问，绝大多数路径里没有一段叫归档的名字，不用碰盘。原来逐级 stat，
+/// 断着的网络盘不答，窗口就定住了（2026-12-30）。
+fn outermost_archive(path: &Path, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    path.ancestors()
+        .filter(|prefix| archive_extraction_format_for_path(prefix).is_some() && is_file(prefix))
+        .last()
+        .map(Path::to_path_buf)
 }
 
 /// 单个路径段是否按嵌套归档边界切分。只看扩展名；该段是否真为
@@ -230,6 +220,22 @@ mod tests {
             archive_path_identity(&fake_archive.join("inner")),
             ArchivePathIdentity::RealFile
         );
+    }
+
+    #[test]
+    fn a_path_without_an_archive_name_is_told_apart_without_the_disk() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |path: &str| {
+            outermost_archive(Path::new(path), |prefix| {
+                asked.borrow_mut().push(prefix.to_path_buf());
+                true
+            })
+        };
+        assert_eq!(ask("/mnt/nas/photos/2026/a.jpg"), None);
+        assert!(asked.borrow().is_empty());
+
+        assert_eq!(ask("/mnt/nas/a.zip/b/c.txt"), Some("/mnt/nas/a.zip".into()));
+        assert_eq!(*asked.borrow(), [Path::new("/mnt/nas/a.zip")]);
     }
 
     #[test]

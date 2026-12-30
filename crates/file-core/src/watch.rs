@@ -72,9 +72,9 @@ impl Drop for DirectoryWatcher {
 
 /// 监听一个目录的条目变化。经过本机内核的由 inotify 报（全进程共用一个，见 `hub`）；内核不知道的隔一会儿自己看
 /// （见 `poll`）：网络盘上别处改的，和 inotify 建不起来（如名额用完）时的所有变化，后一种发现不了已有文件内容变了。
-/// 目录不在（还没有、没了、挪走了）时隔一会儿看它来了没有，来了要求重读一次，接着听。
-pub fn watch_directory(path: impl AsRef<Path>, debounce: Duration) -> DirectoryWatcher {
-    watch_directory_with(path.as_ref(), debounce, hub::subscribe)
+/// 目录不在（还没有、没了、挪走了）时隔一会儿看它来了没有，来了要求重读一次，接着听。返回时已经听上了：之后改的都听得到。
+pub async fn watch_directory(path: impl AsRef<Path>, debounce: Duration) -> DirectoryWatcher {
+    watch_directory_with(path.as_ref(), debounce, hub::subscribe).await
 }
 
 /// 看着的目录不在时隔多久看它来了没有：只 stat 一次。
@@ -105,15 +105,14 @@ impl Listening {
     }
 }
 
-fn watch_directory_with(
+async fn watch_directory_with(
     path: &Path,
     debounce: Duration,
     start_notify: StartNotify,
 ) -> DirectoryWatcher {
     let (change_tx, change_rx) = mpsc::unbounded_channel();
-    // 头一回在这里就听上：调用的人随后改的都听得到。
-    let mut started = Watching::start(path, start_notify);
     let path = path.to_path_buf();
+    let mut started = start_in_background(&path, start_notify).await;
     let task = tokio::spawn(async move {
         loop {
             let error = match started {
@@ -143,13 +142,18 @@ fn watch_directory_with(
 async fn once_it_is_there(path: &Path, start_notify: StartNotify) -> Watching {
     loop {
         sleep(LOOK_FOR_RETURN).await;
-        let looked_at = path.to_path_buf();
-        let started = spawn_blocking(move || Watching::start(&looked_at, start_notify));
         // 还不在：没了的时候说过一次，不再说。
-        if let Ok(watching) = started.await.expect("登记监听不会崩") {
+        if let Ok(watching) = start_in_background(path, start_notify).await {
             return watching;
         }
     }
+}
+
+/// 断着的网络盘上开始听要等到连上：不占着跑异步任务的线程，占了几个别的任务（列设备、读写库）就都不动了。
+async fn start_in_background(path: &Path, start_notify: StartNotify) -> notify::Result<Watching> {
+    let path = path.to_path_buf();
+    let started = spawn_blocking(move || Watching::start(&path, start_notify));
+    started.await.expect("登记监听不会崩")
 }
 
 /// 听着一个现在在的目录。
@@ -459,14 +463,18 @@ mod tests {
         let warnings = Arc::new(AtomicUsize::new(0));
         let subscriber =
             tracing_subscriber::registry().with(PollingWarningCounter(Arc::clone(&warnings)));
-        let mut watcher = tracing::subscriber::with_default(subscriber, || {
-            watch_directory_with(
-                directory.path(),
-                Duration::from_millis(20),
-                unavailable_notify,
-            )
+        let started = tracing::subscriber::with_default(subscriber, || {
+            Watching::start(directory.path(), unavailable_notify)
         });
+        assert!(started.is_ok());
         assert_eq!(warnings.load(Ordering::SeqCst), 1);
+        drop(started);
+        let mut watcher = watch_directory_with(
+            directory.path(),
+            Duration::from_millis(20),
+            unavailable_notify,
+        )
+        .await;
 
         std::fs::write(directory.path().join("new.txt"), b"new").unwrap();
 
@@ -481,6 +489,28 @@ mod tests {
         ));
     }
 
+    /// 断着的网络盘登记监听时一直等着：等的不是跑异步任务的线程，别的任务照常走。
+    #[tokio::test]
+    async fn a_disk_that_does_not_answer_leaves_other_tasks_running() {
+        const DISK_ANSWERS_AFTER: Duration = Duration::from_secs(1);
+        fn answers_late(
+            _: &Path,
+            _: mpsc::UnboundedSender<Vec<RawEntryChange>>,
+        ) -> notify::Result<hub::Registration> {
+            std::thread::sleep(DISK_ANSWERS_AFTER);
+            Err(notify::Error::generic("disconnected"))
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let asked = std::time::Instant::now();
+
+        let watching = watch_directory_with(directory.path(), DISK_ANSWERS_AFTER, answers_late);
+        let another = sleep(Duration::from_millis(20));
+        tokio::select! {
+            _ = watching => panic!("盘还没答"),
+            () = another => assert!(asked.elapsed() < DISK_ANSWERS_AFTER),
+        }
+    }
+
     #[tokio::test]
     async fn dropping_a_polling_watcher_stops_polling() {
         let directory = tempfile::tempdir().unwrap();
@@ -488,7 +518,8 @@ mod tests {
             directory.path(),
             Duration::from_millis(20),
             unavailable_notify,
-        );
+        )
+        .await;
         let running = || {
             tokio::runtime::Handle::current()
                 .metrics()
@@ -577,7 +608,7 @@ mod tests {
         std::fs::write(&archive, b"zip").unwrap();
 
         for watched in [&folder, &archive] {
-            let mut watcher = watch_directory(watched, Duration::from_millis(20));
+            let mut watcher = watch_directory(watched, Duration::from_millis(20)).await;
             xattr::set(watched, crate::tags::TAGS_ATTRIBUTE, b"work").unwrap();
 
             let changes = tokio::time::timeout(Duration::from_secs(5), watcher.recv())
@@ -602,7 +633,7 @@ mod tests {
     async fn reading_the_watched_folder_reports_nothing() {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("a.txt"), b"a").unwrap();
-        let mut watcher = watch_directory(directory.path(), Duration::from_millis(20));
+        let mut watcher = watch_directory(directory.path(), Duration::from_millis(20)).await;
 
         let listed = std::fs::read_dir(directory.path()).unwrap().count();
 
@@ -659,8 +690,8 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = base.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let mut through_real = watch_directory(&real, Duration::from_millis(20));
-        let mut through_link = watch_directory(&link, Duration::from_millis(20));
+        let mut through_real = watch_directory(&real, Duration::from_millis(20)).await;
+        let mut through_link = watch_directory(&link, Duration::from_millis(20)).await;
 
         std::fs::write(real.join("one"), b"1").unwrap();
 
@@ -682,8 +713,8 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = base.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let mut through_real = watch_directory(&real, Duration::from_millis(20));
-        drop(watch_directory(&link, Duration::from_millis(20)));
+        let mut through_real = watch_directory(&real, Duration::from_millis(20)).await;
+        drop(watch_directory(&link, Duration::from_millis(20)).await);
 
         std::fs::write(real.join("two"), b"2").unwrap();
 
@@ -693,18 +724,56 @@ mod tests {
         );
     }
 
+    /// 盘卸掉了（拔 U 盘、在别处推出）：正看着它最上面一层的要重读，不停在老样子。挂盘要权限，在自己的命名空间里把这条
+    /// 测试再跑一遍。
+    #[tokio::test]
+    async fn unmounting_the_watched_folder_asks_for_a_rescan() {
+        const IN_ITS_OWN_NAMESPACE: &str = "BENNU_TEST_MAY_MOUNT";
+        let run = |program: &str, arguments: &[&std::ffi::OsStr]| {
+            let mut command = std::process::Command::new(program);
+            command.args(arguments).env(IN_ITS_OWN_NAMESPACE, "1");
+            command.status().unwrap().success()
+        };
+        if std::env::var_os(IN_ITS_OWN_NAMESPACE).is_none() {
+            let this_test = std::env::current_exe().unwrap();
+            let name = "watch::tests::unmounting_the_watched_folder_asks_for_a_rescan";
+            let again = ["--user", "--map-root-user", "--mount"].map(std::ffi::OsStr::new);
+            let again = [
+                &again[..],
+                &[this_test.as_os_str(), "--exact".as_ref(), name.as_ref()],
+            ];
+            assert!(run("unshare", &again.concat()));
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let disk = base.path().join("disk");
+        std::fs::create_dir(&disk).unwrap();
+        let mount = ["-t", "tmpfs", "tmpfs"].map(std::ffi::OsStr::new);
+        assert!(run("mount", &[&mount[..], &[disk.as_os_str()]].concat()));
+        let mut watcher = watch_directory(&disk, Duration::from_millis(20)).await;
+
+        assert!(run("umount", &[disk.as_os_str()]));
+
+        let heard = tokio::time::timeout(Duration::from_secs(5), watcher.recv());
+        let changes = heard.await.expect("the unmount is reported").unwrap();
+        assert!(matches!(
+            changes.changes[..],
+            [ResolvedEntryChange::RescanRequired]
+        ));
+    }
+
     /// 文件夹删了又建回来，旧的那份还开着时再打开它：新打开的这份能刷新（B-032）。
     #[tokio::test]
     async fn a_recreated_folder_refreshes_while_its_old_listing_is_still_open() {
         let base = tempfile::tempdir().unwrap();
         let directory = base.path().join("out");
         std::fs::create_dir(&directory).unwrap();
-        let _old = watch_directory(&directory, Duration::from_millis(20));
+        let _old = watch_directory(&directory, Duration::from_millis(20)).await;
         std::fs::remove_dir(&directory).unwrap();
         std::fs::create_dir(&directory).unwrap();
         // 旧的那份要先听到目录删了；用户删完再打开，中间总有这么一会儿。
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let mut reopened = watch_directory(&directory, Duration::from_millis(20));
+        let mut reopened = watch_directory(&directory, Duration::from_millis(20)).await;
 
         std::fs::write(directory.join("three"), b"3").unwrap();
 

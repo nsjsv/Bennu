@@ -71,7 +71,7 @@ impl super::PreviewEngine {
 fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + use<> {
     let (generation, directory) = key.clone();
     bennu_ui_types::stream::channel(1, async move |mut output| {
-        let mut watcher = file_core::watch_directory(&directory, FOLDER_WATCH_DEBOUNCE);
+        let mut watcher = file_core::watch_directory(&directory, FOLDER_WATCH_DEBOUNCE).await;
         while watcher.recv().await.is_some() {
             let changed = PreviewMessage::FolderPreview(FolderPreviewMessage::Changed {
                 generation,

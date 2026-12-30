@@ -23,7 +23,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    pub(crate) fn of(file_type: std::fs::FileType) -> Self {
+    pub fn of(file_type: std::fs::FileType) -> Self {
         if file_type.is_dir() {
             Self::Directory
         } else if file_type.is_file() {

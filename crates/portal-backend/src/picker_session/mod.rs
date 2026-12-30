@@ -48,6 +48,7 @@ mod view_mode;
 
 /// 多栏栏几何常量再导出：view 层与 columns 子模块同源。
 pub(crate) use columns::VISIBLE_LANE_COUNT;
+pub(crate) use confirm::check_answer;
 use confirm::SaveHoldReason;
 
 /// 行几何唯一真值再导出：view 层行高/间距与各子模块同源（模块本身
@@ -373,7 +374,7 @@ impl PickerSession {
                     Some(effect) => effect,
                 }
             }
-            SessionMessage::PreviewEntryOpened { path, kind } => {
+            SessionMessage::OpenedByPath { path, kind } => {
                 self.open_in_containing_folder(path, kind)
             }
             SessionMessage::EntryDoubleClicked { path } => self.activate_entry(&path),
@@ -429,6 +430,7 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::ConfirmPressed => self.confirm(),
+            SessionMessage::AnswerChecked(checked) => self.accept_checked_answer(checked),
             SessionMessage::DismissPressed => self.dismiss_pressed(),
             SessionMessage::ConversionProgressed { finished } => {
                 self.conversion_progressed(finished);

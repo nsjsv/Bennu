@@ -21,16 +21,11 @@ pub(crate) fn open_picker_window(
     let PickerInvocation {
         request_path,
         spec,
+        memory,
+        start,
         parent,
         reply,
     } = invocation;
-    // 记忆一次读入（目录 + 视图模式）：旧版文件无 view_mode 字段时
-    // serde default 缺省，会话侧回落列表视图。
-    let memory = location::load_portal_memory();
-    let start = location::resolve_start_directory(
-        spec.start_folder.as_deref(),
-        memory.remembered_directory(),
-    );
     let mut session = PickerSession::new(
         &spec,
         request_path,

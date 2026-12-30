@@ -38,8 +38,8 @@ pub(crate) enum SessionMessage {
     EntriesTrashed {
         failure: Option<String>,
     },
-    /// 文件夹预览里双击（或回车）了一项。
-    PreviewEntryOpened {
+    /// 在列表以外打开了一项：文件夹预览里双击（或回车）的，地址栏里打的路径（已经在后台看过是什么）。
+    OpenedByPath {
         path: std::path::PathBuf,
         kind: file_core::FileKind,
     },
@@ -79,6 +79,7 @@ pub(crate) enum SessionMessage {
     },
     NameInputChanged(String),
     ConfirmPressed,
+    AnswerChecked(super::confirm::CheckedAnswer),
     DismissPressed,
     /// 转换进度：转完了几个。
     ConversionProgressed {

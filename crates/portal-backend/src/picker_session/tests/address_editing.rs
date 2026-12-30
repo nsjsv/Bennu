@@ -1,7 +1,7 @@
 //! 地址栏编辑会话的状态机测试（进入/防抖/回填/提交/取消/补全/导航）。
 //! 共享构造器见 tests/mod.rs。
 
-use super::{seeded_listing, session};
+use super::{seeded_listing, session, submit_address};
 use crate::picker_request::PickerKind;
 use crate::picker_session::PickerLocation;
 use crate::picker_session::{
@@ -46,14 +46,14 @@ fn address_editing_prefills_navigates_and_cancels() {
 
     // 空草稿提交 = 取消编辑，留在原地。
     session.update(SessionMessage::AddressEditChanged("  ".to_string()));
-    session.update(SessionMessage::AddressEditingSubmitted);
+    submit_address(&mut session);
     assert_eq!(session.current_directory().unwrap(), start);
     assert!(session.address_editing().is_none());
 
     // 相对路径拼接当前目录；成功导航后编辑态退出。
     session.update(SessionMessage::AddressEditingStarted);
     session.update(SessionMessage::AddressEditChanged("a".to_string()));
-    let effect = session.update(SessionMessage::AddressEditingSubmitted);
+    let effect = submit_address(&mut session);
     assert!(
         matches!(effect, SessionEffect::NavigateLocation(dir) if dir == PickerLocation::Directory(start.join("a")))
     );
@@ -80,7 +80,7 @@ fn submitting_prefers_selected_suggestion_over_parsed_draft() {
     // 草稿本身可解析成另一个目录：选中建议必须优先。
     editing.draft = start.join("a").to_string_lossy().into_owned();
 
-    let effect = session.update(SessionMessage::AddressEditingSubmitted);
+    let effect = submit_address(&mut session);
 
     assert!(matches!(
         effect,
@@ -101,7 +101,7 @@ fn submitting_unparsable_draft_cancels_silently_without_navigation() {
     // 空白草稿解析为 None：静默取消——不导航、不关窗、不回复。
     session.update(SessionMessage::AddressEditChanged("   ".to_string()));
 
-    let effect = session.update(SessionMessage::AddressEditingSubmitted);
+    let effect = submit_address(&mut session);
 
     assert!(matches!(effect, SessionEffect::None));
     assert_eq!(session.current_directory().unwrap(), start);
@@ -247,7 +247,7 @@ fn suggestion_row_click_requires_membership_in_current_list() {
     });
     assert!(matches!(
         effect,
-        SessionEffect::NavigateLocation(dir) if dir == PickerLocation::Directory(start.join("real"))
+        SessionEffect::LookAtTypedPath(path) if path == start.join("real")
     ));
 }
 

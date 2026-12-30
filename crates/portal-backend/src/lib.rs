@@ -145,7 +145,7 @@ fn dispatch(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
                 Err(_) => unreachable!("桥事件独占所有权"),
             };
             match bridge_event {
-                BridgeEvent::Invocation(invocation) => open_picker_window(daemon, invocation),
+                BridgeEvent::Invocation(invocation) => open_picker_window(daemon, *invocation),
                 BridgeEvent::Withdrawn { request_path } => {
                     let asked = (daemon.windows.iter())
                         .find(|(_, session)| session.request_path() == request_path);

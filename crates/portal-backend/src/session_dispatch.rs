@@ -135,6 +135,21 @@ pub(crate) fn apply_session_message(
         SessionEffect::MountConnection(id) => {
             sidebar_bridge::mount_connection_task(window_id, session, id)
         }
+        SessionEffect::CheckAnswer(unchecked) => {
+            Task::perform(picker_session::check_answer(unchecked), move |checked| {
+                Message::Session(window_id, SessionMessage::AnswerChecked(checked))
+            })
+        }
+        // 盘到时间不答、什么都没有的都当文件夹进去：列表那里会说在读、读不了。
+        SessionEffect::LookAtTypedPath(path) => Task::perform(
+            async move {
+                let kind = crate::location::kind_in_time(&path).await;
+                (path, kind.unwrap_or(file_core::FileKind::Directory))
+            },
+            move |(path, kind)| {
+                Message::Session(window_id, SessionMessage::OpenedByPath { path, kind })
+            },
+        ),
         SessionEffect::Confirmed(paths) => {
             tracing::info!("选择完成：{} 个条目", paths.len());
             crate::picker_windows::close_window(daemon, window_id)

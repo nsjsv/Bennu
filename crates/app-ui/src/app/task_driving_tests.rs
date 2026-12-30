@@ -42,6 +42,13 @@ pub(crate) fn plan_now(browser: &mut FileBrowser, task: Task<Message>) {
     });
 }
 
+/// 从别处记下来的路径打开之前平时在后台看：就地看完，按看到的做下去。
+pub(crate) fn look_now(browser: &mut FileBrowser, task: Task<Message>) {
+    take_in(browser, task, |message| {
+        matches!(message, Message::LookedAt(_))
+    });
+}
+
 /// 就地做到交出 `wanted` 说的那条消息，交回 `update`。
 pub(crate) fn take_in(
     browser: &mut FileBrowser,

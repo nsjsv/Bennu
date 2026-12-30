@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex, RwLock};
 use tempfile::TempDir;
 use url::Url;
 
-use super::targets::{local_path_from_uri, MAX_ACTIVATION_PATH_BYTES, MAX_ACTIVATION_TARGETS};
+use super::targets::{
+    answer_in_time, local_path_from_uri, workspace_by_name, MAX_ACTIVATION_PATH_BYTES,
+    MAX_ACTIVATION_TARGETS,
+};
 use super::*;
 
 fn file_manager_interface(
@@ -78,6 +81,33 @@ fn item_directories_are_revealed_in_their_parent() {
 
     assert_eq!(request.tabs[0].directory, root.path());
     assert_eq!(request.tabs[0].selected_paths, vec![directory]);
+}
+
+/// 断着的网络盘不答：不等它，给的按名字当文件夹打开，要选中的在上一级里选中，一个文件夹还是一个标签。
+#[test]
+fn a_disk_that_does_not_answer_does_not_hold_the_window_back() {
+    let (_connected, answered) = std::sync::mpsc::channel::<()>();
+    let asked = std::time::Instant::now();
+    let limit = std::time::Duration::from_millis(50);
+    assert!(answer_in_time(limit, move || answered.recv()).is_none());
+    assert!(asked.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        answer_in_time(DISK_ANSWERS_WITHIN, || 7),
+        Some(7),
+        "答得上来的照答"
+    );
+
+    let paths = ["/nas/one.txt", "/nas/two.txt"].map(PathBuf::from);
+    let tabs = |classification| workspace_by_name(&paths, classification).unwrap().tabs;
+    let opened: Vec<PathBuf> = tabs(WorkspaceClassification::CliPaths)
+        .into_iter()
+        .map(|tab| tab.directory)
+        .collect();
+    assert_eq!(opened, paths);
+    let shown = tabs(WorkspaceClassification::Items);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].directory, PathBuf::from("/nas"));
+    assert_eq!(shown[0].selected_paths, paths);
 }
 
 #[test]

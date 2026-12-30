@@ -8,7 +8,7 @@ use crate::thumbnail_cache::ColumnViewport;
 use file_operations::CompletedPathMigrations;
 
 use super::path_migration::migrate_path_map_keys;
-use super::{BrowserLocation, ListSortPreference};
+use super::ListSortPreference;
 
 mod browser_tab;
 pub(crate) use browser_tab::{AwaitedEntries, BrowserTab};
@@ -269,19 +269,14 @@ impl BrowserPane {
         }
     }
 
-    pub(crate) fn recover_from_unavailable_directory(
+    pub(crate) fn leave_unavailable_directory(
         &mut self,
         unavailable_directory: &Path,
-        parent_directory: PathBuf,
+        landing: PathBuf,
         view_mode: BrowserViewMode,
     ) {
-        let tab = self.tab_mut();
-        tab.forget_history_into(unavailable_directory, &parent_directory);
-        tab.location = BrowserLocation::Directory(parent_directory);
-        tab.choose_view_mode(view_mode);
-        tab.invalidate_cached_directory_tree();
-        tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
-        tab.listing_source = None;
+        self.tab_mut()
+            .leave_unavailable_directory(unavailable_directory, landing, view_mode);
         self.reset_directory_view();
     }
 

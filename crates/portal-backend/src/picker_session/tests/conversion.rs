@@ -1,6 +1,6 @@
 //! 调用方只收某些格式时：能转换过去的文件照样列出、可选，确认时先转换，交回转换后的文件。
 
-use super::spec;
+use super::{press_confirm, spec};
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{FilePattern, FilterRule, PickerKind};
 use crate::picker_session::conversion::{
@@ -91,7 +91,7 @@ fn confirming_a_file_that_needs_converting_converts_before_replying() {
     let png = session.row_path(1);
     session.update(session.entry_click(0, false, false));
     session.update(session.entry_click(1, true, false));
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     let SessionEffect::PrepareFiles(pending) = effect else {
         panic!("应先转换");
     };
@@ -125,7 +125,7 @@ fn confirming_a_file_that_needs_converting_converts_before_replying() {
 fn a_failed_conversion_stays_open_and_shows_why() {
     let (mut session, mut receiver) = picker_with_filter(false, FilePattern::Glob("*.jpg".into()));
     session.update(session.entry_click(1, false, false));
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let effect = session.update(SessionMessage::ConversionFinished {
         outcome: ConversionOutcome::Failed("broken".to_string()),
     });
@@ -143,7 +143,7 @@ fn a_failed_conversion_is_only_about_what_was_tried() {
     };
     let (mut session, _receiver) = picker_with_filter(true, FilePattern::Glob("*.jpg".into()));
     session.update(session.entry_click(1, false, false));
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     session.update(failed());
     session.update(SessionMessage::ConversionProgressed { finished: 0 });
     assert_eq!(session.conversion_failure(), Some("broken"));
@@ -151,7 +151,7 @@ fn a_failed_conversion_is_only_about_what_was_tried() {
     assert_eq!(session.conversion_failure(), None, "换了文件");
 
     session.update(SessionMessage::ImageSizeChosen(ImageSize::Shrunk));
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     session.update(failed());
     assert_eq!(session.conversion_failure(), Some("broken"));
     session.update(SessionMessage::ImageSizeChosen(ImageSize::Original));
@@ -162,7 +162,7 @@ fn a_failed_conversion_is_only_about_what_was_tried() {
 fn cancel_during_a_conversion_stops_it_and_keeps_the_window() {
     let (mut session, mut receiver) = picker_with_filter(false, FilePattern::Glob("*.jpg".into()));
     session.update(session.entry_click(1, false, false));
-    session.update(SessionMessage::ConfirmPressed);
+    press_confirm(&mut session);
     let effect = session.update(SessionMessage::DismissPressed);
     assert!(matches!(effect, SessionEffect::CancelConversion));
     session.update(SessionMessage::ConversionFinished {
@@ -186,8 +186,7 @@ fn removing_the_location_prepares_every_selected_photo() {
     assert!(session.offers_photo_options());
     session.update(SessionMessage::PhotoLocationChosen(PhotoLocation::Remove));
 
-    let SessionEffect::PrepareFiles(pending) = session.update(SessionMessage::ConfirmPressed)
-    else {
+    let SessionEffect::PrepareFiles(pending) = press_confirm(&mut session) else {
         panic!("照片要先去掉拍摄地点");
     };
     assert_eq!(
@@ -235,8 +234,7 @@ fn shrinking_prepares_every_selected_photo() {
     session.update(SessionMessage::ImageSizeChosen(ImageSize::Shrunk));
     assert_eq!(session.photo_location(), PhotoLocation::Keep);
 
-    let SessionEffect::PrepareFiles(pending) = session.update(SessionMessage::ConfirmPressed)
-    else {
+    let SessionEffect::PrepareFiles(pending) = press_confirm(&mut session) else {
         panic!("照片要先看大不大");
     };
     assert_eq!(

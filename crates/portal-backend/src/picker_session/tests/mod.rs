@@ -45,6 +45,33 @@ pub(crate) fn session(kind: PickerKind) -> (PickerSession, oneshot::Receiver<Pic
     (session, receiver)
 }
 
+/// 点「保存」「选择」；要在后台看盘的就地看完，回信交回去。
+fn press_confirm(session: &mut PickerSession) -> SessionEffect {
+    match session.update(SessionMessage::ConfirmPressed) {
+        SessionEffect::CheckAnswer(unchecked) => {
+            let checked = now(confirm::check_answer(unchecked));
+            session.update(SessionMessage::AnswerChecked(checked))
+        }
+        effect => effect,
+    }
+}
+
+/// 地址栏回车；是文件还是文件夹就地看完。
+fn submit_address(session: &mut PickerSession) -> SessionEffect {
+    match session.update(SessionMessage::AddressEditingSubmitted) {
+        SessionEffect::LookAtTypedPath(path) => {
+            let kind = now(crate::location::kind_in_time(&path)).unwrap_or(FileKind::Directory);
+            session.update(SessionMessage::OpenedByPath { path, kind })
+        }
+        effect => effect,
+    }
+}
+
+fn now<T>(looking: impl std::future::Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Runtime::new().expect("起得来");
+    runtime.block_on(looking)
+}
+
 pub(crate) fn seeded_listing(session: &mut PickerSession, names: &[(&str, FileKind)]) {
     let entries = names
         .iter()
@@ -186,7 +213,7 @@ fn save_file_requires_name_and_confirms_target() {
     assert!(!session.can_confirm());
 
     session.update(SessionMessage::NameInputChanged("新名字.md".to_string()));
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(matches!(effect, SessionEffect::Confirmed(_)));
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
@@ -213,13 +240,13 @@ fn save_file_existing_target_requires_overwrite_step() {
         crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List),
         reply,
     );
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     // 第一步：进入覆盖确认，不立即完成。
     assert!(matches!(effect, SessionEffect::None));
     assert_eq!(session.overwrite_targets(), [existing_file.as_path()]);
     assert_eq!(session.accept_button_label(), tr!("Overwrite"));
 
-    let effect = session.update(SessionMessage::ConfirmPressed);
+    let effect = press_confirm(&mut session);
     assert!(matches!(effect, SessionEffect::Confirmed(_)));
     assert!(matches!(
         receiver.blocking_recv().unwrap(),
@@ -493,7 +520,7 @@ fn a_file_opened_from_the_folder_preview_is_double_clicked_once_its_folder_is_li
     let inner = base.join("inner");
     let file = inner.join("photo.png");
 
-    let effect = session.update(SessionMessage::PreviewEntryOpened {
+    let effect = session.update(SessionMessage::OpenedByPath {
         path: file.clone(),
         kind: FileKind::File,
     });
@@ -530,7 +557,7 @@ fn a_folder_opened_from_the_folder_preview_is_entered_and_nothing_is_picked() {
     });
     let inner = session.current_directory().unwrap().join("inner");
 
-    let effect = session.update(SessionMessage::PreviewEntryOpened {
+    let effect = session.update(SessionMessage::OpenedByPath {
         path: inner.clone(),
         kind: FileKind::Directory,
     });

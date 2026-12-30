@@ -29,6 +29,8 @@ pub struct TextBlock {
     align: Align,
     /// 排好的字，和排它时的物理字号、折行宽度。
     shaped: Option<(f32, f32, Paragraph)>,
+    /// 字画到自己范围外面多远（逻辑像素）。
+    overhang: f32,
     /// 选中那一段的两头：拖的起点和现在的位置。
     selection: Option<(usize, usize)>,
     clicks: Clicks,
@@ -63,6 +65,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         },
         align: Align::Start,
         shaped: None,
+        overhang: 0.0,
         selection: None,
         clicks: Clicks::default(),
         stretch: Stretch::default(),
@@ -163,7 +166,7 @@ impl TextBlock {
             .selected()
             .filter(|_| self.has_focus)
             .map(|range| [range.start, range.end].map(|byte| paragraph.caret(byte).x.round()));
-        self.edges.aim(ends, paragraph.caret(from).x.round());
+        self.edges.aim(ends, || paragraph.caret(from).x.round());
     }
 
     fn hit(&self, bounds: tondo::Rect, x: f64, y: f64) -> Option<usize> {
@@ -186,7 +189,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         let cuts = |spans: &[SpanStyle]| spans.iter().map(SpanStyle::shaping).collect::<Vec<_>>();
         if self.content != incoming.content || self.size != incoming.size {
             self.selection = None;
-            self.edges.aim(None, 0.0);
+            self.edges.aim(None, || 0.0);
         }
         if self.content != incoming.content
             || self.size != incoming.size
@@ -206,7 +209,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         self.max_lines = incoming.max_lines;
         if !incoming.selectable {
             self.selection = None;
-            self.edges.aim(None, 0.0);
+            self.edges.aim(None, || 0.0);
         }
         self.selectable = incoming.selectable;
         change
@@ -236,15 +239,24 @@ impl<S: 'static> Widget<S> for TextBlock {
             .is_none_or(|(shaped_at, wrap, _)| *shaped_at != size || *wrap != width);
         if stale {
             let weight = self.size.weight();
-            let mut paragraph = match (self.spans.is_empty(), self.max_lines) {
-                (true, Some(lines)) => {
+            // 限了行数的省略号在哪跟着宽度走，换了宽度要整段重来。
+            let laid = self
+                .shaped
+                .take()
+                .filter(|(shaped_at, ..)| *shaped_at == size && self.max_lines.is_none());
+            let mut paragraph = match (laid, self.spans.is_empty(), self.max_lines) {
+                (Some((_, _, mut laid)), _, _) => {
+                    laid.rewrap(width);
+                    laid
+                }
+                (None, true, Some(lines)) => {
                     cx.text()
                         .clamped_paragraph(&self.content, size, weight, width, lines)
                 }
-                (true, None) => cx
+                (None, true, None) => cx
                     .text()
                     .paragraph(&self.content, size, weight, Some(width)),
-                (false, _) => {
+                (None, false, _) => {
                     let parts: Vec<(&str, FontStyle)> = span_ranges(&self.spans)
                         .map(|(range, span)| (&self.content[range], span.font(weight)))
                         .collect();
@@ -255,10 +267,10 @@ impl<S: 'static> Widget<S> for TextBlock {
             match (self.align, hugs) {
                 (Align::Center, true) => {
                     let widest = paragraph.width().ceil();
-                    paragraph.center_lines(cx.text(), widest);
+                    paragraph.center_lines(widest);
                 }
-                (Align::Center, false) => paragraph.center_lines(cx.text(), width),
-                (_, true) => paragraph.hug(cx.text()),
+                (Align::Center, false) => paragraph.center_lines(width),
+                (_, true) => paragraph.hug(),
                 (_, false) => {}
             }
             self.shaped = Some((size, width, paragraph));
@@ -273,11 +285,16 @@ impl<S: 'static> Widget<S> for TextBlock {
             _ => width,
         };
         let height = paragraph.height().ceil();
+        self.overhang = paragraph.overhang() / scale;
         cx.set_float(
             self.menu
                 .panel(Editing::ReadOnly, self.selected().is_some()),
         );
         constraints.fit(self.frame, Extent::new(natural, height), scale)
+    }
+
+    fn reach(&self) -> f32 {
+        self.overhang
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

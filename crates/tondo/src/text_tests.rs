@@ -154,11 +154,7 @@ fn ideographs_never_lose_their_width() {
     let mut text = TextSystem::new();
     let sample = "窗口透明（背后模糊）胃肯脊";
     let line = text.line(sample, 17.0, FontWeight::Regular);
-    let glyphs: Vec<_> = line
-        .buffer
-        .layout_runs()
-        .flat_map(|run| run.glyphs.iter())
-        .collect();
+    let glyphs = &line.glyphs;
     assert_eq!(glyphs.len(), sample.chars().count());
     for pair in glyphs.windows(2) {
         assert!(
@@ -352,5 +348,84 @@ fn a_separator_between_two_directions_is_laid_out() {
         assert!(text.line(&mixed, 20.0, FontWeight::Regular).width() > 0.0);
         let paragraph = text.paragraph(&mixed, 20.0, FontWeight::Regular, Some(80.0));
         assert!(paragraph.caret(mixed.len()).x > 0.0);
+    }
+}
+
+/// 照字母表接起来的字和交给排版库从头排的一样：字形、位置、宽，每个字号、每种粗细，连着的空格、结尾的空格也是。
+#[test]
+fn plain_words_put_together_from_letters_match_shaping_them() {
+    let mut text = TextSystem::new();
+    let every: String = (' '..='~').collect();
+    for words in [
+        "2026-12-29  14:05 ",
+        "Weekly AV To. report (final).pdf",
+        "",
+        " ",
+        &every,
+    ] {
+        for weight in [FontWeight::Regular, FontWeight::Medium] {
+            for size in [11.0, 13.5, 27.0] {
+                let joined = text.plain_row(words, size, weight);
+                let shaped = text.shaped_row(words, size, weight);
+                assert!(
+                    (joined.width - shaped.width).abs() < 0.01,
+                    "{words:?} {} {}",
+                    joined.width,
+                    shaped.width
+                );
+                assert_eq!(joined.glyphs.len(), shaped.glyphs.len(), "{words:?}");
+                for (glyph, shaped) in joined.glyphs.iter().zip(&shaped.glyphs) {
+                    assert!((glyph.x - shaped.x).abs() < 0.01, "{words:?}");
+                    let of = |glyph: &cosmic_text::LayoutGlyph| {
+                        let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+                        (
+                            key.font_id,
+                            key.glyph_id,
+                            key.font_size_bits,
+                            key.font_weight,
+                            key.flags,
+                        )
+                    };
+                    assert_eq!(of(glyph), of(shaped), "{words:?}");
+                    assert_eq!((glyph.start, glyph.end), (shaped.start, shaped.end));
+                }
+            }
+        }
+    }
+}
+
+/// 只重画一行字下面（旁边那一行变了）时，这一行伸过去的笔画也要补上：阿拉伯字母下面的点不能被擦掉。
+#[test]
+fn letters_that_stick_out_of_their_line_survive_a_repaint_next_to_it() {
+    let mut text = TextSystem::new();
+    let black = Color::hex(0x000000);
+    for words in ["عربي", "བརྒྱུད"] {
+        let line = text.line(words, 13.0, FontWeight::Regular);
+        let block = text.paragraph(words, 13.0, FontWeight::Regular, None);
+        assert_eq!(line.overhang(), block.overhang(), "{words:?}");
+        let below = 10 + line.height() as i32;
+        let whole = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+        // 紧挨着行底的一块本来就算碰到这一行，再隔开一行像素的才靠伸出去多远来认。
+        let edges = [0, 9, 10, below, below + 1, HEIGHT as i32];
+        let parts: Vec<Rect> = (edges.windows(2))
+            .map(|edge| Rect::from_edges(0, edge[0], WIDTH as i32, edge[1]))
+            .collect();
+        let mut painted = |areas: &[Rect]| {
+            let mut canvases = [Canvas::new(WIDTH, HEIGHT), Canvas::new(WIDTH, HEIGHT)];
+            for area in areas {
+                for canvas in &mut canvases {
+                    canvas.painter(*area).fill_rect(whole, Color::hex(0xffffff));
+                }
+                let [one, many] = &mut canvases;
+                line.draw(&mut one.painter(*area), &mut text, 10, 10, black);
+                block.draw(&mut many.painter(*area), &mut text, (10, 10), black);
+            }
+            canvases
+        };
+        for (at_once, in_parts) in painted(&[whole]).iter().zip(&painted(&parts)) {
+            let differs = |&(x, y): &(u32, u32)| at_once.rgba_at(x, y) != in_parts.rgba_at(x, y);
+            let mut pixels = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x, y)));
+            assert_eq!(pixels.find(differs), None, "{words:?}");
+        }
     }
 }

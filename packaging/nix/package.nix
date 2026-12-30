@@ -29,6 +29,7 @@ let
   # 运行时才加载（dlopen）的库：写进主程序的库搜索路径。不用 LD_LIBRARY_PATH：
   # 它会传给 Bennu 起的每个程序（终端面板里的 shell、打开文件用的程序）。
   runtimeLibraries = [
+    fontconfig
     libGL
     libxkbcommon
     vulkan-loader

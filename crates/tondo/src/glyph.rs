@@ -3,6 +3,7 @@
 //! 画的那几个线程，谁碰到谁做，同一个字形只做一次。
 
 use std::cell::RefCell;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::{Arc, OnceLock};
 
 use cosmic_text::{CacheKey, CacheKeyFlags, Font, SwashImage};
@@ -16,6 +17,9 @@ thread_local! {
 
 pub(crate) struct Glyph {
     key: CacheKey,
+    /// 哪个字形（哪个字体的哪个字、多大、落在像素的哪个小数位置），拿来做缓存的键。撞了会画成别的字，所以用
+    /// 标准库那种慢一点、不会撞的算法；显卡那一路每帧每个字都要用，建的时候就算好。
+    pub(crate) id: u64,
     font: Arc<Font>,
     image: OnceLock<Option<SwashImage>>,
 }
@@ -24,17 +28,10 @@ impl Glyph {
     pub(crate) fn new(key: CacheKey, font: Arc<Font>) -> Self {
         Self {
             key,
+            id: BuildHasherDefault::<DefaultHasher>::default().hash_one(key),
             font,
             image: OnceLock::new(),
         }
-    }
-
-    /// 哪个字形（哪个字体的哪个字、多大、落在像素的哪个小数位置），拿来做缓存的键。
-    pub(crate) fn id(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.key.hash(&mut hasher);
-        hasher.finish()
     }
 
     /// 已经光栅化过了。

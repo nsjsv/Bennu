@@ -531,16 +531,20 @@ impl<'a> Raster<'a> {
     /// 按 8 位覆盖率蒙版（`target` 那么大，一行接一行）画一块颜色。
     pub(crate) fn draw_mask(&mut self, target: Rect, mask: &[u8], color: Color) {
         let area = target.intersect(self.clip);
-        let solid = color.premultiplied(1.0);
+        if area.is_empty() {
+            return;
+        }
+        let solid = u32::from_le_bytes(color.premultiplied(1.0));
+        let fade = self.fade;
         for y in area.y..area.bottom() {
-            let mask_row = (y - target.y) as usize * target.width as usize;
-            for x in area.x..area.right() {
-                let coverage = u32::from(mask[mask_row + (x - target.x) as usize]);
-                if coverage == 0 {
-                    continue;
+            let from = (y - target.y) * target.width + area.x - target.x;
+            let coverages = &mask[from as usize..][..area.width as usize];
+            let span = self.span_mut(y, area.x, area.right());
+            for (pixel, coverage) in span.as_chunks_mut::<4>().0.iter_mut().zip(coverages) {
+                if *coverage != 0 {
+                    let source = scale_channels(solid, u32::from(*coverage));
+                    blend(pixel, scale_channels(source, fade).to_le_bytes());
                 }
-                let scale = |channel: u8| div255(u32::from(channel) * coverage) as u8;
-                self.blend_pixel(x, y, solid.map(scale));
             }
         }
     }

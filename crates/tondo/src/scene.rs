@@ -5,15 +5,16 @@
 //! 线程按这几行裁着画一模一样（按区域重画本来就要求裁着画和整块画结果相同）。要读已经画好的像素的那一步
 //! （背后模糊）是分界：前面的都画完它才做，它做完后面的才接着画。
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cosmic_text::{SwashContent, SwashImage};
+use cosmic_text::SwashContent;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::corner::{CornerMask, RoundedShape};
-use crate::glyph::Glyph;
+use crate::glyph_run::GlyphRun;
 use crate::image_region::ImageRegion;
 use crate::raster::Raster;
 use crate::shadow::ShadowField;
@@ -88,10 +89,11 @@ pub(crate) enum Command {
         color: Color,
         turn: f32,
     },
-    /// 一个字形，`origin` 是它在基线上的起点：灰度的按 `color` 盖，彩色的（表情）照原色画。
-    Glyph {
+    /// 一行字里的第 `range` 个字形，`origin` 是这一行的左边、基线：灰度的按 `color` 盖，彩色的（表情）照原色画。
+    Glyphs {
         origin: (i32, i32),
-        glyph: Arc<Glyph>,
+        run: Arc<GlyphRun>,
+        range: Range<u32>,
         color: Color,
     },
     /// 带圆角的图片：`shape` 是 `frame` 带上圆角，`corners` 是它的角的覆盖率表。
@@ -190,7 +192,7 @@ impl Step {
             | Command::Replace { .. }
             | Command::Stroke { .. }
             | Command::Mask { .. }
-            | Command::Glyph { .. }
+            | Command::Glyphs { .. }
             | Command::Image { .. }
             | Command::ImageRegion { .. }
             | Command::Shadow { .. }
@@ -205,26 +207,30 @@ impl Step {
     /// 画到的地方真正有多大：字形这时已经光栅化了，按它实际的大小；别的就是记的时候算的。
     pub(crate) fn drawn_bounds(&self) -> Rect {
         match &self.command {
-            Command::Glyph { origin, glyph, .. } => glyph
-                .image()
-                .map_or(Rect::default(), |image| glyph_frame(*origin, image))
+            Command::Glyphs {
+                origin, run, range, ..
+            } => run
+                .images(range)
+                .fold(Rect::default(), |bounds, (frame, ..)| bounds.union(frame))
+                .translate(origin.0, origin.1)
                 .intersect(self.clip),
             _ => self.reach,
         }
     }
 
     /// 淡下去的一组里这一步能不能直接画在底下的像素上（[`Raster::fade`]）：直接换色的不和底下混，
-    /// 套着的一组自己要先画进一层，都得先画进组的那一层。
+    /// 套着的一组自己要先画进一层，叠着的字形会互相透出来，都得先画进组的那一层。
     pub(crate) fn fades_in_place(&self) -> bool {
-        !matches!(
-            self.command,
-            Command::Clear { .. } | Command::Replace { .. } | Command::Group { .. }
-        )
+        match &self.command {
+            Command::Clear { .. } | Command::Replace { .. } | Command::Group { .. } => false,
+            Command::Glyphs { run, range, .. } => range.len() == 1 || !run.overlaps(),
+            _ => true,
+        }
     }
 
     pub(crate) fn paint(&self, raster: &mut Raster) {
         raster.restrict(self.clip);
-        if raster.clip.is_empty() {
+        if !raster.clip.intersects(self.reach) {
             return;
         }
         match &self.command {
@@ -266,20 +272,21 @@ impl Step {
                 turn,
                 ..
             } => raster.draw_turned_mask(*frame, mask, *turn, *color),
-            Command::Glyph {
+            Command::Glyphs {
                 origin,
-                glyph,
+                run,
+                range,
                 color,
             } => {
-                let Some(image) = glyph.image() else {
-                    return;
-                };
-                let frame = glyph_frame(*origin, image);
-                match image.content {
-                    SwashContent::Mask => raster.draw_mask(frame, &image.data, *color),
-                    SwashContent::Color => raster.draw_rgba(frame, &image.data),
-                    // 只按灰度光栅化，不会出现分色蒙版。
-                    SwashContent::SubpixelMask => {}
+                for (frame, _, image) in run.images(range) {
+                    let frame = frame.translate(origin.0, origin.1);
+                    match image.content {
+                        SwashContent::Color => raster.draw_rgba(frame, &image.data),
+                        // 只按灰度光栅化，不会出现分色蒙版。
+                        SwashContent::Mask | SwashContent::SubpixelMask => {
+                            raster.draw_mask(frame, &image.data, *color);
+                        }
+                    }
                 }
             }
             Command::Image {
@@ -333,16 +340,6 @@ impl Step {
             Command::Blur { .. } | Command::BlurAgain { .. } => {}
         }
     }
-}
-
-/// 字形光栅化出来的那块在画布上的位置：`origin` 是它在基线上的起点。
-fn glyph_frame(origin: (i32, i32), image: &SwashImage) -> Rect {
-    Rect::new(
-        origin.0 + image.placement.left,
-        origin.1 - image.placement.top,
-        image.placement.width as i32,
-        image.placement.height as i32,
-    )
 }
 
 /// 把 `steps` 画进整块画布的像素（`width` 宽）里的 `regions`（互不重叠的几块，每一步只画在它自己那块里）。

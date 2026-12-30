@@ -10,9 +10,9 @@ fn typing_in_one_line_leaves_the_others_as_they_were_laid_out() {
     let mut system = TextSystem::new();
     let mut paragraph = laid(&mut system, "first\nsecond\nthird\nfourth", Some(200.0));
     let rows = |paragraph: &Paragraph| -> Vec<_> {
-        let lines = paragraph.buffer.lines.iter();
+        let lines = paragraph.lines.iter();
         lines
-            .map(|line| line.layout_opt().expect(LAID).as_ptr())
+            .map(|line| line.rows(paragraph.size, paragraph.room).as_ptr())
             .collect()
     };
     let before = rows(&paragraph);
@@ -80,7 +80,7 @@ fn a_rewrapped_paragraph_is_what_laying_it_out_at_that_width_gives() {
     let mut system = TextSystem::new();
     let mut paragraph = laid(&mut system, TEXT, Some(90.0));
     for width in [140.0, 60.0, 0.0, 1000.0, 90.0] {
-        paragraph.rewrap(&mut system, width);
+        paragraph.rewrap(width);
         let anew = laid(&mut system, TEXT, Some(width));
         assert_eq!(paragraph.places(), anew.places(), "宽 {width}");
         assert_eq!(paragraph.tops, anew.tops, "宽 {width}");

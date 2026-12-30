@@ -1,3 +1,4 @@
+use std::process::Command;
 use std::sync::Arc;
 
 use cosmic_text::fontdb;
@@ -24,24 +25,6 @@ fn database_with_families(families: &[&str]) -> fontdb::Database {
     database
 }
 
-#[test]
-fn takes_the_first_family_line() {
-    assert_eq!(
-        parse_fontconfig_family(b"Noto Sans\n"),
-        Some("Noto Sans".to_owned())
-    );
-    assert_eq!(
-        parse_fontconfig_family(b"  Noto Sans CJK SC \nignored"),
-        Some("Noto Sans CJK SC".to_owned())
-    );
-}
-
-#[test]
-fn rejects_empty_output() {
-    assert_eq!(parse_fontconfig_family(b""), None);
-    assert_eq!(parse_fontconfig_family(b"   \n"), None);
-}
-
 /// sans-serif 先配了一款西文字体时，fontconfig 排在头一个的没有汉字；汉字要用排在后面、真正支持
 /// 简中的黑体，按 fontconfig 的先后。日文宋体这种不支持简中的不算，支持简中的宋体也不算。
 #[test]
@@ -53,7 +36,7 @@ WenQuanYi Micro Hei\u{1f}en|zh-cn\u{1e}\
 Noto Serif CJK SC\u{1f}ja|ko|zh-cn\u{1e}\
 Sarasa UI SC\u{1f}zh-cn\u{1e}\
 Broken\u{1e}";
-    let candidates = Candidates::parse(sorted.as_bytes());
+    let candidates = Candidates::parse(sorted);
     assert_eq!(
         candidates.sans_supporting("zh-cn"),
         ["WenQuanYi Micro Hei", "Sarasa UI SC"]
@@ -102,7 +85,7 @@ DejaVu Serif\u{1f}en|fr\u{1e}\
 WenQuanYi Zen Hei\u{1f}zh-cn\u{1e}\
 AR PL UMing CN\u{1f}zh-cn|zh-tw\u{1e}\
 Noto Serif CJK JP\u{1f}ja\u{1e}";
-    let candidates = Candidates::parse(sorted.as_bytes());
+    let candidates = Candidates::parse(sorted);
     let same = |family: &str, _region: HanRegion| family.to_owned();
     let not_sans = candidates.not_sans_cjk();
     assert_eq!(not_sans, ["AR PL UMing CN", "Noto Serif CJK JP"]);
@@ -256,16 +239,6 @@ fn a_missing_choice_follows_the_system() {
     );
     assert_eq!(chosen_or_system(&database, "Gone Sans", system()), system());
     assert_eq!(chosen_or_system(&database, "", system()), system());
-}
-
-/// 答案再长也收得全：比管道装得下的长时，等它退出了才读就会互相等死。
-#[test]
-fn an_answer_longer_than_the_pipe_arrives_whole() {
-    let answered = start_query("head", &["-c", "300000", "/dev/zero"]);
-    assert_eq!(
-        finish_query(answered).map(|answer| answer.len()),
-        Some(300_000)
-    );
 }
 
 const CHOSEN_FONT_CHILD_ENV: &str = "TONDO_CHOSEN_FONT_TEST";

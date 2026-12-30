@@ -240,7 +240,7 @@ impl<S: 'static> MarkdownView<S> {
             .selected()
             .filter(|_| self.has_focus)
             .map(|(start, end)| [start, end].map(|spot| sheet.caret(spot).0.round()));
-        self.edges.aim(ends, sheet.caret(from).0.round());
+        self.edges.aim(ends, || sheet.caret(from).0.round());
     }
 
     /// 选中的那一段，前头在前（空的不算）。
@@ -388,7 +388,7 @@ impl<S: 'static> Widget<S> for MarkdownView<S> {
             self.sheet = None;
             change |= Change::LAYOUT | Change::PAINT;
         } else if self.pictures_seen != self.pictures.revision() {
-            change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
+            change |= Change::LAYOUT | Change::PAINT;
         }
         if !Arc::ptr_eq(&self.document, &incoming.document) {
             self.folds = self.folds.carried_on(&incoming.document);
@@ -397,7 +397,7 @@ impl<S: 'static> Widget<S> for MarkdownView<S> {
             self.destination = None;
             self.sheet = None;
             self.selection = None;
-            self.edges.aim(None, 0.0);
+            self.edges.aim(None, || 0.0);
             change |= Change::LAYOUT | Change::PAINT;
         }
         if self.current_mark().is_some() && self.current_mark() != current.as_ref() {
@@ -467,6 +467,9 @@ impl<S: 'static> Widget<S> for MarkdownView<S> {
             }
             self.follow_folds(cx.text(), None);
         }
+        if self.motion.is_moving() {
+            cx.animate();
+        }
         cx.unfold_in_sight();
         let height = self.motion.height();
         cx.set_float(
@@ -512,6 +515,12 @@ impl<S: 'static> Widget<S> for MarkdownView<S> {
             self.painted = self.edges.places();
         }
         moved
+    }
+
+    fn reach(&self) -> f32 {
+        (self.sheet.as_ref()).map_or(0.0, |(form, sheet)| {
+            sheet.overhang() * self.zoom / form.scale()
+        })
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

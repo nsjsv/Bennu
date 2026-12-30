@@ -239,7 +239,7 @@ impl Motion {
     pub(super) fn aim(&mut self, caret: Rect, ends: Option<[f32; 2]>, height: f32) {
         let (x, top) = (caret.x as f32, caret.y as f32);
         self.caret_size = (caret.width as f32, caret.height as f32);
-        self.edges.aim(ends, self.caret[0].value() as f32);
+        self.edges.aim(ends, || self.caret[0].value() as f32);
         self.caret[0].set_target(f64::from(x));
         self.caret[1].set_target(f64::from(top));
         // 变高当场到位：光标到了新的末尾，外面的滚动区这就要滚过去，量出来的得是真的高。变矮了慢慢收。
@@ -578,6 +578,10 @@ impl Motion {
             animation.change |= Change::LAYOUT;
         }
         animation
+    }
+
+    pub(super) fn is_moving(&mut self) -> bool {
+        self.springs().any(|spring| !spring.is_settled())
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {

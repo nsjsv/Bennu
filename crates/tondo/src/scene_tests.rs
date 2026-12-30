@@ -2,7 +2,7 @@
 
 use super::band_count;
 use crate::raster::scale_channels;
-use crate::{Canvas, Color, FontWeight, Frost, Image, Painter, Rect, TextSystem};
+use crate::{Canvas, Color, FontStyle, FontWeight, Frost, Image, Painter, Rect, TextSystem};
 
 /// 一整窗那么大：切成几条，画不完时几个线程一起画。
 const SIZE: (u32, u32) = (2560, 1440);
@@ -299,7 +299,7 @@ fn several_regions_painted_together_match_painting_them_one_by_one() {
 }
 
 /// 淡下去的一组拆开画（叠着的几步一层、和谁都不叠的直接淡着画）：和整组先画进一层再按浓度混上来一个
-/// 像素都不差。组里有一行字、两块叠着的圆角（文件夹）、单独的方块、圆、线、阴影、图片。
+/// 像素都不差。组里有两行字（一行的字母左右叠着）、两块叠着的圆角（文件夹）、单独的方块、圆、线、阴影、图片。
 #[test]
 fn a_faded_group_painted_in_pieces_matches_one_layer() {
     const OPACITY: f32 = 0.4;
@@ -307,11 +307,17 @@ fn a_faded_group_painted_in_pieces_matches_one_layer() {
     let area = Rect::new(0, 0, width as i32, height as i32);
     let mut text = TextSystem::new();
     let line = text.line("文件夹 Folder 0123", 15.0, FontWeight::Medium);
+    let slanted = FontStyle {
+        italic: true,
+        ..FontStyle::default()
+    };
+    let touching = text.rich_line(&[("fjfTjfyf", slanted)], 22.0);
     let image = Image::from_rgba(12, 10, [200, 120, 40, 255].repeat(12 * 10)).expect("尺寸对");
     let content = |painter: &mut Painter, text: &mut TextSystem| {
         painter.fill_rounded_rect(Rect::new(8, 20, 14, 8), 2.0, Color::hex(0xd9a441));
         painter.fill_rounded_rect(Rect::new(8, 24, 30, 22), 4.0, Color::hex(0xe8b54f));
         line.draw(painter, text, 48, 26, Color::hex(0xf0f0f0));
+        touching.draw(painter, text, 48, 46, Color::rgba(1.0, 1.0, 1.0, 0.7));
         painter.fill_rect(Rect::new(250, 30, 20, 20), Color::hex(0x3a86ff));
         painter.fill_circle((300.0, 40.0), 9.0, Color::hex(0xff006e));
         painter.draw_polyline(&[(320.0, 20.0), (340.0, 60.0)], 2.0, Color::hex(0x8ecae6));

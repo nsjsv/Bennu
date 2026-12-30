@@ -156,9 +156,10 @@ impl Keepsake {
 }
 
 impl Sheet {
-    /// 和画笔裁剪范围上下相交的块（`origin` 是整篇左上角在画布上的位置，块最多挪 `reach`）。
+    /// 和画笔裁剪范围上下相交的块（`origin` 是整篇左上角在画布上的位置，块最多挪 `reach`），字伸出去的那一点也算。
     fn visible(&self, painter: &Painter, origin: (i32, i32), reach: i32) -> Range<usize> {
         let clip = painter.clip();
+        let reach = reach + self.overhang().ceil() as i32;
         let top = (clip.y - origin.1 - reach) as f32;
         let bottom = (clip.bottom() - origin.1 + reach) as f32;
         let first = self

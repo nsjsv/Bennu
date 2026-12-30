@@ -191,13 +191,16 @@ impl Renderer {
                         self.place(frame, Sheet::Masks, key, at, coverage, sprite);
                     }
                 }
-                Some(Primitive::Rgba {
-                    frame: at,
-                    pixels,
-                    key,
-                }) => {
-                    if let Some(sprite) = SpriteInstance::color_glyph(at, clip) {
-                        self.place(frame, Sheet::Colors, key, at, pixels, sprite);
+                Some(Primitive::Glyphs { glyphs, color }) => {
+                    for glyph in glyphs.iter() {
+                        let at = glyph.frame;
+                        let (sheet, sprite) = match glyph.colored {
+                            true => (Sheet::Colors, SpriteInstance::color_glyph(at, clip)),
+                            false => (Sheet::Masks, SpriteInstance::mask(at, 0.0, clip, color)),
+                        };
+                        if let Some(sprite) = sprite {
+                            self.place(frame, sheet, glyph.key, at, glyph.pixels, sprite);
+                        }
                     }
                 }
                 Some(Primitive::Image {

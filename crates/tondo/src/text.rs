@@ -1,14 +1,22 @@
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, Weight};
+use cosmic_text::{
+    Attrs, Buffer, CacheKey, Family, FontSystem, LayoutGlyph, Metrics, Shaping, Style, Weight,
+};
+use rustc_hash::FxHashMap;
 
 use crate::fonts::interface_fonts;
 use crate::glyph::Glyph;
-use crate::scene::Command;
+use crate::glyph_run::{record_row, GlyphPaint, GlyphRun, Placed};
 use crate::{Color, Painter, Rect};
+
+/// 简单的排法认的字（[`is_plain`]）去掉控制字符剩下的头一个、最后一个：空格到 `~`。
+const FIRST_LETTER: u8 = b' ';
+const LAST_LETTER: u8 = b'~';
 
 fn is_plain(text: &str) -> bool {
     text.is_ascii() && !text.contains('\t')
@@ -112,8 +120,10 @@ impl From<FontWeight> for FontStyle {
 pub struct TextSystem {
     fonts: Fonts,
     /// 用到过的字形（见 [`crate::glyph`]）；找不到字体的是 `None`。
-    glyphs: HashMap<CacheKey, Option<Arc<Glyph>>>,
+    glyphs: FxHashMap<CacheKey, Option<Arc<Glyph>>>,
     ellipses: HashMap<(u32, FontWeight), Rc<TextLine>>,
+    /// 各种粗细的字母表（[`Self::plain_glyphs`]），字号为 1 时的，从 [`FIRST_LETTER`] 起一个字一个字形。
+    alphabets: HashMap<FontWeight, Rc<Laid>>,
     /// 界面字体、等宽字体各自的基线（[`Self::baseline`]），字号为 1 时的。
     baselines: [Option<f32>; 2],
 }
@@ -129,8 +139,9 @@ impl TextSystem {
     pub fn new() -> Self {
         Self {
             fonts: Fonts::load(),
-            glyphs: HashMap::new(),
+            glyphs: FxHashMap::default(),
             ellipses: HashMap::new(),
+            alphabets: HashMap::new(),
             baselines: [None; 2],
         }
     }
@@ -148,6 +159,18 @@ impl TextSystem {
                 font.map(|font| Arc::new(Glyph::new(key, font)))
             })
             .clone()
+    }
+
+    /// 排好的一行备成画的时候用的。
+    pub(crate) fn glyph_run(&mut self, glyphs: &[LayoutGlyph]) -> Arc<GlyphRun> {
+        let placed = glyphs.iter().map(|glyph| {
+            let physical = glyph.physical((0.0, 0.0), 1.0);
+            Placed {
+                at: (physical.x, physical.y),
+                glyph: self.glyph(physical.cache_key),
+            }
+        });
+        Arc::new(GlyphRun::new(placed.collect()))
     }
 
     pub(crate) fn attrs(style: impl Into<FontStyle>) -> Attrs<'static> {
@@ -189,34 +212,99 @@ impl TextSystem {
 
     /// 排好一行字。`size` 是物理像素下的字号：按真实像素排、按真实像素光栅化，缩放时才不发虚。
     pub fn line(&mut self, text: &str, size: f32, weight: FontWeight) -> TextLine {
-        let metrics = Metrics::new(size, line_height(size));
+        let text = visible_controls(text);
+        let laid = match is_plain(&text) {
+            true => self.plain_row(&text, size, weight),
+            false => self.shaped_row(&text, size, weight),
+        };
+        self.text_line(laid, size, weight, false)
+    }
+
+    fn text_line(
+        &mut self,
+        laid: Laid,
+        size: f32,
+        weight: FontWeight,
+        monospace: bool,
+    ) -> TextLine {
+        TextLine {
+            glyphs: laid.glyphs,
+            width: laid.width,
+            stature: laid.stature,
+            height: line_height(size),
+            baseline: self.baseline(size, monospace),
+            size,
+            weight,
+            run: OnceCell::new(),
+        }
+    }
+
+    /// 简单的排法里一个字什么样和旁边是什么字无关，多宽只跟着字号走：整张字母表排一次，之后照着一个个接起来。
+    /// 日期、大小这些一屏几百个，个个从头排光这一样就要一毫秒。
+    fn plain_row(&mut self, text: &str, size: f32, weight: FontWeight) -> Laid {
+        let alphabet = match self.alphabets.get(&weight) {
+            Some(alphabet) => Rc::clone(alphabet),
+            None => {
+                let letters: String = (FIRST_LETTER..=LAST_LETTER).map(char::from).collect();
+                let alphabet = Rc::new(self.shaped_row(&letters, 1.0, weight));
+                self.alphabets.insert(weight, Rc::clone(&alphabet));
+                alphabet
+            }
+        };
+        let mut width = 0.0;
+        let glyphs = (text.bytes().enumerate())
+            .map(|(at, letter)| {
+                let mut glyph = alphabet.glyphs[usize::from(letter - FIRST_LETTER)].clone();
+                (glyph.start, glyph.end) = (at, at + 1);
+                glyph.font_size = size;
+                glyph.x = width;
+                glyph.w *= size;
+                width += glyph.w;
+                glyph
+            })
+            .collect();
+        Laid {
+            glyphs,
+            width,
+            stature: alphabet.stature.sized(size),
+        }
+    }
+
+    fn shaped_row(&mut self, text: &str, size: f32, weight: FontWeight) -> Laid {
         let attrs = Attrs::new()
             .family(Family::SansSerif)
             .weight(weight.to_cosmic());
-        let text = visible_controls(text);
+        let mut buffer = self.empty_buffer(size);
+        buffer.set_text(self.fonts(), text, &attrs, shaping_for(text), None);
+        self.only_row(buffer)
+    }
+
+    fn empty_buffer(&mut self, size: f32) -> Buffer {
         let fonts = self.fonts();
-        let mut buffer = Buffer::new(fonts, metrics);
+        let mut buffer = Buffer::new(fonts, Metrics::new(size, line_height(size)));
         buffer.set_tab_width(fonts, TAB_WIDTH);
-        buffer.set_text(fonts, &text, &attrs, shaping_for(&text), None);
-        buffer.shape_until_scroll(fonts, false);
-        let width = buffer
-            .layout_runs()
-            .map(|run| run.line_w)
-            .fold(0.0, f32::max);
-        TextLine {
-            buffer,
-            width,
-            height: metrics.line_height,
-            baseline: self.baseline(size, false),
-            size,
-            weight,
+        buffer
+    }
+
+    /// `buffer` 里唯一的那一行：换行的字符都换成了符号（[`visible_controls`]），又没给宽度，折不出第二行。
+    fn only_row(&mut self, mut buffer: Buffer) -> Laid {
+        buffer.shape_until_scroll(self.fonts(), false);
+        let mut rows = (buffer.lines.iter()).flat_map(|line| line.layout_opt().expect("刚排好"));
+        let row = rows.next().expect("空的也有一行");
+        debug_assert!(rows.next().is_none(), "一行字排成了几行");
+        Laid {
+            width: row.w,
+            stature: Stature {
+                ascent: row.max_ascent,
+                descent: row.max_descent,
+            },
+            glyphs: row.glyphs.clone(),
         }
     }
 
     /// 排好一行分几段的字（搜索结果里标出匹配的那几个字）：各段自己的字体，画的时候各段自己的
     /// 颜色（[`TextLine::draw_spans`]，按段的先后给）。
     pub fn rich_line(&mut self, spans: &[(&str, FontStyle)], size: f32) -> TextLine {
-        let metrics = Metrics::new(size, line_height(size));
         let weight = spans
             .first()
             .map_or(FontWeight::Regular, |(_, style)| style.weight);
@@ -231,27 +319,14 @@ impl TextSystem {
         } else {
             Shaping::Advanced
         };
-        let fonts = self.fonts();
-        let mut buffer = Buffer::new(fonts, metrics);
-        buffer.set_tab_width(fonts, TAB_WIDTH);
+        let mut buffer = self.empty_buffer(size);
         let attrs = spans
             .iter()
             .enumerate()
             .map(|(index, (text, style))| (&**text, Self::attrs(*style).metadata(index)));
-        buffer.set_rich_text(fonts, attrs, &Self::attrs(weight), shaping, None);
-        buffer.shape_until_scroll(fonts, false);
-        let width = buffer
-            .layout_runs()
-            .map(|run| run.line_w)
-            .fold(0.0, f32::max);
-        TextLine {
-            buffer,
-            width,
-            height: metrics.line_height,
-            baseline: self.baseline(size, monospace),
-            size,
-            weight,
-        }
+        buffer.set_rich_text(self.fonts(), attrs, &Self::attrs(weight), shaping, None);
+        let laid = self.only_row(buffer);
+        self.text_line(laid, size, weight, monospace)
     }
 
     pub(crate) fn ellipsis(&mut self, size: f32, weight: FontWeight) -> Rc<TextLine> {
@@ -265,7 +340,7 @@ impl TextSystem {
     }
 }
 
-/// 字体库。头一次读系统字体要 30 毫秒上下（排版库起 `fc-list` 列字体，再问 fontconfig 挑哪款），在另一个线程上读，
+/// 字体库。头一次读系统字体要十几毫秒（问 fontconfig 装了哪些、挑哪款），在另一个线程上读，
 /// 和平台连显示服务器、开窗口同时进行。
 struct Fonts {
     loading: Option<std::thread::JoinHandle<FontSystem>>,
@@ -297,12 +372,15 @@ impl Fonts {
 
 /// 排好的一行字，画的时候只换颜色和位置，不重新排。
 pub struct TextLine {
-    buffer: Buffer,
+    glyphs: Vec<LayoutGlyph>,
     width: f32,
+    stature: Stature,
     height: f32,
     baseline: f32,
     size: f32,
     weight: FontWeight,
+    /// 头一次画时备好。
+    run: OnceCell<Arc<GlyphRun>>,
 }
 
 impl TextLine {
@@ -312,8 +390,12 @@ impl TextLine {
 
     /// 每个字形从文字的第几个字节来、占多宽（物理像素）。
     pub fn advances(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
-        let glyphs = self.buffer.layout_runs().flat_map(|run| run.glyphs);
-        glyphs.map(|glyph| (glyph.start, glyph.w))
+        self.glyphs.iter().map(|glyph| (glyph.start, glyph.w))
+    }
+
+    /// 画出来最多伸出这一行（[`Self::height`]）多远（物理像素），见 [`LineBox::overhang`]。
+    pub fn overhang(&self) -> f32 {
+        self.line_box().overhang(self.stature)
     }
 
     pub fn height(&self) -> f32 {
@@ -342,24 +424,18 @@ impl TextLine {
         cell: f32,
         color: Color,
     ) {
-        let clip = painter.clip();
-        for run in self.buffer.layout_runs() {
-            let line = LineBox::of(&run, self.baseline);
-            if !line.meets(clip, top) {
-                continue;
-            }
-            for glyph in run.glyphs {
-                let left = x + glyph.start as f32 * cell + (cell - glyph.w) / 2.0 - glyph.x;
-                record_glyph(
-                    painter,
-                    text,
-                    glyph,
-                    line,
-                    (left.round() as i32, top),
-                    color,
-                );
-            }
+        let line = self.line_box();
+        if !line.meets(painter.clip(), top, self.overhang()) {
+            return;
         }
+        record_row(painter, &self.glyphs, self.run(text), |_, glyph| {
+            let left = x + glyph.start as f32 * cell + (cell - glyph.w) / 2.0 - glyph.x;
+            Some(GlyphPaint {
+                line,
+                origin: (left.round() as i32, top),
+                color,
+            })
+        });
     }
 
     /// 宽度超过 `max_width` 时截断，末尾加省略号。
@@ -395,20 +471,18 @@ impl TextLine {
         ellipsis.draw(painter, text, x + head.round() as i32, top, color);
         // 尾巴右边和 `max_width` 对齐：整行往左挪，只画挪进来的那一截。
         let shift = (max_width as f32 - self.width).floor() as i32;
-        let clip = painter.clip();
-        for run in self.buffer.layout_runs() {
-            let line = LineBox::of(&run, self.baseline);
-            if !line.meets(clip, top) {
-                continue;
-            }
-            for glyph in run
-                .glyphs
-                .iter()
-                .filter(|glyph| glyph.x >= self.width - side)
-            {
-                record_glyph(painter, text, glyph, line, (x + shift, top), color);
-            }
+        let line = self.line_box();
+        if !line.meets(painter.clip(), top, self.overhang()) {
+            return;
         }
+        let paint = GlyphPaint {
+            line,
+            origin: (x + shift, top),
+            color,
+        };
+        record_row(painter, &self.glyphs, self.run(text), |_, glyph| {
+            (glyph.x >= self.width - side).then_some(paint)
+        });
     }
 
     /// 分段排的字（[`TextSystem::rich_line`]）各段用自己的颜色画，`colors` 按段的先后给；宽度超过
@@ -428,10 +502,7 @@ impl TextLine {
         let ellipsis = text.ellipsis(self.size, self.weight);
         let limit = max_width as f32 - ellipsis.width;
         let end = self.draw_until(painter, text, (x, top), colors, limit);
-        let cut = self
-            .buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs.iter())
+        let cut = (self.glyphs.iter())
             .find(|glyph| glyph.x + glyph.w > limit)
             .map_or(0, |glyph| glyph.metadata);
         let color = colors[cut.min(colors.len() - 1)];
@@ -440,9 +511,8 @@ impl TextLine {
 
     /// 第 `span` 段（[`TextSystem::rich_line`]）占的左右两边；没有字形的段没有。
     pub fn span_edges(&self, span: usize) -> Option<(f32, f32)> {
-        self.buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs)
+        self.glyphs
+            .iter()
             .filter(|glyph| glyph.metadata == span)
             .map(|glyph| (glyph.x, glyph.x + glyph.w))
             .reduce(|(left, right), (from, to)| (left.min(from), right.max(to)))
@@ -458,31 +528,71 @@ impl TextLine {
         colors: &[Color],
         limit: f32,
     ) -> f32 {
-        let clip = painter.clip();
-        let mut drawn_until = 0.0;
-        for run in self.buffer.layout_runs() {
-            let line = LineBox::of(&run, self.baseline);
-            if !line.meets(clip, origin.1) {
-                continue;
-            }
-            for glyph in run.glyphs {
-                if glyph.x + glyph.w > limit {
-                    return drawn_until;
-                }
-                drawn_until = glyph.x + glyph.w;
-                let color = colors[glyph.metadata.min(colors.len() - 1)];
-                record_glyph(painter, text, glyph, line, origin, color);
-            }
+        let line = self.line_box();
+        if !line.meets(painter.clip(), origin.1, self.overhang()) {
+            return 0.0;
         }
-        drawn_until
+        let cut = (self.glyphs.iter()).position(|glyph| glyph.x + glyph.w > limit);
+        let shown = &self.glyphs[..cut.unwrap_or(self.glyphs.len())];
+        record_row(painter, shown, self.run(text), |_, glyph| {
+            Some(GlyphPaint {
+                line,
+                origin,
+                color: colors[glyph.metadata.min(colors.len() - 1)],
+            })
+        });
+        shown.last().map_or(0.0, |glyph| glyph.x + glyph.w)
+    }
+
+    fn run(&self, text: &mut TextSystem) -> &Arc<GlyphRun> {
+        self.run.get_or_init(|| text.glyph_run(&self.glyphs))
+    }
+
+    fn line_box(&self) -> LineBox {
+        LineBox {
+            top: 0.0,
+            baseline: self.height / 2.0 + self.baseline,
+            height: self.height,
+        }
+    }
+}
+
+/// 排好的一行。
+struct Laid {
+    glyphs: Vec<LayoutGlyph>,
+    width: f32,
+    stature: Stature,
+}
+
+/// 一行字用到的字体在基线上面、下面各伸多高（最高的那款）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stature {
+    pub(crate) ascent: f32,
+    pub(crate) descent: f32,
+}
+
+impl Stature {
+    /// 字号为 1 时的换成字号 `size` 的。
+    pub(crate) fn sized(self, size: f32) -> Self {
+        Self {
+            ascent: self.ascent * size,
+            descent: self.descent * size,
+        }
+    }
+
+    pub(crate) fn or_taller(self, other: Self) -> Self {
+        Self {
+            ascent: self.ascent.max(other.ascent),
+            descent: self.descent.max(other.descent),
+        }
     }
 }
 
 /// 字形所在那一行（相对整段字的左上角）：上沿、基线、行高。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LineBox {
     pub(crate) top: f32,
-    baseline: f32,
+    pub(crate) baseline: f32,
     pub(crate) height: f32,
 }
 
@@ -504,43 +614,24 @@ impl LineBox {
         }
     }
 
-    /// 段落左上角在 `top` 时这一行和 `clip` 上下有没有交叠：没有的整行不用记。
-    pub(crate) fn meets(&self, clip: Rect, top: i32) -> bool {
-        let top = top as f32 + self.top;
-        top + self.height >= clip.y as f32 && top <= clip.bottom() as f32
+    /// 这么高的字体站在这一行上，最多伸出去多远。行高、基线只看界面字体（[`TextSystem::baseline`]），阿拉伯文、藏文
+    /// 这些字体比它高：画的地方不多让出这么多，字母下面的点就切掉了，成了另一个字母。
+    pub(crate) fn overhang(&self, stature: Stature) -> f32 {
+        let baseline = self.baseline.round() - self.top;
+        let below = baseline + stature.descent - self.height;
+        below.max(stature.ascent - baseline).max(0.0)
     }
-}
 
-/// 记一个字形，段落的左上角在 `origin`。
-pub(crate) fn record_glyph(
-    painter: &mut Painter,
-    text: &mut TextSystem,
-    glyph: &cosmic_text::LayoutGlyph,
-    line: LineBox,
-    origin: (i32, i32),
-    color: Color,
-) {
-    let physical = glyph.physical((origin.0 as f32, origin.1 as f32), 1.0);
-    let Some(cached) = text.glyph(physical.cache_key) else {
-        return;
-    };
-    // 字形还没光栅化，不知道多大：按一行的高度、左右各放一个字号的宽度估它会画到哪。
-    let top = origin.1 as f32 + line.top;
-    let pad = line.height.ceil() as i32;
-    let reach = Rect::from_edges(
-        physical.x - pad,
-        top.floor() as i32 - pad,
-        physical.x + glyph.w.ceil() as i32 + pad,
-        (top + line.height).ceil() as i32 + pad,
-    );
-    painter.record(
-        reach,
-        Command::Glyph {
-            origin: (physical.x, physical.y + line.baseline.round() as i32),
-            glyph: cached,
-            color,
-        },
-    );
+    /// 段落左上角在 `top` 时这一行连同伸出去的 `overhang` 和 `clip` 上下有没有交叠：没有的整行不用记。
+    pub(crate) fn meets(&self, clip: Rect, top: i32, overhang: f32) -> bool {
+        let top = top as f32 + self.top;
+        top + self.height + overhang >= clip.y as f32 && top - overhang <= clip.bottom() as f32
+    }
+
+    /// 字形的像素最多超出这一行、超出它排好的宽多少（往大里估）。
+    pub(crate) fn spread(&self) -> i32 {
+        self.height.ceil() as i32
+    }
 }
 
 #[cfg(test)]

@@ -185,7 +185,7 @@ impl Motion {
             .selection
             .as_ref()
             .map(|range| [range.start, range.end].map(|byte| shaped.text.caret(byte).x.round()));
-        self.selection.aim(ends, self.caret[0].value() as f32);
+        self.selection.aim(ends, || self.caret[0].value() as f32);
         self.caret[0].set_target(f64::from(x));
         self.caret[1].set_target(f64::from(top));
         let scroll = shaped.scroll(lines, self.scroll.target() as f32);

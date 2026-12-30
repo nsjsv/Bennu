@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::paragraph::tests::assert_counted_right;
 use crate::{Canvas, Paragraph};
 
 /// 容易出事的几种：控制字符、分段分行的、改方向的、看不见的、叠在上面的、拼起来的表情、从右往左的、要连写的。
@@ -130,12 +131,11 @@ fn any_text_lays_out_and_draws() {
         let text = dice.text();
         // 崩了时看得到是哪一段。
         println!("ANY_TEXT_SEED={seed} {text:?}");
+        // 一行字排成了几行的话，这里面自己会停下（调试构建）。
         let line = system.line(&text, 14.0, FontWeight::Regular);
         assert!(line.width().is_finite());
-        assert!(line.buffer.layout_runs().count() <= 1, "一行字只排成一行");
         let spans = dice.spans(&text);
         let rich = system.rich_line(&spans, 14.0);
-        assert!(rich.buffer.layout_runs().count() <= 1, "一行字只排成一行");
         let mut painter = canvas.painter(Rect::new(0, 0, 200, 60));
         let color = Color::hex(0xffffff);
         line.draw_middle_fitted(&mut painter, &mut system, 0, 0, 120, color);
@@ -155,6 +155,7 @@ fn any_text_lays_out_and_draws() {
             system.rich_paragraph(&spans, 14.0, Some(width)),
             clamped,
         ] {
+            assert_counted_right(&mut system, &paragraph);
             use_paragraph(&paragraph, &mut dice, &mut canvas, &mut system);
         }
         done += 1;

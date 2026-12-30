@@ -129,7 +129,7 @@ impl Grid {
                 let mut insets = make_room(shaper, &mut spans, placed(pictures), inner);
                 let mut paragraph =
                     shape(shaper, cell_text, &spans, TextSize::Body, *weight, inner);
-                paragraph.hug(shaper.text);
+                paragraph.hug();
                 settle(&mut insets, &paragraph);
                 let align = alignments.get(column).copied().unwrap_or_default();
                 let x = edges[column] + pad_x + align.offset(inner, paragraph.width()).round();

@@ -449,10 +449,10 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                 change |= Change::LAYOUT | Change::PAINT;
             }
             if self.pictures_seen != self.pictures.revision() {
-                change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
+                change |= Change::LAYOUT | Change::PAINT;
             }
             if self.jumps != incoming.jumps {
-                change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE | Change::REVEAL;
+                change |= Change::LAYOUT | Change::PAINT | Change::REVEAL;
             }
             if std::mem::replace(&mut self.keyboard_asks, incoming.keyboard_asks)
                 != incoming.keyboard_asks
@@ -514,6 +514,9 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             self.destination = None;
             self.refresh(cx.text());
         }
+        if self.motion.is_moving() {
+            cx.animate();
+        }
         cx.unfold_in_sight();
         cx.set_float(self.menu.panel(Editing::Editable, self.has_selection()));
         let [top, _, bottom, _] = self.margins_in(cx.scale());
@@ -545,6 +548,12 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let page = self.page(bounds, laid.form.scale());
         let margin = REVEAL_MARGIN * laid.form.scale() / self.zoom;
         Some((laid.sheet).page_from(segment, (page.x, page.y), margin))
+    }
+
+    fn reach(&self) -> f32 {
+        (self.laid.as_ref()).map_or(0.0, |laid| {
+            laid.sheet.overhang() * self.zoom / laid.form.scale()
+        })
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

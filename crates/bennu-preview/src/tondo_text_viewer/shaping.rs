@@ -139,13 +139,13 @@ impl State {
     }
 
     /// 排好的行改按现在的宽折行。
-    fn rewrap_rows(&mut self, text: &mut TextSystem) {
+    fn rewrap_rows(&mut self) {
         let Some(width) = self.wrapped_at else {
             return;
         };
         let mut rows = std::mem::take(&mut self.rows);
         for row in &mut rows {
-            row.paragraph.rewrap(text, width * self.scale);
+            row.paragraph.rewrap(width * self.scale);
             row.marks_revision = None;
             self.note_size(row.start, &row.paragraph);
         }
@@ -211,7 +211,7 @@ impl<H: PreviewHost> TextViewer<H> {
             state.position.forget_heights();
             state.widest = 0.0;
             state.scroll_x = 0.0;
-            state.rewrap_rows(cx.text());
+            state.rewrap_rows();
             // 顶上那一行现在多高定了，才放得回原来看到的地方。
             let top = state.position.anchor;
             if state.rows.iter().all(|row| row.start != top) {

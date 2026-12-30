@@ -121,6 +121,8 @@ pub(crate) struct Sheet {
     scale: f32,
     width: f32,
     height: f32,
+    /// 见 [`Self::overhang`]。只增不减：换掉了最高的那块也不重数，多画一点边画不错。
+    overhang: f32,
     sight: Sight,
 }
 
@@ -203,6 +205,7 @@ impl Sheet {
             scale: form.scale,
             width: form.width,
             height: 0.0,
+            overhang: 0.0,
             sight: Sight::default(),
         }
     }
@@ -233,6 +236,7 @@ impl Sheet {
             }
             piece.top = top;
             top = next(piece);
+            self.overhang = self.overhang.max(piece.overhang());
         }
         let last = self.pieces.iter().rfind(|piece| !piece.is_folded());
         self.height = last.map_or(0.0, |last| last.top + last.height);
@@ -255,6 +259,11 @@ impl Sheet {
 
     pub(crate) fn pieces(&self) -> impl Iterator<Item = &Piece> {
         self.pieces.iter()
+    }
+
+    /// 字最多画到自己那一块外面多远（物理像素）。
+    pub(crate) fn overhang(&self) -> f32 {
+        self.overhang
     }
 
     pub(crate) fn height(&self) -> f32 {
@@ -600,6 +609,14 @@ impl Piece {
 
     pub(crate) fn is_folded(&self) -> bool {
         matches!(self.content, Content::Folded)
+    }
+
+    /// 表格的字四周有留白，伸不到表外面。
+    fn overhang(&self) -> f32 {
+        match self.body() {
+            Some(Body::Run(run)) => run.paragraph.overhang(),
+            Some(Body::Table(_) | Body::Rule) | None => 0.0,
+        }
     }
 
     fn body(&self) -> Option<&Body> {

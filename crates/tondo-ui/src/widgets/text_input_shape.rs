@@ -36,7 +36,7 @@ impl Lines {
     ) -> Paragraph {
         let mut paragraph = text.paragraph(shown, size, FontWeight::Regular, wrap);
         match self {
-            Lines::Folded { .. } => paragraph.hug(text),
+            Lines::Folded { .. } => paragraph.hug(),
             Lines::Single | Lines::Multi { .. } => {}
         }
         paragraph

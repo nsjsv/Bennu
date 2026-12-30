@@ -2,8 +2,10 @@
 
 use std::num::NonZeroUsize;
 
-use cosmic_text::CacheKeyFlags;
+use cosmic_text::{Buffer, CacheKeyFlags, LayoutRun, Metrics, Wrap};
 
+use super::Paragraph;
+use crate::text::TAB_WIDTH;
 use crate::{Canvas, Color, FontStyle, FontWeight, Level, Rect, TextSystem};
 
 const TEXT: &str = "第一行文字有点长，窄的时候会折成好几行。\nSecond line\n\n第四行";
@@ -89,7 +91,7 @@ fn the_caret_and_the_selection_follow_the_writing_direction() {
         ("剥咚鋆ליקח剥咚", Some(60.0)),
     ] {
         let paragraph = text.paragraph(sample, 16.0, FontWeight::Regular, width);
-        for run in paragraph.buffer.layout_runs() {
+        for run in paragraph.rows(0..paragraph.lines.len()) {
             for (index, glyph) in run
                 .glyphs
                 .iter()
@@ -246,7 +248,7 @@ fn italic_text_without_italic_glyphs_is_slanted_instead_of_lost() {
         ..FontStyle::default()
     };
     let paragraph = text.rich_paragraph(&[("ab汉字cd", italic)], 20.0, None);
-    for run in paragraph.buffer.layout_runs() {
+    for run in paragraph.rows(0..paragraph.lines.len()) {
         for glyph in run.glyphs {
             assert_ne!(glyph.glyph_id, 0, "第 {} 个字节成了方框", glyph.start);
             let han = (2..8).contains(&glyph.start);
@@ -395,6 +397,39 @@ fn a_gap_after_a_run_moves_only_what_follows_it() {
     }
 }
 
+/// 折行时没看的行只数了几行、多宽，摆出来得和数的一样，也和排版库从第一行排下来的一样：差一行，下面的字、光标、滚动条
+/// 就全错位。
+pub(crate) fn assert_counted_right(system: &mut TextSystem, laid: &Paragraph) {
+    let mut whole = Buffer::new(system.fonts(), Metrics::new(laid.size, laid.line_height));
+    whole.set_wrap(system.fonts(), Wrap::WordOrGlyph);
+    whole.set_tab_width(system.fonts(), TAB_WIDTH);
+    whole.set_size(system.fonts(), laid.room, None);
+    whole.lines = laid.lines.iter().map(|line| line.source.clone()).collect();
+    whole.shape_until_scroll(system.fonts(), false);
+    let seen = |run: LayoutRun<'_>| {
+        let glyphs: Vec<_> = (run.glyphs.iter())
+            .map(|glyph| (glyph.start, glyph.end, glyph.x, glyph.w))
+            .collect();
+        let heights = [run.line_top, run.line_y, run.line_height, run.line_w];
+        (run.line_i, run.rtl, heights, glyphs)
+    };
+    let expected: Vec<_> = whole.layout_runs().map(seen).collect();
+    let asked: Vec<_> = (0..laid.lines.len())
+        .flat_map(|line| laid.rows(line..line + 1))
+        .map(seen)
+        .collect();
+    assert_eq!(asked, expected);
+    let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
+    for (_, _, [top, _, height, width], _) in &expected {
+        widest = widest.max(*width);
+        bottom = top + height;
+    }
+    assert_eq!(
+        (laid.width, laid.height),
+        (widest, bottom.max(laid.line_height))
+    );
+}
+
 /// 从哪一行问起都和从头数的一样：画字按从头数的那份，底色、光标按直接问的那份，差一点就对不齐。
 #[test]
 fn a_row_is_where_counting_from_the_top_puts_it() {
@@ -410,23 +445,43 @@ fn a_row_is_where_counting_from_the_top_puts_it() {
         ("after\n\nlast words that fold", FontStyle::default()),
     ];
     let laid = text.rich_paragraph(&parts, 13.3, Some(90.0));
-    let whole = |run: cosmic_text::LayoutRun<'_>| {
-        let glyphs: Vec<_> = run
-            .glyphs
-            .iter()
-            .map(|glyph| (glyph.start, glyph.end))
-            .collect();
-        let heights = [run.line_top, run.line_y, run.line_height, run.line_w];
-        (run.line_i, run.rtl, heights, glyphs)
-    };
-    let counted: Vec<_> = laid.buffer.layout_runs().map(whole).collect();
-    assert!(counted.len() > laid.starts.len(), "有折行的");
-    let lines = 0..laid.starts.len();
-    let asked: Vec<_> = lines
-        .flat_map(|line| laid.rows(line..line + 1))
-        .map(whole)
-        .collect();
-    assert_eq!(asked, counted);
+    let folded = laid.rows(0..laid.lines.len()).count() > laid.lines.len();
+    assert!(folded, "有折行的");
+    assert_counted_right(&mut text, &laid);
+}
+
+/// 只数行数的那条路：词放不下、一个词比整行宽、行尾好几个空格、窄到一个字也放不下，折在哪都和排版库一样。
+#[test]
+fn rows_counted_without_laying_them_out_match_the_library() {
+    let mut text = TextSystem::new();
+    let words = "one two  three     four \nasupercalifragilisticword and more \n\n   \n\tx\n\
+                 中文没有空格，也要折行。mixed 中英 words 😀😀😀\n   leading and trailing   ";
+    let mut laid = text.paragraph(words, 13.3, FontWeight::Regular, None);
+    assert_counted_right(&mut text, &laid);
+    for width in (0..400).step_by(3) {
+        laid.rewrap(width as f32);
+        assert_counted_right(&mut text, &laid);
+    }
+}
+
+/// 换宽度时看不见的行只数、不摆。
+#[test]
+fn only_the_lines_looked_at_are_laid_out_after_a_new_width() {
+    let mut text = TextSystem::new();
+    let words = ["some words that fold at this width"; 100].join("\n");
+    let mut laid = text.paragraph(&words, 13.0, FontWeight::Regular, Some(300.0));
+    laid.rewrap(100.0);
+    let row = laid.line_height();
+    let height = laid.height();
+    let mut canvas = Canvas::new(200, 60);
+    let mut painter = canvas.painter(Rect::new(0, 0, 200, 60));
+    let top = -(height / 2.0) as i32;
+    laid.draw(&mut painter, &mut text, (0, top), Color::hex(0xffffff));
+    let shown = laid.lines.iter().filter(|line| line.is_laid()).count();
+    assert!(
+        (1..=(60.0 / row) as usize + 2).contains(&shown),
+        "摆了 {shown} 行"
+    );
 }
 
 #[test]

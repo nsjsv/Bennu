@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use tondo::{
-    Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer, TransferKinds,
+    Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Size, Transfer, TransferKinds,
 };
 
 use super::harness::Harness;
@@ -722,6 +722,50 @@ fn text_written_from_right_to_left_stays_inside_a_box_as_wide_as_it() {
     let caret = harness.runtime.text_cursor(MAIN_WINDOW);
     let caret = caret.expect("点进去了");
     assert!(caret.x >= input.x + block.width, "开头在右边：{caret:?}");
+}
+
+/// 一段普通的、一段居中的、一段按内容宽的，中文、英文、从右往左写的都有。
+struct Wrapping;
+
+impl App for Wrapping {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        const WORDS: &str = "a line long enough to wrap 一段折成好几行的中文 שלום עולם and a tail";
+        column![
+            paragraph(WORDS),
+            paragraph(WORDS).align(crate::Align::Center),
+            paragraph(WORDS).width(Length::Hug),
+        ]
+        .gap(10.0)
+        .padding(12)
+        .into()
+    }
+}
+
+/// 换了窗口的宽，段落接着用排好的字形重新折行：画出来和一开始就开成这么宽的一样。
+#[test]
+fn paragraphs_in_a_resized_window_look_as_if_it_had_opened_that_wide() {
+    let mut resized = Harness::new(Wrapping, 500, HEIGHT);
+    resized.settle();
+    for width in [180, 620, 260, 500] {
+        let size = Size {
+            width,
+            height: HEIGHT,
+        };
+        resized.runtime.configure(MAIN_WINDOW, size, 1.0);
+        resized.resize(width, HEIGHT);
+        resized.settle();
+        let mut opened = Harness::new(Wrapping, width, HEIGHT);
+        opened.settle();
+        for y in 0..HEIGHT as i32 {
+            for x in 0..width as i32 {
+                assert_eq!(
+                    resized.pixel(x, y),
+                    opened.pixel(x, y),
+                    "宽 {width}：({x}, {y})"
+                );
+            }
+        }
+    }
 }
 
 /// 两个开头一样、结尾不一样的长名字放进窄格子：末尾省略的两行画出来一样（结尾都省掉了），中间省略的两行结尾

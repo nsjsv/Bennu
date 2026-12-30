@@ -14,14 +14,16 @@ pub(crate) struct SelectionEdges {
 }
 
 impl SelectionEdges {
-    /// 两头要到的横坐标（`None` 是没选中）。刚选上时从 `from`（光标正画着的横坐标）出发。
-    pub(crate) fn aim(&mut self, targets: Option<[f32; 2]>, from: f32) {
+    /// 两头要到的横坐标（`None` 是没选中）。刚选上时从 `from`（光标正画着的横坐标）出发，别的时候不问它：问一个字在哪
+    /// 要把那一行摆出来，拖着改窗口的宽时满篇没选中的段落每帧都来一遍。
+    pub(crate) fn aim(&mut self, targets: Option<[f32; 2]>, from: impl FnOnce() -> f32) {
         let Some(targets) = targets else {
             self.ends = None;
             return;
         };
         let ends = self.ends.get_or_insert_with(|| {
-            [from, from].map(|from| Spring::new(f64::from(from), SpringParams::MOTION))
+            let from = f64::from(from());
+            [from, from].map(|from| Spring::new(from, SpringParams::MOTION))
         });
         for (spring, target) in ends.iter_mut().zip(targets) {
             spring.set_target(f64::from(target));
@@ -139,6 +141,15 @@ mod tests {
 
     use super::SelectionEdges;
 
+    #[test]
+    fn where_to_start_from_is_asked_only_when_something_gets_selected() {
+        let mut edges = SelectionEdges::default();
+        edges.aim(None, || unreachable!("没选中"));
+        edges.aim(Some([10.0, 20.0]), || 15.0);
+        edges.aim(Some([10.0, 30.0]), || unreachable!("早就选上了"));
+        assert_eq!(edges.targets(), Some([10.0, 30.0]));
+    }
+
     /// 从第一行中间选到第二行最前面：第二行没有底色，第一行的底色滑着、停下来都从选中的那个字开始，停下来和排好的一样。
     #[test]
     fn an_end_before_the_first_letter_of_a_row_leaves_the_row_above_alone() {
@@ -147,7 +158,7 @@ mod tests {
         let range = 3..8;
         let mut edges = SelectionEdges::default();
         let ends = [range.start, range.end].map(|byte| paragraph.caret(byte).x.round());
-        edges.aim(Some(ends), 40.0);
+        edges.aim(Some(ends), || 40.0);
         let spans = paragraph.spans(range.clone());
         let [row] = spans[..] else {
             panic!("只有第一行有底色：{spans:?}");

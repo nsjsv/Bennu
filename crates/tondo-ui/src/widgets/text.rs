@@ -201,6 +201,8 @@ pub struct Text {
     props: TextProps,
     /// 排好的字和排它时的物理字号：字号、缩放变了要重排。
     shaped: Option<(f32, TextLine)>,
+    /// 字画到自己范围外面多远（逻辑像素）。
+    overhang: f32,
 }
 
 pub fn text(content: impl Into<String>) -> Text {
@@ -218,6 +220,7 @@ pub fn text(content: impl Into<String>) -> Text {
             frame: Frame::default(),
         },
         shaped: None,
+        overhang: 0.0,
     }
 }
 
@@ -344,8 +347,13 @@ impl<S: 'static> Widget<S> for Text {
             self.shaped = Some((size, line));
         }
         let (_, line) = self.shaped.as_ref().expect("刚排好");
+        self.overhang = line.overhang() / cx.scale();
         let content = Extent::new(line.width().ceil(), line.height().ceil());
         constraints.fit(self.props.frame, content, cx.scale())
+    }
+
+    fn reach(&self) -> f32 {
+        self.overhang
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

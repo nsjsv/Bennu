@@ -250,8 +250,8 @@ fn lay_text<'a>(
     let mut paragraph = shape(shaper, text, &spans, size, weight, width - left);
     match align {
         Align::Start => {}
-        Align::Center => paragraph.center_lines(shaper.text, width - left),
-        Align::End => paragraph.right_lines(shaper.text, width - left),
+        Align::Center => paragraph.center_lines(width - left),
+        Align::End => paragraph.right_lines(width - left),
     }
     settle(&mut insets, &paragraph);
     Run {

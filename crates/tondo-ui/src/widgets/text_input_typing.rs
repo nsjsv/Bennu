@@ -255,7 +255,8 @@ impl Typing {
     ) {
         // 离露出来的地方比挪得最远的还远的，这一帧怎么挪都看不见：回车以后下面一万行都在动，也只问眼前这几行。
         let farthest = (self.from.iter().chain(&self.below))
-            .fold(0.0_f32, |far, (_, start)| far.max(start.offset.1.abs()));
+            .fold(0.0_f32, |far, (_, start)| far.max(start.offset.1.abs()))
+            + text.overhang();
         let clip = painter.clip();
         let [top, bottom] = [clip.y, clip.bottom()].map(|edge| (edge - origin.1) as f32);
         let near = text.letters_in(top - farthest..bottom + farthest);

@@ -1,12 +1,15 @@
 //! 记下的一步给别的画法（显卡那一路）看的样子：只有画法要的参数，不带 CPU 路自己查的表。别的画法照这里
 //! 说的算法算，画出来就和 CPU 路一样。
 
+use std::ops::Range;
+
 use cosmic_text::SwashContent;
 use rayon::prelude::*;
 
 use crate::blur::{BlurPlan, Wash};
 use crate::corner::RoundedShape;
 use crate::glyph::Glyph;
+use crate::glyph_run::GlyphRun;
 use crate::scene::{Command, Step};
 use crate::{Color, Image, Rect};
 
@@ -52,7 +55,7 @@ pub enum Primitive<'a> {
         inner: Shape,
         color: Color,
     },
-    /// 按 `frame` 那么大的 8 位覆盖率（一行接一行）盖一块 `color`：图标、灰度字形。`key` 在同样的
+    /// 按 `frame` 那么大的 8 位覆盖率（一行接一行）盖一块 `color`：图标。`key` 在同样的
     /// 覆盖率上一样、不同的上不同，拿来做缓存的键。`turn` 不是 0 时绕 `frame` 的中心顺时针转这么多
     /// （弧度），按双线性取，盖到 [`Rect::turned`] 那么大。
     Mask {
@@ -62,11 +65,10 @@ pub enum Primitive<'a> {
         color: Color,
         turn: f32,
     },
-    /// 非预乘的 RGBA 位图（彩色表情字形），`frame` 那么大。
-    Rgba {
-        frame: Rect,
-        pixels: &'a [u8],
-        key: MaskKey,
+    /// 一行字里挨着的几个字形：灰度的按 `color` 盖，彩色的（表情）照原色画。
+    Glyphs {
+        glyphs: GlyphStretch<'a>,
+        color: Color,
     },
     /// 图片的左上角放在 `origin`，只露出 `frame` 里的部分；`rounded` 是 `frame` 带着圆角（没有圆角时没有）。
     /// 不透明的像素照拷，半透明的混上去；圆角上按覆盖率淡掉。
@@ -145,6 +147,34 @@ pub enum Primitive<'a> {
     },
 }
 
+/// [`Primitive::Glyphs`] 的那几个。
+pub struct GlyphStretch<'a> {
+    origin: (i32, i32),
+    run: &'a GlyphRun,
+    range: &'a Range<u32>,
+}
+
+/// 一个字形的像素，`frame` 那么大：灰度的是 8 位覆盖率，彩色的是非预乘的 RGBA。
+pub struct GlyphPixels<'a> {
+    pub frame: Rect,
+    pub pixels: &'a [u8],
+    pub key: MaskKey,
+    pub colored: bool,
+}
+
+impl<'a> GlyphStretch<'a> {
+    /// 有像素的字形；还没光栅化的这时光栅化。
+    pub fn iter(&self) -> impl Iterator<Item = GlyphPixels<'a>> + use<'a> {
+        let (x, y) = self.origin;
+        (self.run.images(self.range)).map(move |(frame, glyph, image)| GlyphPixels {
+            frame: frame.translate(x, y),
+            pixels: &image.data,
+            key: MaskKey::Glyph(glyph.id),
+            colored: matches!(image.content, SwashContent::Color),
+        })
+    }
+}
+
 /// 覆盖率蒙版是哪个：存起来的图标（画的人给的键）或者某个字形。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MaskKey {
@@ -203,7 +233,10 @@ impl<'a> Awaited<'a> {
     fn collect(&mut self, steps: &'a [Step]) {
         for step in steps {
             match &step.command {
-                Command::Glyph { glyph, .. } if !glyph.is_rasterized() => self.glyphs.push(glyph),
+                Command::Glyphs { run, range, .. } => {
+                    let unseen = run.glyphs(range).filter(|glyph| !glyph.is_rasterized());
+                    self.glyphs.extend(unseen);
+                }
                 Command::Image { image, .. } => self.add(image),
                 Command::ImageRegion { drawn, .. } => self.add(&drawn.image),
                 Command::Group { steps, .. } => self.collect(steps),
@@ -271,36 +304,19 @@ impl Step {
                 color: *color,
                 turn: *turn,
             },
-            Command::Glyph {
+            Command::Glyphs {
                 origin,
-                glyph,
+                run,
+                range,
                 color,
-            } => {
-                let image = glyph.image()?;
-                let frame = Rect::new(
-                    origin.0 + image.placement.left,
-                    origin.1 - image.placement.top,
-                    image.placement.width as i32,
-                    image.placement.height as i32,
-                );
-                let key = MaskKey::Glyph(glyph.id());
-                match image.content {
-                    SwashContent::Mask => Primitive::Mask {
-                        frame,
-                        coverage: &image.data,
-                        key,
-                        color: *color,
-                        turn: 0.0,
-                    },
-                    SwashContent::Color => Primitive::Rgba {
-                        frame,
-                        pixels: &image.data,
-                        key,
-                    },
-                    // 只按灰度光栅化，不会出现分色蒙版。
-                    SwashContent::SubpixelMask => return None,
-                }
-            }
+            } => Primitive::Glyphs {
+                glyphs: GlyphStretch {
+                    origin: *origin,
+                    run,
+                    range,
+                },
+                color: *color,
+            },
             Command::Image {
                 image,
                 origin,

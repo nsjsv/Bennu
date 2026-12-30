@@ -14,13 +14,16 @@ cosmic-text = "0.15"
 # 图片、视频的缩放：按面积卷积缩小（不糊、不闪），带 SIMD。只按类型调（`resize_typed`）：不分类型的那个入口把十几种像素
 # 都编进来。选它的理由见任务 12-12-tondo-widgets-more。
 fast_image_resize = "6.2"
+# 在进程里问系统有哪些字体、各用哪款；运行时才加载，没装也能启动。
+fontconfig_sys = { package = "yeslogic-fontconfig-sys", version = "6.0.2", features = ["dlopen"] }
 # 整窗重画时几个线程各画一条（见 scene 模块）。
 rayon = "1.12"
 # SVG 图标按显示尺寸画成图片。
 resvg.workspace = true
+rustc-hash = "2.1"
 # 字形在画的线程上光栅化（见 glyph 模块）；和排版库用的同一个版本。
 swash = { version = "0.2", default-features = false, features = ["render", "scale"] }
-# 先按系统语言问 fontconfig（和排版库读字体列表并行）；和排版库用的同一个版本。
+# 按系统语言问 fontconfig；和排版库用的同一个版本。
 sys-locale = "0.3"
 tracing.workspace = true
 unicode-segmentation = "1.13"

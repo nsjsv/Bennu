@@ -182,6 +182,8 @@ mod tag_tests;
 mod tests;
 #[path = "text_motion_tests.rs"]
 mod text_motion_tests;
+#[path = "text_overhang_tests.rs"]
+mod text_overhang_tests;
 #[path = "text_tests.rs"]
 mod text_tests;
 #[path = "title_bar_tests.rs"]

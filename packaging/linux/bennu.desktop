@@ -1,8 +1,21 @@
 [Desktop Entry]
 Type=Application
 Name=Bennu
+GenericName=File Manager
+GenericName[zh_CN]=文件管理器
+Comment=Browse, preview, search and organize files
+Comment[zh_CN]=浏览、预览、搜索和整理文件
+Keywords=files;folders;explorer;browser;search;
+Keywords[zh_CN]=文件;文件夹;资源管理器;搜索;
 Icon=bennu
 Exec=bennu %F
 MimeType=inode/directory;
 Categories=System;FileManager;
+StartupWMClass=bennu
 Terminal=false
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[zh_CN]=新窗口
+Exec=bennu --new-window

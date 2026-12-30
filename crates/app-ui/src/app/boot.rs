@@ -298,6 +298,7 @@ impl FileBrowser {
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
             operation_queue: FileOperationQueue::new(),
+            launcher_progress: desktop_linux::LauncherProgress::default(),
             state_database: None,
             operation_history: FileOperationHistory::new(),
             action_library: crate::actions::ActionLibrary::empty(),
@@ -335,7 +336,23 @@ impl FileBrowser {
         browser.refresh_column_width_reference_content_width();
         startup_trace::mark_once("file_browser_new_ready");
         let startup = browser.startup_tasks();
-        (browser, Task::batch([startup, start_search_service]))
+        let launcher_progress = Task::future(browser.launcher_progress.publish())
+            .map(|outcome| {
+                // 图标上少一条进度，活照样在干，用不着在界面上说。
+                if let Err(error) = outcome {
+                    tracing::warn!(
+                        target: "app_ui::launcher_progress",
+                        event = "launcher_progress_stopped",
+                        %error,
+                        "taskbar progress stopped"
+                    );
+                }
+            })
+            .discard();
+        (
+            browser,
+            Task::batch([startup, start_search_service, launcher_progress]),
+        )
     }
 
     /// 开主窗口要的活：先读设置，别的读到以后再起（[`Self::accept_startup_environment`]）。

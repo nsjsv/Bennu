@@ -15,6 +15,7 @@ mod gvfs_paths;
 mod icon_theme;
 mod launch_context;
 mod launcher_file;
+mod launcher_progress;
 mod mount_users;
 pub mod network_mounts;
 pub mod network_secrets;
@@ -74,6 +75,7 @@ pub use launcher_file::{
     launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherList, LauncherProblem,
     LauncherShortcut, LauncherSwitch, LauncherText, OtherKey,
 };
+pub use launcher_progress::LauncherProgress;
 pub use network_mounts::{
     connect_network_neighborhood, list_network_neighborhood, load_mounted_network_locations,
     load_network_mounts, mount_network_connection, mount_network_connection_with_credentials,

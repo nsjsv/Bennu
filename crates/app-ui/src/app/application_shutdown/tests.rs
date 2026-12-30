@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use desktop_linux::{
     DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequest, ShownFoldersReply,
 };
-use file_operations::{FileOperationCompletion, QueuedFileOperation, QueuedTransfer};
+use file_operations::{
+    FileOperationCompletion, FileOperationProgressUpdate, QueuedFileOperation, QueuedTransfer,
+};
 
 use crate::actions::{ActionNotice, ActionStep, PathTemplate};
 use crate::app::actions::RunPlan;
@@ -95,8 +97,17 @@ async fn a_closed_window_goes_away_at_once_while_its_copy_finishes_in_the_backgr
             PathBuf::from("/media/usb/big.iso"),
         )],
     });
+    let halfway = FileOperationProgressUpdate::Bytes {
+        completed_bytes: 1,
+        total_bytes: 2,
+        completed_items: 0,
+        total_items: Some(1),
+    };
+    drop(browser.update(Message::FileOperationProgressed(task_id, halfway)));
+    assert_eq!(browser.launcher_fraction(), Some(0.5));
     // 窗口管理器那边关掉的（Tondo 画的窗口就是这样关的）：不用再等它关。
     let closed = browser.update(Message::ApplicationWindowClosed(browser.main_window));
+    assert_eq!(browser.launcher_fraction(), None, "任务栏上的进度收掉");
     crate::app::task_driving_tests::drive(&mut browser, closed).await;
     assert!(!browser.main_window_open());
     assert!(browser.working_in_background());

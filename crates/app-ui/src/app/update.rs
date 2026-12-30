@@ -3,6 +3,7 @@ use super::articles::article_refusal;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{FolderDisplayMessage, Message, NavigationMode};
+use crate::operation_queue_view::{queue_indicator_ring, QueueIndicatorRing};
 use crate::task::{Task, UiTask};
 use crate::terminal_panel::TerminalPanelMessage;
 use crate::ui_request::ClipboardTarget;
@@ -88,6 +89,7 @@ impl FileBrowser {
         let root_groups_command = self.compute_stale_root_groups();
         self.sync_window_icons();
         self.sync_tondo_windows();
+        self.sync_launcher_progress();
         Task::batch([
             command,
             left_behind_command,
@@ -102,6 +104,23 @@ impl FileBrowser {
             root_groups_command,
             many_chosen_command,
         ])
+    }
+
+    fn sync_launcher_progress(&self) {
+        self.launcher_progress.show(self.launcher_fraction());
+    }
+
+    /// 任务栏图标上该画到几成。窗口关了就收掉：在后台做的不再往这里报，固定在任务栏上的图标会停在半截。
+    pub(super) fn launcher_fraction(&self) -> Option<f32> {
+        if !self.main_window_open() {
+            return None;
+        }
+        match queue_indicator_ring(&self.operation_queue, &self.transfer_tasks) {
+            QueueIndicatorRing::Determinate { fraction, .. } => Some(fraction),
+            QueueIndicatorRing::Hidden
+            | QueueIndicatorRing::ActiveIndeterminate
+            | QueueIndicatorRing::PausedIndeterminate => None,
+        }
     }
 
     /// 消息分派体：自 update 的主 match 提出，出口收敛钩子只在 update 里执行一次。

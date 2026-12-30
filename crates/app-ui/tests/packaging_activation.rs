@@ -18,6 +18,17 @@ fn desktop_and_brand_activation_files_expose_local_file_manager_contract() {
         .lines()
         .any(|line| line == "MimeType=inode/directory;"));
     assert!(desktop_entry.lines().any(|line| line == "Icon=bennu"));
+    // 任务栏图标的右键菜单：不管「启动行为」设置，点了就是新窗口。
+    let new_window = desktop_entry
+        .split_once("[Desktop Action new-window]")
+        .expect("new-window action")
+        .1;
+    assert!(desktop_entry
+        .lines()
+        .any(|line| line == "Actions=new-window;"));
+    assert!(new_window
+        .lines()
+        .any(|line| line == "Exec=bennu --new-window"));
 
     let markdown_entry =
         fs::read_to_string(root.join("packaging/linux/bennu-markdown.desktop")).unwrap();

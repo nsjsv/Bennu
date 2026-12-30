@@ -38,6 +38,8 @@ pub enum DecodeError {
     /// 解码进程死了：崩溃、被沙箱杀掉、超内存。
     #[error("the decoder stopped while working on this file ({0})")]
     Crashed(String),
+    #[error("this picture is too large to show")]
+    TooLarge,
     #[error("decoding took too long")]
     TimedOut,
     #[error("the decoder is unavailable: {0}")]

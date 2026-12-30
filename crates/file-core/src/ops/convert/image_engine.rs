@@ -6,7 +6,7 @@ use image::error::{EncodingError, ImageFormatHint};
 use image::{imageops::FilterType, DynamicImage, ImageError, ImageFormat, ImageResult};
 use img_parts::png::{Png, PngChunk};
 use jpeg_encoder::{ColorType, PixelDensity, PixelDensityUnit, SamplingFactor};
-use sandboxed_decoding::DecoderPool;
+use sandboxed_decoding::{DecodeError, DecoderPool};
 
 use super::super::FileOperationControls;
 use super::command_plan::lossy_image_preset_quality;
@@ -28,9 +28,18 @@ pub(super) async fn convert_with_image_crate(
     let decoded = DecoderPool::shared()
         .conversion_picture(&request.source)
         .await
-        .map_err(|error| FileError::Convert {
-            path: request.source.clone(),
-            message: error.to_string(),
+        .map_err(|error| {
+            let path = request.source.clone();
+            match error {
+                DecodeError::Failed(detail) => {
+                    tracing::warn!(source = %path.display(), detail, "the picture could not be decoded");
+                    FileError::DamagedMedia { path }
+                }
+                error => FileError::Convert {
+                    path,
+                    message: error.to_string(),
+                },
+            }
         })?;
 
     let image = match request.tuning.dimensions {

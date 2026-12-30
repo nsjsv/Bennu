@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
@@ -304,7 +304,9 @@ async fn convert_video_format(
                 }
                 tracing::info!(source = %request.source.display(), byte_count, target_bytes, "graphics card encode missed the target size, encoding on the CPU");
             }
-            Err(error @ FileError::Convert { .. }) if !routes.is_empty() => {
+            Err(error @ (FileError::Convert { .. } | FileError::DamagedMedia { .. }))
+                if !routes.is_empty() =>
+            {
                 tracing::warn!(source = %request.source.display(), %error, ?route, "video encode failed, trying the next way");
             }
             Err(error) => return Err(error),
@@ -400,6 +402,8 @@ impl Encoder<'_> {
     async fn run(self, args: &[String], source: &Path) -> Result<(), FileError> {
         let access = source_access().and_writing(self.directory).with_gpu();
         let mut child = tool_confinement::command(self.ffmpeg, &access)
+            // 只要错误：不然开头一大段版本、编译参数，每帧还报一次进度，把原因挤出留着的那一截。
+            .args(["-hide_banner", "-v", "error"])
             .args(args)
             .current_dir(self.directory)
             .env(CUDA_IN_PCI_ORDER.0, CUDA_IN_PCI_ORDER.1)
@@ -432,10 +436,7 @@ impl Encoder<'_> {
                     Ok(status) if status.success() => Ok(()),
                     Ok(status) => {
                         let tail = take_stderr_tail(&mut stderr_tail).await;
-                        Err(FileError::Convert {
-                            path: source.to_path_buf(),
-                            message: format!("ffmpeg exited with {status}: {}", tail.trim()),
-                        })
+                        Err(encoding_failure(source, status, &tail))
                     }
                     Err(error) => Err(FileError::Convert {
                         path: source.to_path_buf(),
@@ -456,6 +457,42 @@ impl Encoder<'_> {
             })?;
         Ok(metadata.len())
     }
+}
+
+const INVALID_INPUT: &str = "Invalid data found when processing input";
+
+/// 一个错 ffmpeg 一层层往外报好几行，头一行才是原因；行首的「[png @ 0x55…]」是它内部的名字，给人看没有用。
+fn encoding_failure(source: &Path, status: ExitStatus, stderr: &str) -> FileError {
+    let path = source.to_path_buf();
+    let reasons = || {
+        stderr.lines().map(|line| {
+            let mut reason = line.trim();
+            while let Some((_, after)) = reason
+                .strip_prefix('[')
+                .and_then(|named| named.split_once("] "))
+            {
+                reason = after;
+            }
+            reason
+        })
+    };
+    let not_opened = |reason: &str| {
+        let opening = reason.starts_with("Error opening input")
+            || reason.starts_with(&*source.to_string_lossy());
+        opening && reason.ends_with(INVALID_INPUT)
+    };
+    let none_decoded = || {
+        reasons().any(|reason| reason == format!("Decoding error: {INVALID_INPUT}"))
+            && reasons().any(|reason| reason.starts_with("Decode error rate"))
+    };
+    if reasons().any(not_opened) || none_decoded() {
+        return FileError::DamagedMedia { path };
+    }
+    let message = match reasons().find(|reason| !reason.is_empty()) {
+        Some(reason) => format!("ffmpeg: {reason}"),
+        None => format!("ffmpeg stopped ({status})"),
+    };
+    FileError::Convert { path, message }
 }
 
 async fn take_stderr_tail(stderr_tail: &mut Option<tokio::task::JoinHandle<String>>) -> String {

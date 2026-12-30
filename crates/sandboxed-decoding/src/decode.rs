@@ -485,6 +485,7 @@ pub(crate) fn ffmpeg_failure(
     match (unsupported, error) {
         (Some(unsupported), _) => DecodeError::Failed(unsupported),
         (None, ffmpeg_still::FfmpegStillError::Missing) => DecodeError::FfmpegMissing,
+        (None, ffmpeg_still::FfmpegStillError::TooLarge) => DecodeError::TooLarge,
         (None, error) => DecodeError::Failed(error.to_string()),
     }
 }

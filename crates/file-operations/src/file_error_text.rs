@@ -154,6 +154,11 @@ pub(crate) fn file_error_text_in(error: &FileError, language: UiLanguage) -> Str
         FileError::NoAudioTrack { path } => {
             tr_in!(language, "%1: the video has no sound", entry_name(path))
         }
+        FileError::DamagedMedia { path } => tr_in!(
+            language,
+            "%1: the file is damaged or not in a format that can be read",
+            entry_name(path)
+        ),
         FileError::ArchivePasswordRequired { path } => {
             tr_in!(language, "“%1” needs a password", entry_name(path))
         }

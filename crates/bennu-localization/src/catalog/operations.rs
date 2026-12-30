@@ -158,6 +158,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Items were moved back, but these new folders could not be removed: %1", "条目已移回原处，但以下新建文件夹没能删除：%1"),
     ("Some files could not be converted: %1", "部分文件转换失败：%1"),
     ("%1: the video has no sound", "%1：视频里没有声音"),
+    (
+        "%1: the file is damaged or not in a format that can be read",
+        "%1：文件坏了，或者不是能读的格式",
+    ),
     ("Some file attributes could not be preserved: %1", "部分文件属性未能保留：%1"),
     ("permissions", "权限"),
     ("extended attributes", "扩展属性"),

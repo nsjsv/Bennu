@@ -225,6 +225,7 @@ fn about_source(error: FileError, source: &Path) -> FileError {
         FileError::Convert { message, .. } => FileError::Convert { path, message },
         FileError::InvalidInput { message, .. } => FileError::InvalidInput { path, message },
         FileError::NoAudioTrack { .. } => FileError::NoAudioTrack { path },
+        FileError::DamagedMedia { .. } => FileError::DamagedMedia { path },
         other => other,
     }
 }

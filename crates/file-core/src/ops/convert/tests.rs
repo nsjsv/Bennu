@@ -254,7 +254,8 @@ async fn a_failed_conversion_leaves_nothing_and_names_the_source() {
     let error = convert_file_with_controls(request.clone(), &controls)
         .await
         .expect_err("invalid input must fail");
-    let FileError::Convert { path, .. } = error else {
+    // 说得出是文件坏了，不把 ffmpeg 的话贴给人看。
+    let FileError::DamagedMedia { path } = error else {
         panic!("{error}");
     };
     assert_eq!(path, request.source);

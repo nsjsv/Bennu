@@ -537,6 +537,9 @@ pub enum FileError {
     /// 要抽声音的视频里没有音轨;转换失败原因按界面语言写给用户。
     #[error("{path:?} has no audio track")]
     NoAudioTrack { path: PathBuf },
+    /// 要转换的文件坏了，或者不是它扩展名说的那种。
+    #[error("{path:?} is damaged or not in a readable format")]
+    DamagedMedia { path: PathBuf },
     #[error("could not read {path:?} for checksum computation: {source}")]
     Checksum {
         path: PathBuf,

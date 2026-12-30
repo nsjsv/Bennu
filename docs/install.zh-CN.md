@@ -140,7 +140,7 @@ systemctl --user enable --now bennu-search.service
 xdg-mime default bennu.desktop inode/directory
 ```
 
-之后用 `xdg-open` 打开文件夹（大多数程序打开文件夹都走它）会用 Bennu。
+之后用 `xdg-open` 打开文件夹（大多数程序打开文件夹都走它）会用 Bennu。浏览器的「在文件夹中显示」、全局快捷键、KDE 和 GNOME 的搜索，见[在各家桌面上用](desktops.zh-CN.md)。
 
 ### 文件选择窗口
 

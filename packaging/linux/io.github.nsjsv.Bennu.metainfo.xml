@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nsjsv.Bennu</id>
+  <launchable type="desktop-id">bennu.desktop</launchable>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later AND MIT AND ISC AND Apache-2.0</project_license>
+  <name>Bennu</name>
+  <summary>Browse, preview, search and organize files</summary>
+  <summary xml:lang="zh_CN">浏览、预览、搜索和整理文件</summary>
+  <developer id="io.github.nsjsv">
+    <name>nsjsv</name>
+  </developer>
+  <description>
+    <p>A fast, light file manager that takes file operations seriously.</p>
+    <p xml:lang="zh_CN">一个快、轻、认真对待文件操作的文件管理器。</p>
+    <ul>
+      <li>Columns, list, icons and gallery, with tabs and split view</li>
+      <li xml:lang="zh_CN">分栏、列表、大图标、画廊四种视图，带标签页和分屏</li>
+      <li>Press Space to look at pictures, video, music, PDF, Office documents, code and archives without opening them</li>
+      <li xml:lang="zh_CN">按空格就能看图片、视频、音乐、PDF、Office 文档、代码和压缩包，不用打开</li>
+      <li>Search by name and by what is inside files</li>
+      <li xml:lang="zh_CN">按名字搜，也按文件里的内容搜</li>
+      <li>Copies and moves can be paused, resumed and undone</li>
+      <li xml:lang="zh_CN">复制、移动能暂停、能继续、能撤销</li>
+      <li>Tags, Git status, removable drives, network locations and sending files to phones</li>
+      <li xml:lang="zh_CN">标签、Git 状态、U 盘、网络位置，还能和手机互传文件</li>
+    </ul>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Columns</caption>
+      <caption xml:lang="zh_CN">多栏浏览</caption>
+      <image>https://raw.githubusercontent.com/nsjsv/Bennu/main/docs/images/columns.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Icons</caption>
+      <caption xml:lang="zh_CN">图标视图</caption>
+      <image>https://raw.githubusercontent.com/nsjsv/Bennu/main/docs/images/grid.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Quick preview</caption>
+      <caption xml:lang="zh_CN">内容预览</caption>
+      <image>https://raw.githubusercontent.com/nsjsv/Bennu/main/docs/images/preview.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Search by name and content</caption>
+      <caption xml:lang="zh_CN">按名字和内容搜索</caption>
+      <image>https://raw.githubusercontent.com/nsjsv/Bennu/main/docs/images/search.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Split view</caption>
+      <caption xml:lang="zh_CN">分屏</caption>
+      <image>https://raw.githubusercontent.com/nsjsv/Bennu/main/docs/images/split.webp</image>
+    </screenshot>
+  </screenshots>
+  <url type="homepage">https://github.com/nsjsv/Bennu</url>
+  <url type="bugtracker">https://github.com/nsjsv/Bennu/issues</url>
+  <url type="vcs-browser">https://github.com/nsjsv/Bennu</url>
+  <provides>
+    <binary>bennu</binary>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -63,6 +63,9 @@ jobs:
           for path in bin/bennu lib/bennu/bennu-searchd lib/bennu/bennu-decoder \
             lib/bennu/bennu-confine lib/systemd/user/bennu-search.service lib/systemd/user/bennu-portal.service \
             share/dbus-1/services/io.github.nsjsv.Bennu.service \
+            share/dbus-1/services/io.github.nsjsv.Bennu.Search.service \
+            share/krunner/dbusplugins/bennu.desktop share/gnome-shell/search-providers/bennu-search-provider.ini \
+            share/metainfo/io.github.nsjsv.Bennu.metainfo.xml \
             share/xdg-desktop-portal/portals/bennu.portal share/applications/bennu.desktop; do
             test -e "result/$path" || { echo "missing $path" >&2; exit 1; }
           done

@@ -62,7 +62,7 @@ Developed and tested mainly on Wayland.
 - **Copying and moving you can rely on.** Tasks run side by side, write to a temporary file and rename it at the end, and stop before starting when the target disk is too full. Pause, cancel, or retry failed ones; closing the window lets them finish in the background and notifies you.
 - **Tags and Git status.** Give files and folders colored tags and find them by tag in the sidebar; inside a Git repository, status shows right next to file names. Folders can also get a color, an emblem, and a cover picture.
 - **Everything from the keyboard.** Shortcuts are configurable, Vim keys are supported, F1 lists every shortcut, and typing a name (pinyin works too) jumps to it. Alt+Space opens the super box; custom actions and Dolphin service menus go into the context menu, and rules can run them on new files automatically.
-- **Blends into the Linux desktop instead of reinventing it.** Supports GTK bookmarks, UDisks2 storage devices (including unlocking encrypted drives), SMB / WebDAV / SFTP / FTP / NFS network locations and local network browsing, opening folders as administrator, desktop themes, default apps, and terminal invocation, and can take over the system file chooser.
+- **Blends into the Linux desktop instead of reinventing it.** The search in KDE and GNOME finds the files Bennu has indexed, the task bar icon shows copy progress, and light or dark, accent color and animations follow the system. On tiling desktops one key brings the window up and puts it away; see [Bennu on your desktop](docs/desktops.md). Supports GTK bookmarks, UDisks2 storage devices (including unlocking encrypted drives), SMB / WebDAV / SFTP / FTP / NFS network locations and local network browsing, opening folders as administrator, desktop themes, default apps, and terminal invocation, and can take over the system file chooser.
 - **Everyday details are yours to tune.** Hidden files, startup location, session restore, language, interface text size, terminal, GPU preference, file checksums, and keyboard shortcuts are all adjustable in Settings. The properties window supports directory statistics and permission changes.
 
 Also included: trash, batch rename, compression and extraction, image, audio and video conversion, smart folders, finding large and duplicate files, drag and drop (including images, text, and links dragged in from a browser), LocalSend transfers with your phone, multi-target file properties, and other everyday operations.
@@ -137,6 +137,7 @@ bennu
 | `bennu --select ~/Downloads`| Selects the folder in its parent instead of opening it (what "show in folder" from other apps does)|
 | `bennu --edit notes.md`| Edits a Markdown file in a window of its own, without opening the file manager|
 | `bennu --box`| Opens the super box (in the running window if Bennu is already open)|
+| `bennu --search invoice`| Searches every indexed location for the text|
 | `bennu --show` / `--hide` / `--toggle`| Bring the window to the front (starting Bennu if needed) / close it / close it when it is in front, otherwise bring it to the front. Meant for a key binding|
 
 If the app is already running, invoking the command again reuses the existing instance: without paths it focuses the main window; with paths it reuses existing tabs and only adds missing directories — other tabs and columns are never cleared.
@@ -155,6 +156,7 @@ bennu --version
 More tutorials live in `docs/`:
 
 - [Installation](docs/install.md): releases and release candidates on each distribution, updating, switching channels, optional software and uninstalling
+- [Bennu on your desktop](docs/desktops.md): search, task bar, keys and colors on KDE, GNOME, niri, sway and Hyprland
 - [Matugen color scheme](docs/matugen.md): generate a palette from your wallpaper, hot-reloaded across all windows
 - [Custom actions](docs/actions.md) (in Chinese): chain conversion, compression, copying, moving and commands into your own context menu entries with shortcuts
 - [Super box](docs/super-box.md) (in Chinese): Alt+Space finds features, actions and settings, goes to paths and makes new files from the keyboard

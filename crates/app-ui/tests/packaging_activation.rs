@@ -55,6 +55,7 @@ fn desktop_and_brand_activation_files_expose_local_file_manager_contract() {
         .expect("read install payload script");
     assert!(payload_installer.contains("usr/share/dbus-1/services/${ACTIVATION_SERVICE_FILE}"));
     assert!(payload_installer.contains("usr/share/applications/${APP_NAME}-markdown.desktop"));
+    assert!(payload_installer.contains("usr/share/metainfo/${METAINFO_FILE}"));
     assert!(payload_installer.contains("usr/share/${APP_NAME}/matugen/bennu-colors.toml"));
     assert!(payload_installer.contains("usr/share/doc/${APP_NAME}/matugen.md"));
     assert!(payload_installer.contains("icons/hicolor/512x512/apps/bennu.png"));

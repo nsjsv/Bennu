@@ -140,7 +140,7 @@ systemctl --user enable --now bennu-search.service
 xdg-mime default bennu.desktop inode/directory
 ```
 
-Folders opened through `xdg-open`, which most applications use, then open in Bennu.
+Folders opened through `xdg-open`, which most applications use, then open in Bennu. For "Show in folder" in browsers, global keys, and the search in KDE and GNOME, see [Bennu on your desktop](desktops.md).
 
 ### File chooser
 

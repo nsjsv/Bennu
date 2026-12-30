@@ -25,6 +25,7 @@ DAEMON_BINARY_NAME=bennu-searchd
 DECODER_BINARY_NAME=bennu-decoder
 # 外部工具（ffmpeg、poppler、LibreOffice、7z、git）的受限启动器，同样按 <prefix>/lib/bennu/ 找。
 CONFINE_BINARY_NAME=bennu-confine
+METAINFO_FILE=io.github.nsjsv.Bennu.metainfo.xml
 ACTIVATION_SERVICE_FILE=io.github.nsjsv.Bennu.service
 # 桌面自己的搜索框来问时总线起的服务，和两家桌面各自认它的登记文件。
 SEARCH_BUS_SERVICE_FILE=io.github.nsjsv.Bennu.Search.service
@@ -54,6 +55,9 @@ install -Dm644 "${REPO_ROOT}/packaging/linux/bennu.desktop" \
 # 不进程序列表，只给别的程序的「打开方式」用。
 install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-markdown.desktop" \
     "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}-markdown.desktop"
+# 软件商店里的介绍和截图。
+install -Dm644 "${REPO_ROOT}/packaging/linux/${METAINFO_FILE}" \
+    "${PAYLOAD_DIR}/usr/share/metainfo/${METAINFO_FILE}"
 install -Dm644 "${REPO_ROOT}/packaging/linux/icons/hicolor/512x512/apps/bennu.png" \
     "${PAYLOAD_DIR}/usr/share/icons/hicolor/512x512/apps/${APP_NAME}.png"
 install -Dm644 "${REPO_ROOT}/packaging/matugen/bennu-colors.toml" \
@@ -87,6 +91,7 @@ test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-material-icon-the
 test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-lucide.md"
 test -f "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-material-icons.md"
 test -f "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}.desktop"
+test -f "${PAYLOAD_DIR}/usr/share/metainfo/${METAINFO_FILE}"
 test -f "${PAYLOAD_DIR}/usr/share/icons/hicolor/512x512/apps/${APP_NAME}.png"
 test -f "${PAYLOAD_DIR}/usr/share/${APP_NAME}/matugen/bennu-colors.toml"
 test -f "${PAYLOAD_DIR}/usr/share/doc/${APP_NAME}/matugen.md"

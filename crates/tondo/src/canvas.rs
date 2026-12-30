@@ -119,12 +119,12 @@ impl Canvas {
         Painting::new(&mut self.recorder, &mut self.pixels, bounds)
     }
 
-    /// 把 `area` 里的像素整体上下挪 `dy`（正数往下）。挪出来的空条保留旧像素，调用方负责重画。
+    /// 把 `area` 里的像素整体上下挪 `dy`（正数往下），返回没有像素挪进来的那一条（保留着旧像素），调用方负责重画。
     /// 滚动时这样只需要画新露出的一条，而不是重排、重画整个列表。
-    pub fn shift_rows(&mut self, area: Rect, dy: i32) {
+    pub fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
         let area = area.intersect(self.bounds());
-        if area.is_empty() || dy == 0 || dy.abs() >= area.height {
-            return;
+        if dy.abs() >= area.height {
+            return area;
         }
         let stride = self.width() as usize * 4;
         let start = area.x as usize * 4;
@@ -138,10 +138,12 @@ impl Canvas {
             for y in (area.y + dy..area.bottom()).rev() {
                 copy_row(&mut self.pixels.data, y - dy, y);
             }
+            Rect::new(area.x, area.y, area.width, dy)
         } else {
             for y in area.y..area.bottom() + dy {
                 copy_row(&mut self.pixels.data, y - dy, y);
             }
+            Rect::new(area.x, area.bottom() + dy, area.width, -dy)
         }
     }
 }
@@ -155,8 +157,13 @@ impl PaintTarget for Canvas {
         self.fresh
     }
 
-    fn shift_rows(&mut self, area: Rect, dy: i32) {
-        Canvas::shift_rows(self, area, dy);
+    /// 只有一张，上一帧的都在上面。
+    fn missing(&self) -> &[Rect] {
+        &[]
+    }
+
+    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
+        Canvas::shift_rows(self, area, dy)
     }
 
     fn painting(&mut self) -> Painting<'_> {

@@ -1,7 +1,7 @@
 //! 排完以后：每个节点在哪个面上、在面上的范围，浮层、弹出面摆在哪，滚动能不能直接挪像素，
 //! 每个面这一帧要重画哪里。
 
-use tondo::{Damage, Rect};
+use tondo::{Damage, PaintTarget, Rect};
 
 use super::{NodeId, PopupPlacement, Surface, Tree};
 use crate::units::{Align, Constraints, Extent};
@@ -16,21 +16,12 @@ pub struct Blit {
     pub dy: i32,
 }
 
-impl Blit {
-    /// 挪完以后没有像素挪进来的那一条。
-    fn exposed(&self) -> Rect {
-        let area = self.area;
-        if self.dy > 0 {
-            Rect::new(area.x, area.y, area.width, self.dy)
-        } else {
-            Rect::new(area.x, area.bottom() + self.dy, area.width, -self.dy)
-        }
-    }
-}
-
-/// 这一帧画布上要做的：先挪这几块像素，再重画这些区域。
+/// 像素挪好以后，这一帧画布上还要做的。
+#[derive(Default)]
 pub struct Repaint {
-    pub blits: Vec<Blit>,
+    /// 和上一帧比变了的（挪过的也算）。
+    pub changed: Damage,
+    /// 要重画的：变了的里没挪好的，加上画布自己缺的（[`PaintTarget::missing`]）。
     pub regions: Damage,
     /// 这些区域里唯一的那块玻璃，底下没变、画布上还留着糊好的：直接用，不用把它要读的一圈都重画。
     pub kept_glass: Option<NodeId>,
@@ -544,9 +535,9 @@ impl<S: 'static> Tree<S> {
         })
     }
 
-    /// `surface` 面这一帧要做的：先挪像素，再重画变了的节点上次和这次画的范围、删掉的节点画过的
-    /// 范围、挪完露出来的那一条。记下这次画的范围，下一次比较用。别的面的留着等它们画。
-    pub fn take_damage(&mut self, surface: Surface) -> Repaint {
+    /// `surface` 面这一帧要做的：在它的画布 `canvas` 上挪好像素，再重画变了的节点上次和这次画的范围、删掉的节点
+    /// 画过的范围、挪完露出来的那一条。记下这次画的范围，下一次比较用。别的面的留着等它们画。
+    pub fn take_damage(&mut self, surface: Surface, canvas: &mut dyn PaintTarget) -> Repaint {
         let scale = self.surface_scale(surface);
         self.forget_gone_surfaces();
         let (blits, others): (Vec<Blit>, Vec<Blit>) = std::mem::take(&mut self.blits)
@@ -579,13 +570,20 @@ impl<S: 'static> Tree<S> {
             stale.add(area, above);
         }
         for blit in &blits {
-            stale.add(blit.exposed(), None);
+            stale.add(canvas.shift_rows(blit.area, blit.dy), None);
             stale.shifted(blit.area);
         }
         let Stale {
-            mut regions,
+            regions: mut changed,
             glasses,
         } = stale;
+        if changed.is_empty() {
+            return Repaint::default();
+        }
+        let mut regions = changed.clone();
+        for missing in canvas.missing() {
+            regions.add(*missing);
+        }
         let mut touched = glasses.iter().filter(|glass| glass.is_touched(&regions));
         let kept_glass = match (touched.next(), touched.next()) {
             (Some(glass), None) if !glass.changed && surface == Surface::Window => {
@@ -598,14 +596,18 @@ impl<S: 'static> Tree<S> {
                 .iter()
                 .map(|glass| (glass.repainted_by(), glass.read))
                 .collect();
+            changed.absorb(&backdrops);
             regions.absorb(&backdrops);
             if surface == Surface::Window {
                 let blurred = glasses.iter().filter(|glass| glass.is_touched(&regions));
                 self.remember_glass(&blurred.map(|glass| glass.id).collect::<Vec<_>>());
             }
         }
+        for blit in &blits {
+            changed.add(blit.area);
+        }
         Repaint {
-            blits,
+            changed,
             regions,
             kept_glass,
         }

@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use crate::batches::{cover, merged, Reach};
 use crate::blur::{BlurInstance, BlurWork};
 use crate::images::Home;
 use crate::shapes::ShapeInstance;
@@ -33,9 +34,20 @@ pub(crate) enum Pass {
     Video(usize, (u32, u32)),
 }
 
+impl Pass {
+    /// 它的实例在 [`Frame::shapes`] 里，不然在 [`Frame::sprites`] 里。
+    pub(crate) fn draws_shapes(self) -> bool {
+        match self {
+            Self::Clear | Self::Blend | Self::Erase | Self::Add => true,
+            Self::Atlas(_) | Self::Image(_) | Self::Layer(_) | Self::Video(..) => false,
+        }
+    }
+}
+
 pub(crate) struct Batch {
     pub(crate) pass: Pass,
     pub(crate) instances: Range<u32>,
+    pub(crate) reach: Reach,
 }
 
 /// 往一张纹理上按先后画的几批。
@@ -83,8 +95,9 @@ impl Frame {
 
     /// 正在加的那一段排进活里。
     pub(crate) fn end(&mut self) {
-        if let Some(draw) = self.current.take() {
+        if let Some(mut draw) = self.current.take() {
             if !draw.batches.is_empty() {
+                draw.batches = merged(draw.batches, &mut self.shapes, &mut self.sprites);
                 self.work.push(Work::Draw(draw));
             }
         }
@@ -98,25 +111,31 @@ impl Frame {
 
     pub(crate) fn shape(&mut self, pass: Pass, instance: Option<ShapeInstance>) {
         if let Some(instance) = instance {
-            self.shapes.push(instance.moved(self.offset));
-            self.extend(pass, self.shapes.len());
+            let instance = instance.moved(self.offset);
+            self.shapes.push(instance);
+            self.extend(pass, self.shapes.len(), instance.reach());
         }
     }
 
     pub(crate) fn sprite(&mut self, pass: Pass, instance: SpriteInstance) {
-        self.sprites.push(instance.moved(self.offset));
-        self.extend(pass, self.sprites.len());
+        let instance = instance.moved(self.offset);
+        self.sprites.push(instance);
+        self.extend(pass, self.sprites.len(), instance.reach());
     }
 
     /// 刚加的那个（它那一串的第 `end - 1` 个）接在上一批后面，画法不同时另起一批。
-    fn extend(&mut self, pass: Pass, end: usize) {
+    fn extend(&mut self, pass: Pass, end: usize, reach: Reach) {
         let end = end as u32;
         let batches = &mut self.current.as_mut().expect("加批之前先 begin").batches;
         match batches.last_mut() {
-            Some(batch) if batch.pass == pass => batch.instances.end = end,
+            Some(batch) if batch.pass == pass => {
+                batch.instances.end = end;
+                batch.reach = cover(batch.reach, reach);
+            }
             _ => batches.push(Batch {
                 pass,
                 instances: end - 1..end,
+                reach,
             }),
         }
     }

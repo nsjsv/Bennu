@@ -478,20 +478,18 @@ impl<A: App> Pane<A> {
             }
             return;
         }
-        let repaint = self.tree.take_damage(Surface::Window);
-        for blit in &repaint.blits {
-            canvas.shift_rows(blit.area, blit.dy);
-            damage.add(blit.area);
+        let repaint = self.tree.take_damage(Surface::Window, canvas);
+        if !repaint.changed.is_empty() {
+            common.shared.kept_glass = repaint.kept_glass;
+            let mut painting = canvas.painting();
+            for region in repaint.regions.rects() {
+                self.tree
+                    .paint(&mut painting.region(*region), &mut common.shared);
+            }
+            drop(painting);
+            common.shared.kept_glass = None;
+            damage.extend(&repaint.changed);
         }
-        common.shared.kept_glass = repaint.kept_glass;
-        let mut painting = canvas.painting();
-        for region in repaint.regions.rects() {
-            self.tree
-                .paint(&mut painting.region(*region), &mut common.shared);
-        }
-        drop(painting);
-        common.shared.kept_glass = None;
-        damage.extend(&repaint.regions);
         #[cfg(test)]
         {
             self.repainted = repaint.regions;

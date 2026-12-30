@@ -194,6 +194,10 @@ fn walk(seed: u64) {
         animated: !dice.one_in(5),
     };
     let mut harness = Harness::new(files, WIDTH, HEIGHT);
+    // 一半用一张画布、挪像素，一半几张轮着画。
+    if seed.is_multiple_of(2) {
+        harness = harness.taking_turns();
+    }
     harness.settle();
     for _ in 0..12 {
         harness.change(|files| change(files, &mut dice));

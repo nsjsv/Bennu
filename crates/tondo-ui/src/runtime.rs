@@ -612,6 +612,9 @@ use frames::Frames;
 #[cfg(test)]
 #[path = "harness.rs"]
 mod harness;
+#[cfg(test)]
+#[path = "harness_sheets.rs"]
+mod sheets;
 
 #[cfg(test)]
 #[path = "runtime_test_modules.rs"]

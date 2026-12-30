@@ -110,10 +110,9 @@ impl<A: App> Pane<A> {
             damage.add(bounds);
             return;
         }
-        let repaint = self.tree.take_damage(surface);
-        for blit in &repaint.blits {
-            canvas.shift_rows(blit.area, blit.dy);
-            damage.add(blit.area);
+        let repaint = self.tree.take_damage(surface, canvas);
+        if repaint.changed.is_empty() {
+            return;
         }
         let mut painting = canvas.painting();
         for region in repaint.regions.rects() {
@@ -121,6 +120,6 @@ impl<A: App> Pane<A> {
                 .paint_popup(float, &mut painting.region(*region), &mut common.shared);
         }
         drop(painting);
-        damage.extend(&repaint.regions);
+        damage.extend(&repaint.changed);
     }
 }

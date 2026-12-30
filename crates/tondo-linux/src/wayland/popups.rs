@@ -13,6 +13,7 @@ use smithay_client_toolkit::delegate_xdg_popup;
 use smithay_client_toolkit::shell::xdg::popup::{Popup as XdgPopup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
 use tondo::{Backdrop, Damage, InputEvent, Popup, PopupSide, WindowId};
+use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
@@ -72,6 +73,13 @@ impl Popups {
     fn close_from(&mut self, index: usize) {
         while self.open.len() > index {
             self.open.pop();
+        }
+    }
+
+    /// 合成器还了 `buffer`。
+    pub(crate) fn released(&mut self, buffer: &WlBuffer) {
+        for open in &mut self.open {
+            open.output.released(buffer);
         }
     }
 }
@@ -229,6 +237,17 @@ impl Client {
         let top = &mut self.windows[index];
         let window = top.id;
         for open in top.popups.open.iter_mut().filter(|open| open.configured) {
+            match open.output.begin(None, &self.shared_images) {
+                Ok(true) => {}
+                Ok(false) => {
+                    top.woken = true;
+                    continue;
+                }
+                Err(error) => {
+                    broken = Some(error);
+                    continue;
+                }
+            }
             let mut damage = Damage::default();
             self.app
                 .paint_popup(window, open.spec.id, open.output.canvas(), &mut damage);

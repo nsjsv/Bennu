@@ -1,20 +1,28 @@
-//! 淡入淡出的组先画进去的层：和画布一样大。一批组各占层上一块（和图集一样分），一起画进去（一个渲染遍，
+//! 淡入淡出的组先画进去的层。一批组各占层上一块（和图集一样分），一起画进去（一个渲染遍，
 //! 各个实例挪到自己那块），再按先后贴回去；层上放不下了，等这一批贴完了再画下一批。一个组开一遍的话，淡入
 //! 淡出时一帧几十个组，光交上去就要几毫秒；按原位放的话滑动着的组互相压着，还是一批只放得下一两个。
 //!
-//! 最外面一层的组画在画布旁边那张中转纹理上（挪像素、背景模糊也用它，谁用谁先写，用完就不管里面是什么），
-//! 不另开；背景模糊要往里拷底下的像素，所以一批不跨过模糊。组里套的组（少见）一层深一张，一帧没用到就放掉。
+//! 一层深一张纹理，几块画布共用，只开到用得着的那么大。最外面那一张背景模糊也用（拷底下的像素，谁用谁先写，用完就
+//! 不管里面是什么），所以一批不跨过模糊。
 
 use etagere::{size2, AtlasAllocator};
 use tondo::{Primitive, Rect, Step};
 
-use crate::canvas::CanvasTextures;
+/// 每画这么多次看一眼：这期间没怎么用到的放掉。动画、菜单和窗口交替着画，一次没用到就放的话每帧都要重建。
+const CHECKED_EVERY: u32 = 60;
 
 #[derive(Default)]
 pub(crate) struct Layers {
-    /// 第 2、3……层深的，至少和用过的画布一样大。
-    deeper: Vec<wgpu::Texture>,
-    used: bool,
+    /// 第 1、2、3……层深的。
+    depths: Vec<Depth>,
+    painted: u32,
+}
+
+#[derive(Default)]
+struct Depth {
+    texture: Option<wgpu::Texture>,
+    /// 上次看过以后最多用到多大。
+    used: (u32, u32),
 }
 
 /// 一批组画在哪：视图、贴回去时读它的绑定组、视口（纹理多大，原点就是画布的原点）。
@@ -25,47 +33,60 @@ pub(crate) struct Layer {
 }
 
 impl Layers {
-    /// 新的一帧。上一帧没用到组里套的组时那几张放掉：只在动画那一会儿用，不留着占显存。
-    pub(crate) fn reset(&mut self) {
-        if !self.used {
-            self.deeper.clear();
+    /// 又画一次。
+    pub(crate) fn next(&mut self) {
+        self.painted += 1;
+        if !self.painted.is_multiple_of(CHECKED_EVERY) {
+            return;
         }
-        self.used = false;
+        for depth in &mut self.depths {
+            let used = std::mem::take(&mut depth.used);
+            depth
+                .texture
+                .take_if(|texture| 2 * used.0 * used.1 < texture.width() * texture.height());
+        }
     }
 
-    /// 第 `depth` 层深（最外面的组是 1）的组画在哪。
+    /// 第 `depth` 层深（最外面的是 1）的那张，至少 `wanted` 那么大。
+    pub(crate) fn texture(
+        &mut self,
+        device: &wgpu::Device,
+        depth: usize,
+        wanted: (u32, u32),
+    ) -> wgpu::Texture {
+        if self.depths.len() < depth {
+            self.depths.resize_with(depth, Depth::default);
+        }
+        let depth = &mut self.depths[depth - 1];
+        depth.used = (depth.used.0.max(wanted.0), depth.used.1.max(wanted.1));
+        let fits =
+            |texture: &wgpu::Texture| texture.width() >= wanted.0 && texture.height() >= wanted.1;
+        depth.texture.take_if(|texture| !fits(texture));
+        let texture = depth.texture.get_or_insert_with(|| {
+            // 按档开：正在变大的组不用每帧换一张。
+            let (width, height) = depth.used;
+            layer_texture(
+                device,
+                (width.next_multiple_of(256), height.next_multiple_of(256)),
+            )
+        });
+        texture.clone()
+    }
+
+    /// 第 `depth` 层深的一批组画在哪：`round` 是它们各自在层上的哪一块。
     pub(crate) fn layer(
         &mut self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         depth: usize,
-        canvas: &CanvasTextures,
+        round: &[Placed<'_>],
     ) -> Layer {
-        let texture = match depth {
-            1 => canvas.scratch.clone(),
-            _ => {
-                self.used = true;
-                let wanted = canvas.texture.size();
-                let index = depth - 2;
-                let fits = self.deeper.get(index).is_some_and(|texture| {
-                    texture.width() >= wanted.width && texture.height() >= wanted.height
-                });
-                if !fits {
-                    let have = self
-                        .deeper
-                        .get(index)
-                        .map_or((0, 0), |texture| (texture.width(), texture.height()));
-                    let size = (wanted.width.max(have.0), wanted.height.max(have.1));
-                    let texture = deeper_layer(device, size);
-                    match self.deeper.get_mut(index) {
-                        Some(slot) => *slot = texture,
-                        // 组一层层往里画，外面那层一定先有了。
-                        None => self.deeper.push(texture),
-                    }
-                }
-                self.deeper[index].clone()
-            }
-        };
+        let reach = round.iter().fold((0, 0), |reach, place| {
+            let (x, y) = place.at;
+            let (right, bottom) = (x + place.area.width, y + place.area.height);
+            (reach.0.max(right as u32), reach.1.max(bottom as u32))
+        });
+        let texture = self.texture(device, depth, reach);
         let view = texture.create_view(&Default::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tondo layer"),
@@ -84,19 +105,17 @@ impl Layers {
     }
 }
 
-fn deeper_layer(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+fn layer_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("tondo layer"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        size: crate::canvas::extent(width, height),
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: crate::canvas::FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }

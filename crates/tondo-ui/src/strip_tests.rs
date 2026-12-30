@@ -282,14 +282,18 @@ fn a_column_pushed_halfway_back_is_pulled_out_again_from_there() {
     harness.change(|app| {
         app.shares.pop();
     });
-    for _ in 0..8 {
+    for _ in 0..6 {
         harness.frame();
     }
     let halfway = columns(&harness)[1].0;
     harness.change(|app| app.shares.push(1.0 / 3.0));
     harness.frame();
     let next = columns(&harness)[1].0;
-    assert!((10..90).contains(&halfway) && (next - halfway).abs() < 15);
+    assert!((10..90).contains(&halfway), "{halfway}");
+    assert!(
+        (halfway..halfway + 25).contains(&next),
+        "{halfway} → {next}"
+    );
     harness.settle();
     assert_eq!(columns(&harness)[1], (100, 100));
 }

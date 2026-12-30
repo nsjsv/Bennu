@@ -13,6 +13,7 @@ mod present;
 mod primary;
 mod regions;
 mod scale;
+mod shared_images;
 mod text_input;
 mod toplevel;
 mod transfer;

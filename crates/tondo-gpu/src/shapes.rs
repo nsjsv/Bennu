@@ -4,6 +4,8 @@
 use bytemuck::{Pod, Zeroable};
 use tondo::{Color, Rect, Shape};
 
+use crate::batches::Reach;
+
 /// 一个方块类图元交给着色器的样子（`shapes.wgsl` 的 `Shape`）。
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -161,6 +163,13 @@ impl ShapeInstance {
         self.offset = offset;
         self
     }
+
+    /// 画到目标上的哪一块：左、上、右、下。
+    pub(crate) fn reach(&self) -> Reach {
+        let [left, top, right, bottom] = self.bounds;
+        let [x, y] = self.offset;
+        [left + x, top + y, right + x, bottom + y]
+    }
 }
 
 fn edges(shape: &Shape) -> [f32; 4] {
@@ -269,7 +278,7 @@ impl ShapePipelines {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &ATTRIBUTES,
         };
-        let pipeline = |blend: Option<wgpu::BlendState>| {
+        let pipeline = |fragment, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("tondo shapes"),
                 layout: Some(&layout),
@@ -287,7 +296,7 @@ impl ShapePipelines {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("fs_shape"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -312,10 +321,13 @@ impl ShapePipelines {
         };
         use wgpu::BlendFactor::{One, OneMinusSrcAlpha, Zero};
         Self {
-            blend: pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
-            replace: pipeline(None),
-            erase: pipeline(blending(Zero, OneMinusSrcAlpha)),
-            add: pipeline(blending(One, One)),
+            blend: pipeline(
+                "fs_shape",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            replace: pipeline("fs_clear", None),
+            erase: pipeline("fs_shape", blending(Zero, OneMinusSrcAlpha)),
+            add: pipeline("fs_shape", blending(One, One)),
             viewport,
             points,
         }

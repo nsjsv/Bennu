@@ -6,7 +6,8 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use tondo::{BlurPlan, Rect, Shape, Wash};
 
-use crate::canvas::{CanvasTextures, FORMAT};
+use crate::canvas::{CanvasTexture, FORMAT};
+use crate::layers::Layers;
 
 /// 一遍交给着色器的样子（`blur.wgsl` 的 `Step`）。
 #[repr(C)]
@@ -38,9 +39,10 @@ pub(crate) struct BlurWork {
     /// 盖回去那一遍的实例从第几个起（`write` 里一块一个），读糊好的和画布原来的像素。
     composite: u32,
     read: wgpu::BindGroup,
-    canvas: CanvasTextures,
-    /// 要盖回去的那几块：先把画布上这几块拷出来，覆盖率不满的地方和它混。
+    canvas: CanvasTexture,
+    /// 要盖回去的那几块（纹理坐标）：先拷进 `under`，覆盖率不满的地方和它混。
     write: Vec<Rect>,
+    under: wgpu::Texture,
 }
 
 /// 糊开的七遍：实例从第 `first` 个起，和每遍读写的纹理。
@@ -52,7 +54,7 @@ struct Soften {
     reads: [wgpu::BindGroup; 3],
 }
 
-/// 一块画布上糊好的（在 `front` 里）：缩小、来回模糊用的两张小纹理，糊的是画布上的 `area`，缩小了几倍、缩完多大。
+/// 一块画布上糊好的（在 `front` 里）：缩小、来回模糊用的两张小纹理，糊的是纹理上的 `area`，缩小了几倍、缩完多大。
 pub(crate) struct Glass {
     front: wgpu::TextureView,
     back: wgpu::TextureView,
@@ -143,21 +145,26 @@ impl BlurPipeline {
     }
 
     /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开（`None` 是用这块画布上最近糊好的那一份）、按 `wash`
-    /// 盖回去，只改、只取 `clip` 里的。各遍的实例加到 `instances` 后面。什么都碰不到的没有。
+    /// 盖回去，只改、只取 `clip` 里的。各遍的实例加到 `instances` 后面，底下原来的像素拷进 `layers` 最外面那张。什么都
+    /// 碰不到的没有。
     pub(crate) fn plan(
         &self,
         device: &wgpu::Device,
-        instances: &mut Vec<BlurInstance>,
-        canvas: &CanvasTextures,
+        (instances, layers): (&mut Vec<BlurInstance>, &mut Layers),
+        canvas: &CanvasTexture,
         (rect, shape, plan): (Rect, Shape, Option<BlurPlan>),
         wash: Wash,
         clip: Rect,
     ) -> Option<BlurWork> {
+        // 要读纹理，全按纹理的坐标算。
+        let (dx, dy) = (canvas.content.x, canvas.content.y);
+        let [rect, clip, hollow] =
+            [rect, clip, wash.hollow].map(|area: Rect| area.translate(dx, dy));
         let write = rect.intersect(clip);
         if write.is_empty() {
             return None;
         }
-        let write: Vec<Rect> = write.minus(wash.hollow).collect();
+        let write: Vec<Rect> = write.minus(hollow).collect();
         // 只补里面那块玻璃上的东西时，外面这一圈没有要盖的。
         if write.is_empty() && plan.is_none() {
             return None;
@@ -173,7 +180,12 @@ impl BlurPipeline {
             bounds,
             target,
             corner: [shape.extent, shape.exponent],
-            edges: [shape.left, shape.top, shape.right, shape.bottom],
+            edges: [
+                shape.left + dx as f32,
+                shape.top + dy as f32,
+                shape.right + dx as f32,
+                shape.bottom + dy as f32,
+            ],
             area: [area.x, area.y, area.width, area.height],
             params: [kind, amount, size.0, size.1],
             // 画布的字节是 B、G、R、A，着色器读出来是 RGBA。
@@ -214,15 +226,21 @@ impl BlurPipeline {
                 glass.factor,
             )
         }));
-        let scratch = canvas
-            .scratch
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let reach = write
+            .iter()
+            .fold(Rect::default(), |reach, strip| reach.union(*strip));
+        let under = layers.texture(device, 1, (reach.right() as u32, reach.bottom() as u32));
         Some(BlurWork {
             soften,
             composite,
-            read: self.read(device, &glass.front, &scratch),
+            read: self.read(
+                device,
+                &glass.front,
+                &under.create_view(&Default::default()),
+            ),
             canvas: canvas.clone(),
             write,
+            under,
         })
     }
 
@@ -283,7 +301,7 @@ impl BlurPipeline {
             };
             encoder.copy_texture_to_texture(
                 corner(&work.canvas.texture),
-                corner(&work.canvas.scratch),
+                corner(&work.under),
                 wgpu::Extent3d {
                     width: strip.width as u32,
                     height: strip.height as u32,

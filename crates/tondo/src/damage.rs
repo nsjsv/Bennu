@@ -5,8 +5,9 @@ use crate::Rect;
 const MAX_RECTS: usize = 8;
 
 /// 一帧里变了的区域：互不重叠的几个矩形（每块逐个重画，重叠的地方会画两遍；整窗挪动的条目
-/// 新旧位置一叠，叠出来的面积能比整个窗口还大）。超过上限时把「并起来多出的面积最少」的两块
-/// 并掉，而不是直接并成一个外框：滚动时露出的一条和远处一两行的变化并成外框，等于整块重画。
+/// 新旧位置一叠，叠出来的面积能比整个窗口还大）。严丝合缝拼得成一块的就并：重画一块要把界面走一遍，
+/// 整屏的格子一起变时并成一块只走一遍。超过上限时把「并起来多出的面积最少」的两块并掉，而不是直接
+/// 并成一个外框：滚动时露出的一条和远处一两行的变化并成外框，等于整块重画。
 #[derive(Clone, Debug, Default)]
 pub struct Damage {
     rects: Vec<Rect>,
@@ -18,7 +19,11 @@ impl Damage {
             return;
         }
         self.rects.retain(|existing| !rect.contains_rect(*existing));
+        let known = self.rects.len();
         self.add_uncovered(rect, 0);
+        for piece in self.rects.split_off(known) {
+            self.join(piece);
+        }
         while self.rects.len() > MAX_RECTS {
             self.merge_cheapest_pair();
         }
@@ -100,6 +105,16 @@ impl Damage {
             .fold(Rect::default(), |bounds, rect| bounds.union(*rect))
     }
 
+    /// 放进 `rect`（和已有的都不重叠）；和哪一块拼得成一整块就并起来，并好的接着看别的。
+    fn join(&mut self, mut rect: Rect) {
+        let fits =
+            |other: &Rect, rect: Rect| other.union(rect).area() == other.area() + rect.area();
+        while let Some(index) = self.rects.iter().position(|other| fits(other, rect)) {
+            rect = rect.union(self.rects.swap_remove(index));
+        }
+        self.rects.push(rect);
+    }
+
     fn merge_cheapest_pair(&mut self) {
         let mut best = (0, 1, i64::MAX);
         for first in 0..self.rects.len() {
@@ -118,7 +133,7 @@ impl Damage {
         while let Some(index) = self.rects.iter().position(|rect| rect.intersects(merged)) {
             merged = merged.union(self.rects.swap_remove(index));
         }
-        self.rects.push(merged);
+        self.join(merged);
     }
 }
 
@@ -133,6 +148,15 @@ mod tests {
         damage.add(Rect::new(0, 0, 100, 100));
         damage.add(Rect::new(10, 10, 5, 5));
         assert_eq!(damage.rects(), &[Rect::new(0, 0, 100, 100)]);
+    }
+
+    #[test]
+    fn a_table_changing_all_over_is_one_piece() {
+        let mut damage = Damage::default();
+        for cell in 0..600 {
+            damage.add(Rect::new(cell % 20 * 40, cell / 20 * 20, 40, 20));
+        }
+        assert_eq!(damage.rects(), &[Rect::new(0, 0, 800, 600)]);
     }
 
     #[test]

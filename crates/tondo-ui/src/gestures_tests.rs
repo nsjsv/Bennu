@@ -34,8 +34,6 @@ impl App for Board {
 fn gestures_come_in_local_logical_pixels() {
     let mut harness = Harness::new(Board::default(), 120, 100);
     harness.settle();
-    harness.wait_for_wakeup();
-    harness.settle();
     assert_eq!(harness.runtime.app().seen, ["size 80 60"]);
     harness.send(InputEvent::PointerMoved { x: 30.0, y: 20.0 });
     harness.send(InputEvent::PointerPressed {

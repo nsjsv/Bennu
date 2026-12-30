@@ -9,7 +9,8 @@ use crate::GpuContext;
 /// 混），两边画出来一样。
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-/// 显卡上的画布：一张常驻纹理，和 CPU 的 [`tondo::Canvas`] 一个意思，只重画变了的几块，别的留着。
+/// 显卡上的画布：一张常驻纹理，和 CPU 的 [`tondo::Canvas`] 一个意思，只重画变了的几块，别的留着。画好了经交换链
+/// 交（[`crate::GpuSurface`]）；能直接交给合成器时用 [`crate::ImageRing`]。
 pub struct GpuCanvas {
     pixels: GpuPixels,
     recorder: Recorder,
@@ -20,31 +21,25 @@ pub struct GpuCanvas {
 /// 画布的像素那一半：纹理。往上画的在显卡那儿（[`GpuContext`]），几个窗口共用。
 struct GpuPixels {
     context: Arc<GpuContext>,
-    size: (u32, u32),
-    textures: CanvasTextures,
+    texture: CanvasTexture,
 }
 
-/// 画布的纹理、它的视图，和中转用的那张：同一张纹理里不能重叠着拷（挪像素），背景模糊要先把底下
-/// 原来的像素拷出来。
+/// 往上画的纹理，和画布在它上面占哪块。
 #[derive(Clone)]
-pub(crate) struct CanvasTextures {
+pub(crate) struct CanvasTexture {
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
-    pub(crate) scratch: wgpu::Texture,
+    /// 画布在纹理上的位置：直接交给合成器的图四周还有一圈外框，别的铺满。
+    pub(crate) content: Rect,
     /// 这块画布上最近糊好的那一份（[`tondo::Painter::blur_again`]），还没糊过是 `None`。
     pub(crate) glass: Arc<Mutex<Option<Glass>>>,
 }
 
 impl GpuCanvas {
     pub fn new(context: Arc<GpuContext>, width: u32, height: u32) -> Self {
-        let textures = CanvasTextures::new(&context.device, width, height);
-        let pixels = GpuPixels {
-            context,
-            size: (width, height),
-            textures,
-        };
+        let texture = canvas_texture(&context.device, (width, height));
         Self {
-            pixels,
+            pixels: GpuPixels { context, texture },
             recorder: Recorder::default(),
             fresh: true,
         }
@@ -52,29 +47,29 @@ impl GpuCanvas {
 
     /// 尺寸变了时内容作废（[`PaintTarget::fresh`]），调用方要整帧重画。
     pub fn resize(&mut self, width: u32, height: u32) {
-        let pixels = &mut self.pixels;
-        if (width, height) == pixels.size {
+        let content = self.pixels.texture.content;
+        if (width as i32, height as i32) == (content.width, content.height) {
             return;
         }
-        pixels.textures = CanvasTextures::new(&pixels.context.device, width, height);
-        pixels.size = (width, height);
+        self.pixels.texture = canvas_texture(&self.pixels.context.device, (width, height));
         self.fresh = true;
     }
 
-    /// 画布的几张纹理（交给合成器时从这里读）。
-    pub(crate) fn textures(&self) -> &CanvasTextures {
-        &self.pixels.textures
+    /// 画布的纹理（交给合成器时从这里读）。
+    pub(crate) fn texture(&self) -> &CanvasTexture {
+        &self.pixels.texture
     }
 
     /// 画布的像素读回来：预乘的，一行接一行（和 [`tondo::Canvas::pixels`] 一样排）。要等显卡画完，
     /// 只给测试、截图用。
     pub fn read_pixels(&self) -> Vec<u8> {
-        read_texture(&self.pixels.context, &self.pixels.textures.texture)
+        read_texture(&self.pixels.context, &self.pixels.texture.texture)
     }
 }
 
 /// 把 `texture`（每个像素 4 字节）读回来，一行接一行。要等显卡画完。
 pub(crate) fn read_texture(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
+    context.renderer.lock().expect("画的时候不会出错").flush();
     let (width, height) = (texture.width(), texture.height());
     let row = width as usize * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
@@ -113,41 +108,20 @@ pub(crate) fn read_texture(context: &GpuContext, texture: &wgpu::Texture) -> Vec
 
 impl PaintTarget for GpuCanvas {
     fn bounds(&self) -> Rect {
-        Rect::new(0, 0, self.pixels.size.0 as i32, self.pixels.size.1 as i32)
+        self.pixels.texture.content
     }
 
     fn fresh(&self) -> bool {
         self.fresh
     }
 
-    fn shift_rows(&mut self, area: Rect, dy: i32) {
-        let area = area.intersect(self.bounds());
-        if area.is_empty() || dy == 0 || dy.abs() >= area.height {
-            return;
-        }
-        let rows = area.height - dy.abs();
-        let (from, to) = match dy > 0 {
-            true => (area.y, area.y + dy),
-            false => (area.y - dy, area.y),
-        };
-        let pixels = &self.pixels;
-        let textures = &pixels.textures;
-        let size = extent(area.width as u32, rows as u32);
-        let mut encoder = pixels
-            .context
-            .device
-            .create_command_encoder(&Default::default());
-        encoder.copy_texture_to_texture(
-            texel(&textures.texture, area.x, from),
-            texel(&textures.scratch, area.x, from),
-            size,
-        );
-        encoder.copy_texture_to_texture(
-            texel(&textures.scratch, area.x, from),
-            texel(&textures.texture, area.x, to),
-            size,
-        );
-        pixels.context.queue.submit([encoder.finish()]);
+    fn missing(&self) -> &[Rect] {
+        &[]
+    }
+
+    /// 不挪：挪要把每个像素读一遍、写一遍，显卡重画一遍更省（驱动把铺成一色的压着存，几乎不花时间）。
+    fn shift_rows(&mut self, area: Rect, _dy: i32) -> Rect {
+        area
     }
 
     fn painting(&mut self) -> Painting<'_> {
@@ -161,52 +135,32 @@ impl Rasterizer for GpuPixels {
     /// 每一步只画在它自己的裁剪框里（框都在要重画的那几块里面），按记下的先后画完就是那几块。
     fn rasterize(&mut self, steps: &[Step], _regions: &[Rect]) {
         let mut renderer = self.context.renderer.lock().expect("画的时候不会出错");
-        renderer.render(steps, &self.textures);
+        renderer.render(steps, &self.texture);
     }
 }
 
-impl CanvasTextures {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let texture = |label| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent(width.max(1), height.max(1)),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let canvas = texture("tondo canvas");
-        Self {
-            view: canvas.create_view(&Default::default()),
-            texture: canvas,
-            scratch: texture("tondo scratch"),
-            glass: Arc::default(),
-        }
-    }
-}
-
-/// 纹理上 `(x, y)` 那一点（拷像素用）。
-fn texel(texture: &wgpu::Texture, x: i32, y: i32) -> wgpu::TexelCopyTextureInfo<'_> {
-    wgpu::TexelCopyTextureInfo {
+fn canvas_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> CanvasTexture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("tondo canvas"),
+        size: extent(width.max(1), height.max(1)),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    CanvasTexture {
+        view: texture.create_view(&Default::default()),
         texture,
-        mip_level: 0,
-        origin: wgpu::Origin3d {
-            x: x as u32,
-            y: y as u32,
-            z: 0,
-        },
-        aspect: wgpu::TextureAspect::All,
+        content: Rect::new(0, 0, width as i32, height as i32),
+        glass: Arc::default(),
     }
 }
 
-fn extent(width: u32, height: u32) -> wgpu::Extent3d {
+pub(crate) fn extent(width: u32, height: u32) -> wgpu::Extent3d {
     wgpu::Extent3d {
         width,
         height,

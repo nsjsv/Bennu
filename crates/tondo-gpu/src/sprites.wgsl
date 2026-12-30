@@ -27,12 +27,13 @@ struct Sprite {
     @location(6) offset: vec2<f32>,
 }
 
+// 每个图元四个角上都一样：不用逐像素插值。
 struct Varyings {
     @builtin(position) position: vec4<f32>,
-    @location(0) place: vec4<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) edges: vec4<f32>,
-    @location(3) corner: vec2<f32>,
+    @location(0) @interpolate(flat) place: vec4<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) edges: vec4<f32>,
+    @location(3) @interpolate(flat) corner: vec2<f32>,
     @location(4) @interpolate(flat) kind: u32,
     @location(5) @interpolate(flat) offset: vec2<f32>,
 }

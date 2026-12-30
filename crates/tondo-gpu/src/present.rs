@@ -1,12 +1,13 @@
-//! 窗口（弹出面）在显卡上的面：每帧把画布画到交换链的图上（有外框时连外框一起），交给合成器。交换链的
-//! 图不留着上一帧，所以整面画（一个三角形，读画布拷过去）；只重画变了的块是在画布上做的（[`GpuCanvas`]）。
+//! 窗口（弹出面）的外框，和经交换链交画面的面：每帧把画布画到交换链的图上（有外框时盖上外框），交给系统。交换链的
+//! 图不留着上一帧，所以整面画（读画布拷过去）；只重画变了的块是在画布上做的（[`GpuCanvas`]）。
 
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use tondo::{Color, Frame, Rect, Shape};
+use tondo::{Color, Frame, PaintTarget, Rect, Shape};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
 
+use crate::canvas::FORMAT;
 use crate::{GpuCanvas, GpuContext, GpuError};
 
 /// 画布怎么放到面上。
@@ -41,6 +42,8 @@ impl Rendered {
 pub struct GpuSurface {
     context: Arc<GpuContext>,
     surface: wgpu::Surface<'static>,
+    /// 面支持什么。面换了才再问：问一次要和合成器来回好几趟，每帧都问占掉滚动时这一帧两成的 CPU。
+    capabilities: wgpu::SurfaceCapabilities,
     format: wgpu::TextureFormat,
     /// 现在按什么配的：大小、透明不透明变了要重配。
     config: Option<wgpu::SurfaceConfiguration>,
@@ -69,7 +72,8 @@ impl GpuSurface {
             return Err(GpuError::Surface("the GPU cannot present here".into()));
         }
         // 画布按 sRGB 的数值存（和 CPU 路一样在 sRGB 里混色），交出去也按数值拷，不要带 sRGB 换算的格式。
-        let formats = surface.get_capabilities(&context.adapter).formats;
+        let capabilities = surface.get_capabilities(&context.adapter);
+        let formats = &capabilities.formats;
         let format = [
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -77,15 +81,11 @@ impl GpuSurface {
         .into_iter()
         .find(|format| formats.contains(format))
         .ok_or_else(|| GpuError::Surface(format!("no plain 8-bit format in {formats:?}")))?;
-        let look = context.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("tondo frame look"),
-            size: size_of::<Look>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let look = Look::buffer(&context.device);
         Ok(Self {
             context,
             surface,
+            capabilities,
             format,
             config: None,
             look,
@@ -111,6 +111,7 @@ impl GpuSurface {
             // 面换了（合成器那边变了）：重配一次再要。
             Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
                 self.config = None;
+                self.capabilities = self.surface.get_capabilities(&self.context.adapter);
                 self.configure(size, translucent);
                 self.surface
                     .get_current_texture()
@@ -118,18 +119,16 @@ impl GpuSurface {
             }
             Err(error) => return Err(PresentError::Broken(error.to_string())),
         };
-        let look = Look::new(placement);
-        self.context
-            .queue
-            .write_buffer(&self.look, 0, bytemuck::bytes_of(&look));
+        let look = Look::new(placement, size, canvas.bounds());
+        look.write(&self.context.queue, &self.look);
         let view = texture.texture.create_view(&Default::default());
         let mut renderer = self.context.renderer.lock().expect("画的时候不会出错");
-        renderer.present(&view, self.format, &canvas.textures().view, &self.look);
+        renderer.present(&view, self.format, &canvas.texture().view, &self.look);
         Ok(Rendered(texture))
     }
 
     fn configure(&mut self, (width, height): (u32, u32), translucent: bool) {
-        let capabilities = self.surface.get_capabilities(&self.context.adapter);
+        let capabilities = &self.capabilities;
         let wanted = match translucent {
             true => wgpu::CompositeAlphaMode::PreMultiplied,
             false => wgpu::CompositeAlphaMode::Opaque,
@@ -166,9 +165,11 @@ impl GpuSurface {
 
 /// `present.wgsl` 的 `Look`。
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct Look {
+    surface: [f32; 4],
     content: [f32; 4],
+    middle: [f32; 4],
     outer: [f32; 4],
     inner: [f32; 4],
     corners: [f32; 4],
@@ -179,12 +180,23 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    pub(crate) fn new(placement: Placement) -> Self {
+    /// 画布（`canvas` 那么大）按 `placement` 放到 `width`×`height` 的面上。
+    pub(crate) fn new(placement: Placement, (width, height): (u32, u32), canvas: Rect) -> Self {
+        let edges = |rect: Rect| {
+            [
+                rect.x as f32,
+                rect.y as f32,
+                rect.right() as f32,
+                rect.bottom() as f32,
+            ]
+        };
+        let surface = [width as f32, height as f32, 0.0, 0.0];
         let (frame, border, shadow) = match placement {
             Placement::Plain { origin } => {
-                let content = [-origin.0 as f32, -origin.1 as f32, 0.0, 0.0];
                 return Self {
-                    content,
+                    surface,
+                    content: edges(canvas.translate(-origin.0, -origin.1)),
+                    middle: [0.0, 0.0, surface[0], surface[1]],
                     ..Self::zeroed()
                 };
             }
@@ -194,163 +206,298 @@ impl Look {
                 shadow,
             } => (frame, border, shadow),
         };
-        let edges = |rect: Rect| {
-            [
-                rect.x as f32,
-                rect.y as f32,
-                rect.right() as f32,
-                rect.bottom() as f32,
-            ]
-        };
         let shape_edges = |shape: &Shape| [shape.left, shape.top, shape.right, shape.bottom];
         let color = |color: Color| [color.r, color.g, color.b, color.a];
         let (outer, inner) = frame.outline();
         let (shadow_shape, corner, sigma) = frame.shadow();
+        // 左右避开边框，上下避开圆角。矮得放不下两个圆角时上下在中间碰头，不叠着。
+        let top = (outer.top + outer.extent)
+            .max(inner.top + inner.extent)
+            .ceil();
+        let bottom = (outer.bottom - outer.extent)
+            .min(inner.bottom - inner.extent)
+            .floor()
+            .max(top);
         Self {
+            surface,
             content: edges(frame.content()),
+            middle: [inner.left.ceil(), top, inner.right.floor(), bottom],
             outer: shape_edges(&outer),
             inner: shape_edges(&inner),
             corners: [outer.extent, outer.exponent, inner.extent, inner.exponent],
             shadow_shape: edges(shadow_shape),
-            shadow: [corner, sigma, 1.0, 0.0],
+            shadow: [corner, sigma, 0.0, 0.0],
             border: color(border),
             shade: color(shadow),
         }
     }
+
+    pub(crate) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tondo frame look"),
+            size: size_of::<Self>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub(crate) fn write(&self, queue: &wgpu::Queue, buffer: &wgpu::Buffer) {
+        queue.write_buffer(buffer, 0, bytemuck::bytes_of(self));
+    }
+
+    /// `region`（面上的）里有没有外框碰得到的。
+    pub(crate) fn frames(&self, region: Rect) -> bool {
+        let [left, top, right, bottom] = self.middle.map(|edge| edge as i32);
+        !Rect::from_edges(left, top, right, bottom).contains_rect(region)
+    }
 }
 
-/// 交画面用的管线，按面的格式各一条（几个窗口的面一般同一种）。
-#[derive(Default)]
+/// 画外框、拷画布用的管线，按面的格式各一套（几个窗口的面一般同一种）。
 pub(crate) struct PresentPipelines {
-    built: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
-    layout: Option<wgpu::BindGroupLayout>,
+    layouts: Layouts,
+    /// 直接画在图上的。
+    canvas: PresentPipeline,
+    /// 交换链的格式和画布不一样时用的。
+    others: Vec<(wgpu::TextureFormat, PresentPipeline)>,
+}
+
+/// 两组绑定：外框的样子、要拷的画布。
+struct Layouts {
+    look: wgpu::BindGroupLayout,
+    canvas: wgpu::BindGroupLayout,
+}
+
+struct PresentPipeline {
+    content: wgpu::RenderPipeline,
+    /// 盖外框分两步：留下内容的几成，再加上边框和阴影。
+    keep: wgpu::RenderPipeline,
+    add: wgpu::RenderPipeline,
 }
 
 impl PresentPipelines {
-    /// 把 `canvas` 按 `look` 画到 `target`（`format` 格式的交换链的图）上，交给显卡。
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let layouts = Layouts::new(device);
+        Self {
+            canvas: PresentPipeline::new(device, &layouts, FORMAT),
+            layouts,
+            others: Vec::new(),
+        }
+    }
+
+    /// 把 `canvas` 按 `look` 画到 `target`（`format` 格式的交换链的图）上，录进 `encoder`。
     pub(crate) fn draw(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         (canvas, look): (&wgpu::TextureView, &wgpu::Buffer),
     ) {
-        let layout = self.layout(device).clone();
+        let look = self.layouts.look(device, look);
+        let canvas = self.layouts.canvas(device, canvas);
         let pipeline = self.pipeline(device, format);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tondo present"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(canvas),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: look.as_entire_binding(),
-                },
-            ],
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("tondo present"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        queue.submit([encoder.finish()]);
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let mut pass = begin(encoder, target, clear);
+        pass.set_bind_group(0, &look, &[]);
+        pass.set_bind_group(1, &canvas, &[]);
+        pass.set_pipeline(&pipeline.content);
+        pass.draw(0..4, 0..1);
+        pipeline.frame(&mut pass);
     }
 
-    fn layout(&mut self, device: &wgpu::Device) -> &wgpu::BindGroupLayout {
-        self.layout.get_or_insert_with(|| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("tondo present"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
-            })
-        })
-    }
-
-    fn pipeline(
-        &mut self,
+    /// 在 `target` 上画好的内容上盖外框，只盖 `regions`（面上的，互不重叠）里的：一个像素只能盖一遍。
+    pub(crate) fn frame(
+        &self,
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-    ) -> &wgpu::RenderPipeline {
-        if let Some(index) = self.built.iter().position(|(built, _)| *built == format) {
-            return &self.built[index].1;
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        look: &wgpu::Buffer,
+        regions: &[Rect],
+    ) {
+        let look = self.layouts.look(device, look);
+        let mut pass = begin(encoder, target, wgpu::LoadOp::Load);
+        pass.set_bind_group(0, &look, &[]);
+        for region in regions {
+            pass.set_scissor_rect(
+                region.x as u32,
+                region.y as u32,
+                region.width as u32,
+                region.height as u32,
+            );
+            self.canvas.frame(&mut pass);
         }
+    }
+
+    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &PresentPipeline {
+        if format == FORMAT {
+            return &self.canvas;
+        }
+        let known = self.others.iter().position(|(other, _)| *other == format);
+        let index = known.unwrap_or_else(|| {
+            let pipeline = PresentPipeline::new(device, &self.layouts, format);
+            self.others.push((format, pipeline));
+            self.others.len() - 1
+        });
+        &self.others[index].1
+    }
+}
+
+fn begin<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("tondo present"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    })
+}
+
+impl PresentPipeline {
+    fn new(device: &wgpu::Device, layouts: &Layouts, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tondo present"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(include_str!("common.wgsl"), include_str!("present.wgsl")).into(),
             ),
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("tondo present"),
-            bind_group_layouts: &[self.layout(device)],
-            push_constant_ranges: &[],
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("tondo present"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_present"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_present"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
-        self.built.push((format, pipeline));
-        &self.built.last().expect("刚放进去").1
+        let blending = |added, kept| {
+            let blend = wgpu::BlendComponent {
+                src_factor: added,
+                dst_factor: kept,
+                operation: wgpu::BlendOperation::Add,
+            };
+            wgpu::BlendState {
+                color: blend,
+                alpha: blend,
+            }
+        };
+        let pipeline = |vertex, fragment, groups: &[&wgpu::BindGroupLayout], blend| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tondo present"),
+                bind_group_layouts: groups,
+                push_constant_ranges: &[],
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tondo present"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let framed = [&layouts.look];
+        let keep = blending(wgpu::BlendFactor::Zero, wgpu::BlendFactor::OneMinusSrcAlpha);
+        let add = blending(wgpu::BlendFactor::One, wgpu::BlendFactor::One);
+        Self {
+            content: pipeline(
+                "vs_content",
+                "fs_content",
+                &[&layouts.look, &layouts.canvas],
+                None,
+            ),
+            keep: pipeline("vs_around", "fs_keep", &framed, Some(keep)),
+            add: pipeline("vs_around", "fs_add", &framed, Some(add)),
+        }
     }
+
+    fn frame(&self, pass: &mut wgpu::RenderPass<'_>) {
+        for step in [&self.keep, &self.add] {
+            pass.set_pipeline(step);
+            pass.draw(0..4, 0..4);
+        }
+    }
+}
+
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
+        let one = |visibility, ty| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("tondo present"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility,
+                    ty,
+                    count: None,
+                }],
+            })
+        };
+        Self {
+            look: one(
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            canvas: one(
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+        }
+    }
+
+    fn look(&self, device: &wgpu::Device, look: &wgpu::Buffer) -> wgpu::BindGroup {
+        bind(device, &self.look, look.as_entire_binding())
+    }
+
+    fn canvas(&self, device: &wgpu::Device, canvas: &wgpu::TextureView) -> wgpu::BindGroup {
+        bind(
+            device,
+            &self.canvas,
+            wgpu::BindingResource::TextureView(canvas),
+        )
+    }
+}
+
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    resource: wgpu::BindingResource<'_>,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tondo present"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource,
+        }],
+    })
 }

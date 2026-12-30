@@ -10,6 +10,10 @@ use tondo::{
 use crate::present::Look;
 use crate::{GpuCanvas, GpuContext, Placement};
 
+/// 直接交给合成器的那几张图。
+#[path = "image_ring_tests.rs"]
+mod image_ring;
+
 const SIZE: (u32, u32) = (320, 200);
 
 /// 测试用的显卡：要省电的那块（不为跑测试唤醒独显）；没有能用的显卡时这些测试跳过。
@@ -107,31 +111,33 @@ fn fills_rounded_shapes_and_strokes_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
+/// 滚动：画布说还要重画哪一块（CPU 的挪好像素只剩一条，显卡的整块），重画完两边一样。
 #[test]
-fn shifting_rows_and_repainting_a_strip_matches_the_cpu() {
+fn scrolling_repaints_what_the_canvas_asks_for_and_matches_the_cpu() {
     let Some(context) = context() else {
         return;
     };
+    let list = Rect::new(10, 20, 290, 170);
+    let rows = |painter: &mut Painter, scrolled: i32| {
+        painter.clear(list, Color::hex(0x101418));
+        for row in 0..14 {
+            let color = Color::rgba(0.2 + row as f32 * 0.05, 0.5, 0.8, 1.0);
+            let bar = Rect::new(20, 24 + row * 18 - scrolled, 200, 14);
+            painter.fill_rounded_rect(bar, 6.0, color);
+        }
+    };
     let (cpu, gpu) = both(context, |target| {
         whole(target, |painter| {
-            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x101418));
-            for row in 0..10 {
-                let color = Color::rgba(0.2 + row as f32 * 0.07, 0.5, 0.8, 1.0);
-                painter.fill_rounded_rect(Rect::new(10, 10 + row * 18, 200, 14), 6.0, color);
-            }
+            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x3a86ff));
+            rows(&mut painter.clipped(list), 0);
         });
-        // 往上滚 30 像素：挪像素，新露出的那条重画。
-        target.shift_rows(Rect::new(0, 0, 320, 200), -30);
-        let strip = Rect::new(0, 170, 320, 30);
+        let left = target.shift_rows(list, -30);
         let mut painting = target.painting();
-        let mut painter = painting.region(strip);
-        painter.clear(strip, Color::hex(0x101418));
-        painter.fill_rounded_rect(Rect::new(10, 172, 200, 14), 6.0, Color::hex(0xffffff));
+        rows(&mut painting.region(left), 30);
     });
     assert_close(&cpu, &gpu, 2);
 }
 
-/// 渐变的图；`alpha` 不是 255 时半透明。
 fn gradient(width: u32, height: u32, alpha: u8) -> Image {
     let rgba = (0..width * height)
         .flat_map(|index| {
@@ -453,7 +459,8 @@ fn the_window_frame_matches_the_cpu() {
 
     let mut gpu = GpuCanvas::new(Arc::clone(&context), content.width, content.height);
     paint(&mut gpu);
-    let presented = |look: Look, (width, height): (u32, u32)| {
+    let presented = |placement: Placement, (width, height): (u32, u32)| {
+        let look = Look::new(placement, (width, height), gpu.bounds());
         let target = context.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -468,33 +475,26 @@ fn the_window_frame_matches_the_cpu() {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: size_of::<Look>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        context
-            .queue
-            .write_buffer(&buffer, 0, bytemuck::bytes_of(&look));
+        let buffer = Look::buffer(&context.device);
+        look.write(&context.queue, &buffer);
         let view = target.create_view(&Default::default());
         let format = wgpu::TextureFormat::Bgra8Unorm;
         let mut renderer = context.renderer.lock().unwrap();
-        renderer.present(&view, format, &gpu.textures().view, &buffer);
+        renderer.present(&view, format, &gpu.texture().view, &buffer);
         drop(renderer);
         crate::canvas::read_texture(&context, &target)
     };
-    let look = Look::new(Placement::Framed {
+    let placement = Placement::Framed {
         frame: &frame,
         border,
         shadow,
-    });
-    let framed = presented(look, (surface.width, surface.height));
+    };
+    let framed = presented(placement, (surface.width, surface.height));
     assert_close_sized(&expected, &framed, surface.width, 2);
-    let plain = presented(Look::new(Placement::Plain { origin: (0, 0) }), (200, 120));
+    let plain = presented(Placement::Plain { origin: (0, 0) }, (200, 120));
     assert_close_sized(cpu.pixels(), &plain, content.width, 0);
     // 面只盖画布右下的一块（没有混合器时只交菜单本身）。
-    let corner = presented(Look::new(Placement::Plain { origin: (50, 30) }), (150, 90));
+    let corner = presented(Placement::Plain { origin: (50, 30) }, (150, 90));
     assert_close_sized(&cpu.region(Rect::new(50, 30, 150, 90)), &corner, 150, 0);
 }
 

@@ -341,7 +341,12 @@ fn shifting_rows_moves_content_and_keeps_outside_untouched() {
             .fill_rect(Rect::new(0, y, 4, 1), shade);
     }
     let before: Vec<[u8; 4]> = (0..6).map(|y| canvas.rgba_at(1, y)).collect();
-    canvas.shift_rows(Rect::new(1, 1, 2, 4), -1);
+    let exposed = canvas.shift_rows(Rect::new(1, 1, 2, 4), -1);
+    assert_eq!(
+        exposed,
+        Rect::new(1, 4, 2, 1),
+        "没有像素挪进来的那一行要重画"
+    );
     // 区域内往上挪一行：第 1、2、3 行变成原来的第 2、3、4 行。
     for y in 1..4 {
         assert_eq!(canvas.rgba_at(1, y), before[y as usize + 1]);

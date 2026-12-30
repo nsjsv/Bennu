@@ -203,8 +203,10 @@ fn hovering_on_the_glass_repaints_only_what_is_hovered() {
 /// 每一帧都核对）。
 #[test]
 fn scrolling_and_hovering_keep_the_glass_in_step_with_the_files_below() {
-    for files in [Files::Columns, Files::Details] {
-        let mut harness = browser(files);
+    for mut harness in [Files::Columns, Files::Details]
+        .into_iter()
+        .flat_map(|files| [browser(files), browser(files).taking_turns()])
+    {
         wheel(&mut harness, (300.0, 150.0), Axis::Horizontal, 1.5);
         let places = harness.runtime.bounds_of::<Button<Browser>>(MAIN_WINDOW);
         for place in places {

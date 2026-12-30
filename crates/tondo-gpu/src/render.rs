@@ -1,17 +1,19 @@
 //! 把一份记录画到画布上：按记下的先后排成一帧的活（[`Frame`]），连着同一种画法、同一张纹理的并成一批；
-//! 写进缓冲区、一次交上去。几个窗口的画布共用一个（管线、图集、图片纹理都只有一份）。
+//! 写进缓冲区。挪像素、画内容、交画面录在一起，到交画面时才一次交给显卡：交一次光开销就有零点几毫秒。几个窗口的
+//! 画布共用一个（管线、图集、图片纹理都只有一份）。
 
 use bytemuck::Pod;
 use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Resample, Shape, Step, Wash};
 
 use crate::atlas::Atlas;
 use crate::blur::BlurPipeline;
-use crate::canvas::CanvasTextures;
+use crate::canvas::CanvasTexture;
 use crate::frame::{Frame, Pass, Sheet, Work};
 use crate::images::Images;
 use crate::layers::{shown, Groups, Layers, Placed};
 use crate::present::PresentPipelines;
 use crate::shapes::{full_and_rims, ShapeInstance, ShapePipelines};
+use crate::sharing::SharedImage;
 use crate::sprites::{SpriteInstance, SpritePipeline};
 use crate::videos::{VideoPipeline, Videos};
 
@@ -20,7 +22,7 @@ const SIDES: [u32; 2] = [1024, 256];
 
 /// 画到哪：画布本身（能做背景模糊），或者第 `depth` 层深的组的那一层（和画布一样的坐标）。
 enum Target<'a> {
-    Canvas(&'a CanvasTextures),
+    Canvas(&'a CanvasTexture),
     Layer {
         depth: usize,
         view: wgpu::TextureView,
@@ -47,8 +49,9 @@ impl Target<'_> {
     fn viewport(&self) -> [f32; 4] {
         match self {
             Self::Canvas(canvas) => {
-                let size = canvas.texture.size();
-                [size.width as f32, size.height as f32, 0.0, 0.0]
+                let (size, content) = (canvas.texture.size(), canvas.content);
+                let origin = (-content.x as f32, -content.y as f32);
+                [size.width as f32, size.height as f32, origin.0, origin.1]
             }
             Self::Layer { viewport, .. } => *viewport,
         }
@@ -68,6 +71,10 @@ pub(crate) struct Renderer {
     videos: Videos,
     layers: Layers,
     presents: PresentPipelines,
+    /// 录着、还没交的。
+    open: Option<wgpu::CommandEncoder>,
+    /// 录着的里面画过内容：它用着缓冲区、图集、图片纹理里现在的东西，要往里写新的得先交掉。
+    painted: bool,
 }
 
 impl Renderer {
@@ -93,11 +100,34 @@ impl Renderer {
             video: VideoPipeline::new(device, crate::canvas::FORMAT),
             videos: Videos::default(),
             layers: Layers::default(),
-            presents: PresentPipelines::default(),
+            presents: PresentPipelines::new(device),
+            open: None,
+            painted: false,
         }
     }
 
-    /// 把画布 `canvas` 按 `look`（外框）画到窗口的面上（`target`，`format` 格式）。
+    /// 接着往上录的命令，到 [`Self::flush`] 才交。
+    pub(crate) fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        opened(&mut self.open, &self.device)
+    }
+
+    /// 录着的都交给显卡。
+    pub(crate) fn flush(&mut self) {
+        if self.open.is_some() {
+            self.submit_open(None);
+        }
+    }
+
+    /// 录着的，和接在它后面的 `last`，一次交给显卡。
+    fn submit_open(&mut self, last: Option<wgpu::CommandBuffer>) {
+        let open = self.open.take().map(wgpu::CommandEncoder::finish);
+        self.videos.finish_uploads();
+        self.queue.submit(open.into_iter().chain(last));
+        self.videos.recall_uploads();
+        self.painted = false;
+    }
+
+    /// 把画布 `canvas` 按 `look`（外框）画到窗口的面上（`target`，`format` 格式），连同录着的一起交。
     pub(crate) fn present(
         &mut self,
         target: &wgpu::TextureView,
@@ -105,23 +135,47 @@ impl Renderer {
         canvas: &wgpu::TextureView,
         look: &wgpu::Buffer,
     ) {
-        let (device, queue) = (&self.device, &self.queue);
+        let encoder = opened(&mut self.open, &self.device);
         self.presents
-            .draw(device, queue, target, format, (canvas, look));
+            .draw(&self.device, encoder, target, format, (canvas, look));
+        self.flush();
+    }
+
+    /// 图 `image` 上的内容都录好了：盖上外框（`frame`：样子、盖哪几块），连同录着的一起交，图归合成器，它等画完了
+    /// 才读。
+    pub(crate) fn hand_over(
+        &mut self,
+        image: &mut SharedImage,
+        view: &wgpu::TextureView,
+        (look, regions): (&wgpu::Buffer, &[Rect]),
+    ) -> Result<(), String> {
+        let encoder = opened(&mut self.open, &self.device);
+        if !regions.is_empty() {
+            self.presents
+                .frame(&self.device, encoder, view, look, regions);
+        }
+        let last = image.give_away(&self.device, encoder);
+        // 信号挂在下一次交的活上：往这个队列交活都要拿着 `Renderer` 的锁，中间插不进别的窗口的。
+        image.signal_when_drawn(&self.queue);
+        self.submit_open(Some(last));
+        image.let_readers_wait()
     }
 
     /// 按先后把 `steps` 画到画布上，每一步只画在它自己的裁剪框里。
-    pub(crate) fn render(&mut self, steps: &[Step], canvas: &CanvasTextures) {
+    pub(crate) fn render(&mut self, steps: &[Step], canvas: &CanvasTexture) {
+        if self.painted {
+            self.flush();
+        }
         self.images.sweep();
         self.videos.sweep();
-        self.layers.reset();
+        self.layers.next();
         tondo::ready_pixels(steps);
-        let size = canvas.texture.size();
-        let bounds = Rect::new(0, 0, size.width as i32, size.height as i32);
+        let bounds = Rect::new(0, 0, canvas.content.width, canvas.content.height);
+        let size = (bounds.width as u32, bounds.height as u32);
         let mut frame = Frame::default();
         let target = Target::Canvas(canvas);
         frame.begin(canvas.view.clone(), target.viewport());
-        let mut groups = Groups::plan([(steps, bounds)], (size.width, size.height));
+        let mut groups = Groups::plan([(steps, bounds)], size);
         self.paint(&mut frame, (steps, &mut groups), &target, bounds, canvas);
         frame.end();
         self.submit(&mut frame);
@@ -129,14 +183,14 @@ impl Renderer {
     }
 
     /// 把 `steps` 排进 `frame` 正在画的那一段（画到 `target` 上），只画在 `bound` 里。`groups` 是和它一样深的几串
-    /// 里的组，正轮到这一串的。`canvas` 是这一帧的画布：组的那一层、背景模糊要用它旁边的中转纹理。
+    /// 里的组，正轮到这一串的。`canvas` 是这一帧的画布。
     fn paint(
         &mut self,
         frame: &mut Frame,
         (steps, groups): (&[Step], &mut Groups<'_>),
         target: &Target,
         bound: Rect,
-        canvas: &CanvasTextures,
+        canvas: &CanvasTexture,
     ) {
         for step in steps {
             let clip = step.clip().intersect(bound);
@@ -375,7 +429,7 @@ impl Renderer {
         &mut self,
         frame: &mut Frame,
         target: &Target<'_>,
-        canvas: &CanvasTextures,
+        canvas: &CanvasTexture,
         planned: (Rect, Shape, Option<BlurPlan>),
         wash: Wash,
         clip: Rect,
@@ -383,10 +437,10 @@ impl Renderer {
         let Target::Canvas(_) = target else {
             return;
         };
-        let blurs = &mut frame.blurs;
+        let planning = (&mut frame.blurs, &mut self.layers);
         let work = self
             .blur
-            .plan(&self.device, blurs, canvas, planned, wash, clip);
+            .plan(&self.device, planning, canvas, planned, wash, clip);
         if let Some(work) = work {
             frame.end();
             frame.work.push(Work::Blur(Box::new(work)));
@@ -401,24 +455,21 @@ impl Renderer {
         frame: &mut Frame,
         round: &[Placed<'_>],
         depth: usize,
-        canvas: &CanvasTextures,
+        canvas: &CanvasTexture,
     ) -> usize {
         let resume = frame.suspend();
         let outer = frame.offset;
         let layer = self
             .layers
-            .layer(&self.device, &self.sprites.texture, depth, canvas);
+            .layer(&self.device, &self.sprites.texture, depth, round);
         frame.begin(layer.view.clone(), layer.viewport);
         let target = Target::Layer {
             depth,
             view: layer.view.clone(),
             viewport: layer.viewport,
         };
-        let size = canvas.texture.size();
-        let mut inside = Groups::plan(
-            round.iter().map(|place| (place.steps, place.area)),
-            (size.width, size.height),
-        );
+        let size = (canvas.content.width as u32, canvas.content.height as u32);
+        let mut inside = Groups::plan(round.iter().map(|place| (place.steps, place.area)), size);
         for place in round {
             let area = place.area;
             frame.offset = [(place.at.0 - area.x) as f32, (place.at.1 - area.y) as f32];
@@ -436,7 +487,7 @@ impl Renderer {
     }
 
     /// 把 `sprite`（`key` 那块蒙版贴在 `at`）排进去，蒙版在 `sheet` 里没有的这时传。图集满了先把排好的
-    /// 交上去（它们用着图集里现在的内容），再腾地方；比显卡允许的最大纹理还大的放不下，不画。
+    /// 交掉（它们用着图集里现在的内容），再腾地方；比显卡允许的最大纹理还大的放不下，不画。
     fn place(
         &mut self,
         frame: &mut Frame,
@@ -447,21 +498,21 @@ impl Renderer {
         sprite: SpriteInstance,
     ) {
         let size = (at.width as u32, at.height as u32);
-        let mut placed = self.atlases[sheet as usize].place(&self.queue, key, size, data);
-        let max = self.device.limits().max_texture_dimension_2d;
-        if placed.is_none() {
-            self.submit(frame);
-            let atlas = &mut self.atlases[sheet as usize];
-            atlas.make_room(&self.device, &self.sprites.texture, max);
-            placed = atlas.place(&self.queue, key, size, data);
+        if let Some(place) = self.atlases[sheet as usize].place(&self.queue, key, size, data) {
+            return frame.sprite(Pass::Atlas(sheet), sprite.at(place));
         }
-        match placed {
+        self.submit(frame);
+        self.flush();
+        let max = self.device.limits().max_texture_dimension_2d;
+        let atlas = &mut self.atlases[sheet as usize];
+        atlas.make_room(&self.device, &self.sprites.texture, max);
+        match atlas.place(&self.queue, key, size, data) {
             Some(place) => frame.sprite(Pass::Atlas(sheet), sprite.at(place)),
             None => tracing::warn!(?size, max, "mask is larger than the GPU allows; not drawn"),
         }
     }
 
-    /// 把排好的写进缓冲区、录成命令、交上去；正在排的那一段交完接着排。
+    /// 把排好的写进缓冲区、录成命令；正在排的那一段录完接着排。
     fn submit(&mut self, frame: &mut Frame) {
         let resume = frame.suspend();
         if !frame.work.is_empty() {
@@ -484,18 +535,18 @@ impl Renderer {
             .collect();
         let buffers = &mut self.buffers;
         buffers.write(&self.device, &self.queue, &self.shapes, frame, &viewports);
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.painted = true;
+        let encoder = opened(&mut self.open, &self.device);
         let mut slot = 0;
         for work in &frame.work {
             let draw = match work {
                 Work::Draw(draw) => draw,
                 Work::Blur(blur) => {
-                    self.blur.encode(blur, &mut encoder, &buffers.blurs);
+                    self.blur.encode(blur, encoder, &buffers.blurs);
                     continue;
                 }
                 Work::Video(work) => {
-                    self.videos
-                        .encode(&self.device, &self.video, work, &mut encoder);
+                    self.videos.encode(&self.device, &self.video, work, encoder);
                     continue;
                 }
             };
@@ -551,10 +602,14 @@ impl Renderer {
                 pass.draw(0..4, batch.instances.clone());
             }
         }
-        self.videos.finish_uploads();
-        self.queue.submit([encoder.finish()]);
-        self.videos.recall_uploads();
     }
+}
+
+fn opened<'a>(
+    open: &'a mut Option<wgpu::CommandEncoder>,
+    device: &wgpu::Device,
+) -> &'a mut wgpu::CommandEncoder {
+    open.get_or_insert_with(|| device.create_command_encoder(&Default::default()))
 }
 
 /// 一帧的实例、折线的点、各段的视口写在这几个缓冲区里，放不下时换大的。

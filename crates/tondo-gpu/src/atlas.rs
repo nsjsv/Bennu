@@ -1,9 +1,8 @@
 //! 图集：一张纹理按块分给各个蒙版（图标、字形），第一次用到时传上去；满了换一张两倍大的，到显卡允许的
 //! 最大还满才整张清掉（[`Atlas::make_room`]），原来放的用到时重传。
 
-use std::collections::HashMap;
-
 use etagere::{size2, AtlasAllocator};
+use rustc_hash::FxHashMap;
 use tondo::MaskKey;
 
 pub(crate) struct Atlas {
@@ -11,7 +10,7 @@ pub(crate) struct Atlas {
     pub(crate) group: wgpu::BindGroup,
     allocator: AtlasAllocator,
     /// 各个蒙版在图集里的左上角。
-    places: HashMap<MaskKey, (i32, i32)>,
+    places: FxHashMap<MaskKey, (i32, i32)>,
     format: wgpu::TextureFormat,
     side: u32,
 }
@@ -50,7 +49,7 @@ impl Atlas {
             texture,
             group,
             allocator: AtlasAllocator::new(size2(side as i32, side as i32)),
-            places: HashMap::new(),
+            places: FxHashMap::default(),
             format,
             side,
         }

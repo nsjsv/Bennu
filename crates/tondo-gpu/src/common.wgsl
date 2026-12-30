@@ -1,5 +1,11 @@
-// 几个着色器共用的：连续曲率圆角的覆盖率、圆角矩形阴影的浓度。和 CPU 路同一套公式（tondo 的
+// 几个着色器共用的：颜色换成预乘的、连续曲率圆角的覆盖率、圆角矩形阴影的浓度。和 CPU 路同一套公式（tondo 的
 // RoundedShape::coverage、ShadowProfile::value）：画出来一样。拼在各个着色器前面一起编。
+
+// 直通的颜色按覆盖率换成预乘的。
+fn premultiplied(color: vec4<f32>, cover: f32) -> vec4<f32> {
+    let alpha = clamp(color.a * cover, 0.0, 1.0);
+    return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * alpha, alpha);
+}
 
 // 角里一点（离角心 dx、dy，都大于 0）到超椭圆 |x|ⁿ + |y|ⁿ = extentⁿ 的有向距离，换算成像素。
 fn corner_distance(dx: f32, dy: f32, extent: f32, n: f32) -> f32 {

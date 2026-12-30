@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::render::Renderer;
+use crate::sharing::{open_device, Sharing};
 
 /// 一块显卡：几个窗口的画布、面共用它，和往上画的（管线、图集、图片纹理只有一份）。
 pub struct GpuContext {
@@ -11,6 +12,8 @@ pub struct GpuContext {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) renderer: Mutex<Renderer>,
+    /// 能把图直接交给合成器时有（[`crate::ImageRing`]）。
+    pub(crate) sharing: Option<Arc<Sharing>>,
     /// 显卡丢了（驱动重置）或者出了错：之后画的都不可信，调用方要退回 CPU。
     lost: Arc<AtomicBool>,
 }
@@ -19,7 +22,7 @@ pub struct GpuContext {
 pub enum GpuError {
     /// 没有能用的 Vulkan 显卡（软件模拟的不算）。
     NoAdapter,
-    Device(wgpu::RequestDeviceError),
+    Device(String),
     /// 窗口的面建不起来，或者这块显卡往上交不了画面。
     Surface(String),
 }
@@ -54,14 +57,18 @@ impl GpuContext {
         .ok()
         .filter(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
         .ok_or(GpuError::NoAdapter)?;
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("tondo"),
-                // 显卡能开多大的纹理就要多大：默认的上限 8192 盖不住横跨几块屏的窗口。
-                required_limits: adapter.limits(),
-                ..Default::default()
-            }))
-            .map_err(GpuError::Device)?;
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("tondo"),
+            // 显卡能开多大的纹理就要多大：默认的上限 8192 盖不住横跨几块屏的窗口。
+            required_limits: adapter.limits(),
+            // 默认一次要一大块显存留着慢慢分，画一个小窗口也占掉一百多 MB；核显的显存就是主内存。省内存的那一档
+            // 每种用途也先要 8 MB，大半空着。
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: 1 << 20..8 << 20,
+            },
+            ..Default::default()
+        };
+        let (device, queue) = open_device(&adapter, &descriptor).map_err(GpuError::Device)?;
         let card = adapter.get_info();
         tracing::info!(name = %card.name, driver = %card.driver, "tondo paints on the GPU");
         // 出错默认直接让程序崩掉；这里记下来、让调用方退回 CPU 画，程序照常用。
@@ -78,6 +85,7 @@ impl GpuContext {
         });
         Ok(Arc::new(Self {
             renderer: Mutex::new(Renderer::new(&device, &queue)),
+            sharing: Sharing::probe(&device),
             instance,
             adapter,
             device,

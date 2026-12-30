@@ -5251,9 +5251,12 @@ dependencies = [
 name = "tondo-gpu"
 version = "0.7.0-rc.2"
 dependencies = [
+ "ash",
  "bytemuck",
  "etagere",
  "futures-lite",
+ "rustc-hash 2.1.2",
+ "rustix 1.1.7",
  "tondo",
  "tracing",
  "wgpu",

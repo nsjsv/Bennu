@@ -48,7 +48,8 @@ pub(crate) struct Toplevel {
     decoration: Decoration,
     /// 外框的物理宽度（内容离表面左上角多远）；不画外框时是 0。
     pub(crate) margin: i32,
-    /// 上一帧外框用的边框色、阴影色：变了要整面重拷。
+    /// 上一帧外框的样子，和用的边框色、阴影色：变了要整面重拷。
+    frame_style: FrameStyle,
     frame_colors: Option<(Color, Color)>,
     pub(crate) configured: bool,
     /// 交了一帧，帧回调挂在哪块面上（窗口的，或者它的一块弹出面）；来了就是 `None`。
@@ -124,6 +125,7 @@ impl Toplevel {
             spec,
             decoration: Decoration::new(Look::Shadowed),
             margin: 0,
+            frame_style: FrameStyle::default(),
             frame_colors: None,
             configured: false,
             frame_on: None,
@@ -430,7 +432,21 @@ impl Client {
     /// 同一次刷新里回来好几个，每个都会再画一遍（一次刷新画好几帧，白费）。
     pub(crate) fn draw(&mut self, index: usize) {
         self.sync_rendering(index);
+        self.refresh_frame(index);
         let top = &mut self.windows[index];
+        let decorated = decorated(&top.decoration, top.frame_colors);
+        match top.output.begin(decorated.as_ref(), &self.shared_images) {
+            Ok(true) => {}
+            // 没画，应用要画的都还在。
+            Ok(false) => {
+                top.woken = true;
+                return self.arm_retry(index);
+            }
+            Err(broken) => {
+                self.gpu_broke(index, broken);
+                return self.arm_retry(index);
+            }
+        }
         top.woken = false;
         top.resized = false;
         let started = Instant::now();
@@ -442,6 +458,10 @@ impl Client {
         self.app
             .paint(top.id, frame, top.output.canvas(), &mut damage);
         self.sync_popups(index);
+        // 这一帧画的时候换了配色（换主题时的渐变）：外框是照画之前的画的，再来一帧跟上。
+        if self.windows[index].frame_style != self.app.frame_style() {
+            self.windows[index].woken = true;
+        }
         let window = self.present_window(index, &damage);
         let popups = self.present_popups(index);
         let top = &mut self.windows[index];
@@ -490,6 +510,9 @@ impl Client {
         surface: &WlSurface,
     ) -> Output {
         if let Some(context) = wanted {
+            if let Some(ring) = self.shared_images.ring(&context) {
+                return Output::shared(ring);
+            }
             match Output::gpu(context, &self.connection, surface, (1, 1)) {
                 Ok(output) => return output,
                 Err(error) => self.gpu.give_up(error),
@@ -505,7 +528,7 @@ impl Client {
     }
 
     /// 按应用当前的外框样子建好窗口 `index` 的外框、定好颜色；外框换了就让交画面整面重拷。
-    fn refresh_frame(&mut self, index: usize) -> FrameStyle {
+    fn refresh_frame(&mut self, index: usize) {
         let style = self.app.frame_style();
         let top = &mut self.windows[index];
         let bounds = top.output.bounds();
@@ -521,12 +544,11 @@ impl Client {
             top.frame_colors = Some(colors);
             top.output.invalidate();
         }
-        style
+        top.frame_style = style;
     }
 
     /// 窗口变了的区域交给合成器（还没提交）。没变、交不出去时返回 `None`。
     fn present_window(&mut self, index: usize, damage: &Damage) -> Option<Presented> {
-        let style = self.refresh_frame(index);
         let top = &mut self.windows[index];
         if damage.is_empty() && !top.output.has_unsent() {
             return None;
@@ -536,7 +558,7 @@ impl Client {
         let geometry = SurfaceGeometry {
             margin: top.decoration.margin(),
             content: top.scaling.logical_size(),
-            corner: top.decoration.corner(&style),
+            corner: top.decoration.corner(&top.frame_style),
             input_reach: RESIZE_REACH,
         };
         top.regions
@@ -547,14 +569,7 @@ impl Client {
         } else {
             wanted
         };
-        let (border, shadow) = top
-            .frame_colors
-            .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT));
-        let decorated = top.decoration.frame().map(|frame| Decorated {
-            frame,
-            border,
-            shadow,
-        });
+        let decorated = decorated(&top.decoration, top.frame_colors);
         match top.output.present(damage, &surface, pixels, decorated) {
             Ok(presented) => presented,
             Err(broken) => {
@@ -603,4 +618,14 @@ impl Client {
         );
         self.windows[index].retry = inserted.ok();
     }
+}
+
+/// 窗口这一帧的外框；贴满、不画外框时没有。
+fn decorated(decoration: &Decoration, colors: Option<(Color, Color)>) -> Option<Decorated<'_>> {
+    let (border, shadow) = colors?;
+    Some(Decorated {
+        frame: decoration.frame()?,
+        border,
+        shadow,
+    })
 }

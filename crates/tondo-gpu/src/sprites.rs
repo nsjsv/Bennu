@@ -3,6 +3,8 @@
 use bytemuck::{Pod, Zeroable};
 use tondo::{Color, Rect, Shape};
 
+use crate::batches::Reach;
+
 /// 一个贴图交给着色器的样子（`sprites.wgsl` 的 `Sprite`）。
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -159,6 +161,13 @@ impl SpriteInstance {
     pub(crate) fn moved(mut self, offset: [f32; 2]) -> Self {
         self.offset = offset;
         self
+    }
+
+    /// 画到目标上的哪一块：左、上、右、下。
+    pub(crate) fn reach(&self) -> Reach {
+        let [left, top, right, bottom] = self.bounds;
+        let [x, y] = self.offset;
+        [left + x, top + y, right + x, bottom + y]
     }
 }
 

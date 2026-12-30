@@ -80,9 +80,13 @@ pub trait PaintTarget {
     /// 里面还没有画过东西（刚建、换了大小、换了画法）：要整面画。开始画（[`Self::painting`]）以后就不是了。
     fn fresh(&self) -> bool;
 
-    /// 把 `area` 里的像素整体上下挪 `dy`（正数往下）：滚动时只画新露出的一条。挪出来的空条保留旧像素，
-    /// 调用方负责重画。
-    fn shift_rows(&mut self, area: Rect, dy: i32);
+    /// 这一帧变了的以外还缺哪几块：几张图轮着画时，手上这张上次画过以后变过的。有东西要画时一起补上，没有就不
+    /// 为它们画一帧。
+    fn missing(&self) -> &[Rect];
+
+    /// `area` 里的内容整体上下挪了 `dy`（正数往下，滚动），返回还要重画哪一块：挪得动像素的画布只剩新露出的一条，
+    /// 重画比挪便宜的（显卡）是整个 `area`。
+    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect;
 
     /// 一帧里画好几块（[`Painting::region`]），用完时一起画上去。
     fn painting(&mut self) -> Painting<'_>;

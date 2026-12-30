@@ -26,12 +26,13 @@ struct Shape {
     @location(6) offset: vec2<f32>,
 }
 
+// 每个图元四个角上都一样：不用逐像素插值。
 struct Varyings {
     @builtin(position) position: vec4<f32>,
-    @location(0) color: vec4<f32>,
-    @location(1) outer: vec4<f32>,
-    @location(2) inner: vec4<f32>,
-    @location(3) corners: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec4<f32>,
+    @location(1) @interpolate(flat) outer: vec4<f32>,
+    @location(2) @interpolate(flat) inner: vec4<f32>,
+    @location(3) @interpolate(flat) corners: vec4<f32>,
     @location(4) @interpolate(flat) kind: u32,
     @location(5) @interpolate(flat) offset: vec2<f32>,
 }
@@ -93,6 +94,12 @@ fn polyline_coverage(line: vec4<f32>, point: vec2<f32>) -> f32 {
     return clamp(line.z + 0.5 - away, 0.0, 1.0);
 }
 
+// 清空只有整块填。它常常是整个窗口那么大，走下面什么形状都能画的那个，一个像素要贵几倍。
+@fragment
+fn fs_clear(in: Varyings) -> @location(0) vec4<f32> {
+    return premultiplied(in.color, 1.0);
+}
+
 @fragment
 fn fs_shape(in: Varyings) -> @location(0) vec4<f32> {
     let center = in.position.xy + viewport.origin - in.offset;
@@ -128,6 +135,5 @@ fn fs_shape(in: Varyings) -> @location(0) vec4<f32> {
         }
         default: {}
     }
-    let alpha = clamp(in.color.a * cover, 0.0, 1.0);
-    return vec4<f32>(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * alpha, alpha);
+    return premultiplied(in.color, cover);
 }

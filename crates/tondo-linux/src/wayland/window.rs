@@ -42,6 +42,7 @@ use super::input::WaylandKeymap;
 use super::parent::{bind_dialogs, bind_importer};
 use super::regions::{bind_effects, BackgroundEffects};
 use super::scale::ScaleManagers;
+use super::shared_images::SharedImages;
 use super::text_input::TextInput;
 use super::toplevel::Toplevel;
 use super::transfer::Transfers;
@@ -149,6 +150,7 @@ pub(crate) fn run(
         transfers: Transfers::bind(&globals, &queue),
         access_events,
         gpu: Gpu::new(),
+        shared_images: SharedImages::bind(&globals, &queue),
         loop_handle: event_loop.handle(),
         connection,
         queue,
@@ -235,6 +237,8 @@ pub(crate) struct Client {
     pub(crate) access_events: Sender<AccessEvent>,
     /// 用显卡画时的显卡、现在该用什么画。
     pub(crate) gpu: Gpu,
+    /// 显卡画好的图直接交给合成器。
+    pub(crate) shared_images: SharedImages,
     pub(crate) loop_handle: LoopHandle<'static, Client>,
     pub(crate) connection: Connection,
     /// 帧回调要挂在被分发的那个队列上，否则永远等不到。

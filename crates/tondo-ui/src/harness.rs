@@ -15,6 +15,7 @@ use tondo::{
     PointerButton, Rect, ScrollDelta, Size, WindowId, WindowRequests, MAIN_WINDOW,
 };
 
+use super::sheets::Sheet;
 use super::Runtime;
 use crate::tree::Tree;
 use crate::App;
@@ -33,9 +34,9 @@ pub(super) struct Harness<A: App> {
 
 struct WindowSurface {
     id: WindowId,
-    canvas: Canvas,
+    canvas: Sheet,
     /// 每块弹出面自己的画布。
-    popups: HashMap<u64, Canvas>,
+    popups: HashMap<u64, Sheet>,
     /// 指针在哪个面上：`None` 是窗口。
     pointer_surface: Option<u64>,
 }
@@ -60,10 +61,22 @@ impl<A: App> Harness<A> {
         self.runtime.configure(id, Size { width, height }, 1.0);
         self.surfaces.push(WindowSurface {
             id,
-            canvas: Canvas::new(width, height),
+            canvas: Sheet::new(width, height),
             popups: HashMap::new(),
             pointer_surface: None,
         });
+    }
+
+    /// 从现在起每个窗口几张画布轮着画，像直接交给合成器的图那样。
+    pub(super) fn taking_turns(mut self) -> Self {
+        for surface in &mut self.surfaces {
+            let (width, height) = (
+                surface.canvas.shown().width(),
+                surface.canvas.shown().height(),
+            );
+            surface.canvas = Sheet::taking_turns(3, width, height);
+        }
+        self
     }
 
     /// 像平台那样照应用报的窗口建、收画布。
@@ -199,6 +212,11 @@ impl<A: App> Harness<A> {
         };
         self.now += Duration::from_micros(16_667);
         self.frames += 1;
+        // 平台每次处理完事件都要问一遍，描述过期的在这里就重新描述好了：帧里推动画时已经是新的一份，还没排版。
+        let windows: Vec<WindowId> = self.surfaces.iter().map(|surface| surface.id).collect();
+        for window in windows {
+            (self.runtime).window_requests(window, &mut WindowRequests::default());
+        }
         let mut target_damage = Damage::default();
         let mut surfaces = std::mem::take(&mut self.surfaces);
         for surface in &mut surfaces {
@@ -214,20 +232,13 @@ impl<A: App> Harness<A> {
 
     fn paint_window(&mut self, surface: &mut WindowSurface, frame: FrameContext) -> Damage {
         let window = surface.id;
-        let before = surface.canvas.pixels().to_vec();
-        let mut damage = Damage::default();
-        self.runtime
-            .paint(window, frame, &mut surface.canvas, &mut damage);
-        let mut reference = Canvas::new(surface.canvas.width(), surface.canvas.height());
+        let (before, damage) = surface.canvas.frame(|canvas, damage| {
+            self.runtime.paint(window, frame, canvas, damage);
+        });
+        let shown = surface.canvas.shown();
+        let mut reference = Canvas::new(shown.width(), shown.height());
         self.runtime.paint_all(window, &mut reference);
-        check(
-            self.frames,
-            "窗口",
-            &before,
-            &surface.canvas,
-            &damage,
-            &reference,
-        );
+        check(self.frames, "窗口", &before, shown, &damage, &reference);
         // 编号撞了、焦点指着没报的控件，读屏那边的库当场崩掉，整个程序跟着没。
         accesskit_consumer::Tree::new(self.runtime.pane(window).readable(), true);
         let popups = self.runtime.popups(window);
@@ -243,14 +254,14 @@ impl<A: App> Harness<A> {
             let canvas = surface
                 .popups
                 .entry(popup.id)
-                .or_insert_with(|| Canvas::new(size.width, size.height));
-            if (canvas.width(), canvas.height()) != (size.width, size.height) {
-                *canvas = Canvas::new(size.width, size.height);
+                .or_insert_with(|| surface.canvas.another(size.width, size.height));
+            let shown = canvas.shown();
+            if (shown.width(), shown.height()) != (size.width, size.height) {
+                *canvas = canvas.another(size.width, size.height);
             }
-            let before = canvas.pixels().to_vec();
-            let mut popup_damage = Damage::default();
-            self.runtime
-                .paint_popup(window, popup.id, canvas, &mut popup_damage);
+            let (before, popup_damage) = canvas.frame(|canvas, damage| {
+                self.runtime.paint_popup(window, popup.id, canvas, damage);
+            });
             let mut reference = Canvas::new(size.width, size.height);
             self.runtime
                 .paint_all_popup(window, popup.id, &mut reference);
@@ -258,7 +269,7 @@ impl<A: App> Harness<A> {
                 self.frames,
                 "弹出面",
                 &before,
-                canvas,
+                canvas.shown(),
                 &popup_damage,
                 &reference,
             );
@@ -288,15 +299,17 @@ impl<A: App> Harness<A> {
     /// 像平台换了画法那样：窗口和每块弹出面都换成一样大的空画布。
     pub(super) fn replace_canvases(&mut self) {
         for surface in &mut self.surfaces {
-            surface.canvas = Canvas::new(surface.canvas.width(), surface.canvas.height());
-            for canvas in surface.popups.values_mut() {
-                *canvas = Canvas::new(canvas.width(), canvas.height());
+            for canvas in std::iter::once(&mut surface.canvas).chain(surface.popups.values_mut()) {
+                let (width, height) = (canvas.shown().width(), canvas.shown().height());
+                *canvas = canvas.another(width, height);
             }
         }
     }
 
     pub(super) fn popup_pixel(&self, id: u64, x: i32, y: i32) -> [u8; 4] {
-        self.surface().popups[&id].rgba_at(x as u32, y as u32)
+        self.surface().popups[&id]
+            .shown()
+            .rgba_at(x as u32, y as u32)
     }
 
     /// 窗口里某一点下面最深的那个节点的范围。
@@ -328,7 +341,8 @@ impl<A: App> Harness<A> {
 
     /// 窗口改了大小：画布跟着换（之后第一帧整窗重画）。
     pub(super) fn resize(&mut self, width: u32, height: u32) {
-        self.surface_mut().canvas = Canvas::new(width, height);
+        let canvas = &mut self.surface_mut().canvas;
+        *canvas = canvas.another(width, height);
     }
 
     pub(super) fn wheel(&mut self, x: f64, y: f64, steps: f64) {
@@ -342,7 +356,7 @@ impl<A: App> Harness<A> {
 
     /// 画布上某个像素（预乘的 RGBA）。
     pub(super) fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
-        self.surface().canvas.rgba_at(x as u32, y as u32)
+        self.surface().canvas.shown().rgba_at(x as u32, y as u32)
     }
 
     /// 窗口底（不透明）上垫了一层 `layer` 以后，画布上的像素。

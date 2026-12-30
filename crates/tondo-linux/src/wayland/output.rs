@@ -1,5 +1,6 @@
-//! 窗口、弹出面的画布和把它交给合成器的：CPU 画的拷进共享内存缓冲区（[`Presenter`]），显卡画的经显卡的
-//! 面交（[`GpuSurface`]）。换画法时整个换掉，新画布整面画（[`tondo::PaintTarget::fresh`]）。
+//! 窗口、弹出面的画布和把它交给合成器的：CPU 画的拷进共享内存缓冲区（[`Presenter`]），显卡直接画在交给合成器的图上
+//! （[`ImageRing`]），合成器收不了时经交换链交（[`GpuSurface`]）。换画法时整个换掉，新画布整面画
+//! （[`tondo::PaintTarget::fresh`]）。
 
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -9,11 +10,13 @@ use tondo::{Backdrop, Canvas, Damage, PaintTarget, Rect};
 use tondo_gpu::wgpu::rwh::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
-use tondo_gpu::{GpuCanvas, GpuContext, GpuError, GpuSurface, Placement, Rendered};
+use tondo_gpu::{GpuCanvas, GpuContext, GpuError, GpuSurface, ImageRing, Placement, Rendered};
+use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy};
 
 use super::present::{PresentError, Presenter};
+use super::shared_images::{Buffer, SharedImages};
 use crate::decoration::Decorated;
 
 // 一个窗口（弹出面）一个，两种差几百字节无所谓。
@@ -22,6 +25,11 @@ pub(crate) enum Output {
     Shm {
         canvas: Canvas,
         presenter: Presenter,
+    },
+    Shared {
+        ring: ImageRing<Buffer>,
+        /// 画布没变也要再交一次（只换了面上别的）。
+        stale: bool,
     },
     Gpu(GpuOutput),
 }
@@ -69,7 +77,11 @@ impl Output {
         }
     }
 
-    /// 用显卡 `context` 画、交到 `surface` 上的。面是窗口自己的：窗口收掉前先收它（字段的先后）。
+    pub(crate) fn shared(ring: ImageRing<Buffer>) -> Self {
+        Self::Shared { ring, stale: false }
+    }
+
+    /// 用显卡 `context` 画、经交换链交到 `surface` 上的。面是窗口自己的：窗口收掉前先收它（字段的先后）。
     pub(crate) fn gpu(
         context: Arc<GpuContext>,
         connection: &Connection,
@@ -96,6 +108,7 @@ impl Output {
     pub(crate) fn uses(&self, wanted: Option<&Arc<GpuContext>>) -> bool {
         match (self, wanted) {
             (Self::Shm { .. }, None) => true,
+            (Self::Shared { ring, .. }, Some(wanted)) => Arc::ptr_eq(ring.context(), wanted),
             (Self::Gpu(gpu), Some(wanted)) => Arc::ptr_eq(&gpu.context, wanted),
             _ => false,
         }
@@ -105,13 +118,32 @@ impl Output {
     pub(crate) fn context(&self) -> Option<&Arc<GpuContext>> {
         match self {
             Self::Shm { .. } => None,
+            Self::Shared { ring, .. } => Some(ring.context()),
             Self::Gpu(gpu) => Some(&gpu.context),
+        }
+    }
+
+    /// 要画一帧了，画布这一帧放在 `decorated` 这个外框里（没有就铺满）。画得了是 `true`；几张图都被合成器压着时
+    /// 是 `false`，过一会儿再画。
+    pub(crate) fn begin(
+        &mut self,
+        decorated: Option<&Decorated>,
+        images: &SharedImages,
+    ) -> Result<bool, Broken> {
+        match self {
+            Self::Shm { .. } | Self::Gpu(_) => Ok(true),
+            Self::Shared { ring, .. } => {
+                let (size, placement) = placed(ring.bounds(), decorated);
+                ring.begin(size, placement, |image| images.buffer(image))
+                    .map_err(Broken)
+            }
         }
     }
 
     pub(crate) fn canvas(&mut self) -> &mut dyn PaintTarget {
         match self {
             Self::Shm { canvas, .. } => canvas,
+            Self::Shared { ring, .. } => ring,
             Self::Gpu(gpu) => &mut gpu.canvas,
         }
     }
@@ -119,6 +151,7 @@ impl Output {
     pub(crate) fn bounds(&self) -> Rect {
         match self {
             Self::Shm { canvas, .. } => canvas.bounds(),
+            Self::Shared { ring, .. } => ring.bounds(),
             Self::Gpu(gpu) => gpu.canvas.bounds(),
         }
     }
@@ -126,14 +159,16 @@ impl Output {
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         match self {
             Self::Shm { canvas, .. } => canvas.resize(width, height),
+            Self::Shared { ring, .. } => ring.resize(width, height),
             Self::Gpu(gpu) => gpu.canvas.resize(width, height),
         }
     }
 
-    /// 外框换了：下一次整面重交。
+    /// 外框换了、面上别的变了：画布没变也要再交一次。
     pub(crate) fn invalidate(&mut self) {
         match self {
             Self::Shm { presenter, .. } => presenter.invalidate(),
+            Self::Shared { stale, .. } => *stale = true,
             Self::Gpu(gpu) => gpu.stale = true,
         }
     }
@@ -142,14 +177,23 @@ impl Output {
     pub(crate) fn has_unsent(&self) -> bool {
         match self {
             Self::Shm { presenter, .. } => presenter.has_unsent(),
+            Self::Shared { stale, .. } => *stale,
             Self::Gpu(gpu) => gpu.stale,
         }
     }
 
-    /// 换过大小以后还留着旧大小的缓冲区（显卡的归驱动管）。
+    /// 合成器还了 `buffer`（共享内存的自己知道，交换链的归驱动管）。
+    pub(crate) fn released(&mut self, buffer: &WlBuffer) {
+        if let Self::Shared { ring, .. } = self {
+            ring.released(|held| held.0 == *buffer);
+        }
+    }
+
+    /// 换过大小以后还留着旧大小的缓冲区（交换链的归驱动管）。
     pub(crate) fn has_old_sizes(&self) -> bool {
         match self {
             Self::Shm { presenter, .. } => presenter.has_old_sizes(),
+            Self::Shared { ring, .. } => ring.has_old_sizes(),
             Self::Gpu(_) => false,
         }
     }
@@ -157,6 +201,7 @@ impl Output {
     pub(crate) fn drop_old_sizes(&mut self) {
         match self {
             Self::Shm { presenter, .. } => presenter.drop_old_sizes(),
+            Self::Shared { ring, .. } => ring.drop_old_sizes(),
             Self::Gpu(_) => {}
         }
     }
@@ -181,6 +226,18 @@ impl Output {
                     }
                 }
             }
+            Self::Shared { ring, stale } => {
+                *stale = false;
+                // 画布没变的只再提交一次，画面还是合成器手里那张。
+                if !damage.is_empty() {
+                    let (buffer, changed) = ring.hand_over(damage).map_err(Broken)?;
+                    surface.attach(Some(&buffer.0), 0, 0);
+                    for rect in changed.rects() {
+                        surface.damage_buffer(rect.x, rect.y, rect.width, rect.height);
+                    }
+                }
+                Ok(Some(Presented::Attached(surface.clone())))
+            }
             Self::Gpu(gpu) => {
                 let GpuOutput {
                     canvas,
@@ -188,22 +245,7 @@ impl Output {
                     stale,
                     ..
                 } = gpu;
-                let (size, placement) = match decorated {
-                    Some(decorated) => {
-                        let size = decorated.frame.surface_size();
-                        let placement = Placement::Framed {
-                            frame: decorated.frame,
-                            border: decorated.border,
-                            shadow: decorated.shadow,
-                        };
-                        ((size.width, size.height), placement)
-                    }
-                    None => {
-                        let bounds = canvas.bounds();
-                        let size = (bounds.width as u32, bounds.height as u32);
-                        (size, Placement::Plain { origin: (0, 0) })
-                    }
-                };
+                let (size, placement) = placed(canvas.bounds(), decorated.as_ref());
                 let translucent = pixels != Backdrop::Opaque;
                 match gpu_surface.render(canvas, size, translucent, placement) {
                     Ok(rendered) => {
@@ -217,6 +259,25 @@ impl Output {
                     Err(tondo_gpu::PresentError::Broken(message)) => Err(Broken(message)),
                 }
             }
+        }
+    }
+}
+
+/// `canvas` 那么大的画布放在外框里（没有就铺满）时，面多大、怎么放。
+fn placed<'a>(canvas: Rect, decorated: Option<&Decorated<'a>>) -> ((u32, u32), Placement<'a>) {
+    match decorated {
+        Some(decorated) => {
+            let size = decorated.frame.surface_size();
+            let placement = Placement::Framed {
+                frame: decorated.frame,
+                border: decorated.border,
+                shadow: decorated.shadow,
+            };
+            ((size.width, size.height), placement)
+        }
+        None => {
+            let size = (canvas.width as u32, canvas.height as u32);
+            (size, Placement::Plain { origin: (0, 0) })
         }
     }
 }

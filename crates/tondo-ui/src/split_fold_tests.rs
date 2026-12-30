@@ -156,10 +156,9 @@ fn a_side_wanted_back_halfway_turns_around_where_it_is() {
     let halfway = edge(&harness);
     assert!(halfway > home + 20, "{home} → {halfway}");
     harness.change(|app| app.open.push("右"));
-    // 掉头的这一帧先照原来的方向走完。
     harness.frame();
     let turned = edge(&harness);
-    assert!((halfway..WIDTH as i32 - 80).contains(&turned), "{turned}");
+    assert!((home..=halfway).contains(&turned), "{halfway} → {turned}");
     let seen = watch(&mut harness, edge);
     assert!(seen.windows(2).all(|pair| pair[0] >= pair[1]), "{seen:?}");
     assert_eq!(seen.last(), Some(&home));

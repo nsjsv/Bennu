@@ -9,6 +9,8 @@
 mod app;
 mod devices;
 mod icon_picker;
+#[cfg(test)]
+mod launch_token_tests;
 mod local_send;
 #[cfg(test)]
 mod outline_tests;
@@ -26,6 +28,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use crate::subscription::Subscription;
+use bennu_tondo::launch_tokens::TokenReply;
 use futures::SinkExt;
 use tokio::sync::mpsc;
 use tondo_ui::Handle;
@@ -105,6 +108,13 @@ impl TondoWindows {
     pub(crate) fn raise(&self, window: SideWindow) {
         if let Some(handle) = &self.lock().handle {
             handle.update(move |app| app.raise(window));
+        }
+    }
+
+    /// 要开别的程序了，由这些窗口去要激活令牌；界面线程在退出时丢掉回话，照没有令牌开。
+    pub(crate) fn ask_launch_token(&self, reply: TokenReply) {
+        if let Some(handle) = &self.lock().handle {
+            handle.update(move |app| app.launch_tokens.ask(reply));
         }
     }
 

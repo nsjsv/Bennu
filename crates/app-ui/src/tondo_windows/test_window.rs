@@ -12,7 +12,7 @@ use tondo::{
 use tondo_ui::readable::check_readable;
 
 use super::app::{SideWindow, WindowsApp};
-use super::{Link, WindowsSnapshot};
+use super::{Link, TondoWindows, WindowsSnapshot};
 use crate::app::FileBrowser;
 use crate::model::Message;
 
@@ -62,6 +62,16 @@ impl Opened {
         // 一开始的大小（窗口管理器头一回给的）不是测试要看的。
         opened.sent();
         opened
+    }
+
+    /// 主窗口那边拿着的界面线程：在这边要做的事，它那边的 [`Self::runtime`] 醒来就收到。
+    pub(super) fn thread(&self, browser: &FileBrowser) -> TondoWindows {
+        TondoWindows {
+            link: Arc::clone(&self.link),
+            shown: WindowsSnapshot::of(browser).expect("窗口开着"),
+            messages: Arc::default(),
+            generation: 0,
+        }
     }
 
     /// 主窗口交来新的一份快照。

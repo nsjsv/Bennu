@@ -203,8 +203,12 @@ fn main() -> std::process::ExitCode {
         .map(command_line::ApplicationLaunchRequest::activation_paths)
         .unwrap_or_default();
     startup_trace::mark("desktop_activation_claim_started");
-    let launch_window_policy =
-        launch_window_override.unwrap_or_else(config::stored_launch_window_policy);
+    // 总线叫起来的还没有窗口，头一个请求就由它自己开：照「另开窗口」再派一个进程去开的话，那个窗口不归它管，
+    // `--toggle`、`--hide` 都找不到。界面起来以后才照设置来。
+    let launch_window_policy = match activation_service {
+        true => config::LaunchWindowPolicy::MergeIntoExisting,
+        false => launch_window_override.unwrap_or_else(config::stored_launch_window_policy),
+    };
     let activation_claim = match &primary_request {
         Some(request) => {
             desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request.clone())

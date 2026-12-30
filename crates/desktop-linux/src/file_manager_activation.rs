@@ -174,18 +174,18 @@ pub enum PrimaryRequest {
 
 impl PrimaryRequest {
     fn forward(&self) -> Result<(), FileManagerActivationError> {
-        let no_startup_id = &(String::new(),);
         match self {
-            Self::OpenSuperBox => call_primary("OpenSuperBox", no_startup_id),
-            Self::ShowMainWindow => call_primary("Activate", no_startup_id),
-            Self::ToggleMainWindow => call_primary("ToggleMainWindow", no_startup_id),
-            Self::EditFiles(paths) => {
-                // 叫它的程序给的令牌：没有它，新窗口可能压在别的窗口下面。
-                let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-                call_primary("EditFiles", &(encoded(paths), token))
-            }
+            Self::OpenSuperBox => call_primary("OpenSuperBox", &(callers_token(),)),
+            Self::ShowMainWindow => call_primary("Activate", &(callers_token(),)),
+            Self::ToggleMainWindow => call_primary("ToggleMainWindow", &(callers_token(),)),
+            Self::EditFiles(paths) => call_primary("EditFiles", &(encoded(paths), callers_token())),
         }
     }
+}
+
+/// 叫它的程序给的令牌：没有它，窗口可能压在别的窗口下面。
+fn callers_token() -> String {
+    std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,9 +434,9 @@ fn claim_file_manager1_name(
 
 fn forward_paths_to_primary(paths: &[PathBuf]) -> Result<(), FileManagerActivationError> {
     if paths.is_empty() {
-        return call_primary("Activate", &(String::new(),));
+        return call_primary("Activate", &(callers_token(),));
     }
-    call_primary("OpenPaths", &(encoded(paths), String::new()))
+    call_primary("OpenPaths", &(encoded(paths), callers_token()))
 }
 
 /// 路径不一定是 UTF-8，总线上按字节传。

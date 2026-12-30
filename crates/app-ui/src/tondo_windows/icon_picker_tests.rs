@@ -127,6 +127,17 @@ fn typing_right_away_searches_and_enter_never_uses_a_hidden_icon() {
     assert!(window.find(&tr!("No icons found")).is_some());
 }
 
+/// 从启动器、工具栏里打开时没有别的旁边窗口，它是头一个：照样一开就能打字搜。
+#[test]
+fn typing_right_away_searches_when_no_other_window_was_open() {
+    let mut browser = few();
+    let mut window = open(&browser);
+    window.type_text("music");
+    exchange(&mut window, &mut browser);
+    assert!(window.find("folder-music").is_some());
+    assert!(window.find("camp").is_none());
+}
+
 /// 最小的窗口里几样都放得下，谁也不压着谁。
 #[test]
 fn everything_fits_in_the_smallest_window() {

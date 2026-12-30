@@ -279,6 +279,8 @@ fn isolated_bus_open_new_window_policy_detaches_instead_of_forwarding() {
 #[test]
 #[ignore = "run under an isolated dbus-run-session"]
 fn isolated_bus_window_requests_reach_the_primary_and_hide_needs_no_primary() {
+    // 桌面起这个命令时给的：一起转过去，窗口才提得到前面。
+    std::env::set_var("XDG_ACTIVATION_TOKEN", "from-the-shortcut");
     DesktopActivationRuntime::hide_primary_window().expect("hiding with nothing running is fine");
 
     let primary =
@@ -309,10 +311,20 @@ fn isolated_bus_window_requests_reach_the_primary_and_hide_needs_no_primary() {
                 .expect("forward request"),
             FileManagerActivationClaim::Forwarded
         ));
-        let event = events.blocking_recv().expect("forwarded event");
-        assert!(
-            format!("{event:?}").starts_with(expected),
-            "{request:?}: {event:?}"
-        );
+        let event = format!("{:?}", events.blocking_recv().expect("forwarded event"));
+        assert!(event.starts_with(expected), "{request:?}: {event}");
+        assert!(event.contains("from-the-shortcut"), "{request:?}: {event}");
+    }
+    for paths in [vec![], vec!["/".into()]] {
+        assert!(matches!(
+            DesktopActivationRuntime::claim_or_forward(
+                &paths,
+                DesktopLaunchWindowPolicy::MergeIntoExisting
+            )
+            .expect("forward paths"),
+            FileManagerActivationClaim::Forwarded
+        ));
+        let event = format!("{:?}", events.blocking_recv().expect("forwarded event"));
+        assert!(event.contains("from-the-shortcut"), "{paths:?}: {event}");
     }
 }

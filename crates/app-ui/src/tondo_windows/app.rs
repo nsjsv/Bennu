@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use bennu_tondo::launch_tokens::LaunchTokens;
 use tokio::sync::mpsc;
 use tondo::{Key, KeyInput, WindowState};
 use tondo_ui::{
@@ -62,6 +63,7 @@ pub(crate) struct WindowsApp {
     /// 拿着系统焦点的那个窗口：变了才告诉主窗口。
     focused: Option<SideWindow>,
     pub(super) pictures: Pictures,
+    pub(super) launch_tokens: LaunchTokens,
     /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
     typing: Option<(InputField, String)>,
     /// 右键菜单那一页里正往横按钮那排拖着的一项。
@@ -129,6 +131,9 @@ impl WindowsApp {
         let mut pictures = Pictures::default();
         pictures.learn(&snapshot);
         Self {
+            // 头一个开的就是它（从启动器、工具栏里挑图标）时，也和后来才开的（[`Self::show`]）一样一开就能打字搜。
+            typing: (snapshot.contents.icon_picker.as_ref())
+                .map(|_| (InputField::IconSearch, String::new())),
             snapshot,
             messages,
             link,
@@ -138,7 +143,7 @@ impl WindowsApp {
             settings_state: WindowState::default(),
             focused: None,
             pictures,
-            typing: None,
+            launch_tokens: LaunchTokens::default(),
             lifted_button: None,
         }
     }
@@ -413,6 +418,14 @@ impl App for WindowsApp {
             select_all: tr!("Select All"),
             remove: tr!("Remove"),
         }
+    }
+
+    fn launches(&self) -> Vec<u64> {
+        self.launch_tokens.waiting()
+    }
+
+    fn launch_token(&mut self, id: u64, token: Option<String>) {
+        self.launch_tokens.arrived(id, token);
     }
 
     /// 跟着主窗口的「界面字号」放大：字、图标、间距一起大。

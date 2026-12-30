@@ -311,7 +311,7 @@ pub(crate) struct FileBrowser {
     /// 设置窗口开着时它开在哪、多大（窗口本身在 `tondo_windows` 上）。
     pub(crate) settings_window: Option<crate::tondo_windows::SettingsWindow>,
     /// 用 Tondo 画的窗口（设置……）的界面线程：开着这样的窗口才有，一个都不开了就丢掉、线程退出。
-    tondo_windows: Option<crate::tondo_windows::TondoWindows>,
+    pub(crate) tondo_windows: Option<crate::tondo_windows::TondoWindows>,
     /// 界面线程起过几次：每次一份新的消息通道，订阅按它认。
     tondo_windows_generation: u64,
     /// 主窗口导出给界面线程的句柄（Wayland 的 xdg-foreign、X11 的窗口号）：设置这些窗口挂在它下面。

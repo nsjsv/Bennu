@@ -408,7 +408,11 @@ impl MainShell {
                 true => {}
                 false => self.key_instead = Some(keys::moving(movement)),
             },
-            UiRequest::LaunchToken(reply) => self.launch_tokens.ask(reply),
+            // 窗口管理器只认刚点过、按过键的那个连接要的令牌：小窗口有自己的连接，在那里点的由它去要。
+            UiRequest::LaunchToken(reply) => match self.browser.focused_side_windows() {
+                Some(windows) => windows.ask_launch_token(reply),
+                None => self.launch_tokens.ask(reply),
+            },
             UiRequest::EditArticles { paths, token } => self.open_articles(paths, token),
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,

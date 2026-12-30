@@ -313,6 +313,13 @@ impl FileBrowser {
         self.system_focused_window.is_some() || self.focused_side_window.is_some()
     }
 
+    /// 键盘焦点在小窗口里时，管着它们的那个界面线程。
+    pub(crate) fn focused_side_windows(&self) -> Option<&TondoWindows> {
+        self.tondo_windows
+            .as_ref()
+            .filter(|_| self.focused_side_window.is_some())
+    }
+
     pub(super) fn handle_side_window_focused(&mut self, window: SideWindow) {
         self.focused_side_window = Some(window);
     }

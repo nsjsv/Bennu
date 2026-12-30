@@ -205,6 +205,15 @@ impl FileAreaMenuItem {
         }
     }
 
+    /// 放在横按钮上时写的短一些的名字：一格只有四五个字宽，菜单里那一行的整句放不下。没有的照 [`Self::label`]。
+    pub(crate) fn button_name(self) -> Option<String> {
+        match self {
+            Self::SmartExtractHere => Some(tr!("Smart Extract")),
+            Self::OpenTerminalHere => Some(tr!("Terminal")),
+            _ => None,
+        }
+    }
+
     pub(super) fn config_value(self) -> &'static str {
         match self {
             Self::Open => "open",

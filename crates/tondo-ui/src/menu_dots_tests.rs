@@ -5,7 +5,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Po
 
 use super::harness::Harness;
 use crate::{
-    context_menu, menu_dot, menu_dots, menu_item, text, App, Dot, Element, WindowId, MAIN_WINDOW,
+    context_menu, menu_dot, menu_dots, menu_item, nav, nav_sizes, text, App, Dot, Element, Icon,
+    WindowId, MAIN_WINDOW,
 };
 
 /// 菜单的内边距、一行多高；圆点那一排离行顶多远、一格多大、头一格离行的左边多远（逻辑像素，和菜单里的一样）。
@@ -112,4 +113,44 @@ fn left_and_right_walk_along_the_dots() {
     }
     press(Key::Other, Some(" "));
     assert_eq!(tagged(&harness), [1]);
+}
+
+/// 侧栏的菜单开着时那几行跟着变了（点了换颜色的圆点）：菜单还是那一块，不关了重开。重开要再抓一次输入，那时手上没有刚按下的
+/// 那一下，有的合成器不给，菜单当场没了。
+#[test]
+fn an_open_nav_menu_is_still_the_same_one_after_the_rows_change() {
+    struct Places(u8);
+    impl App for Places {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let rows = (0..self.0).map(|row| (format!("位置 {row}"), Icon::Home, row));
+            nav(0u8)
+                .section("", rows)
+                .menu(|_: &Places, _| {
+                    let more = menu_dot(Dot::Gray, "多一行", |app: &mut Places| app.0 += 1);
+                    vec![menu_dots("颜色", vec![more])]
+                })
+                .into()
+        }
+    }
+    let mut harness = Harness::new(Places(2), 400, 300);
+    harness.settle();
+    let (x, y) = (
+        60.0,
+        f64::from(nav_sizes::TOP + nav_sizes::ROW_HEIGHT * 0.5),
+    );
+    harness.point_at(None, x, y);
+    let button = PointerButton::Secondary;
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    harness.settle();
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
+    let x = f64::from(menu.body.x) + PADDING + FIRST_CELL + CELL * 0.5;
+    let y = f64::from(menu.body.y) + PADDING + TOP_GAP + CELL * 0.5;
+    harness.point_at(Some(menu.id), x, y);
+    harness.click(x, y);
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, 3);
+    let open: Vec<u64> = (harness.runtime.popups(MAIN_WINDOW).iter())
+        .map(|popup| popup.id)
+        .collect();
+    assert_eq!(open, [menu.id]);
 }

@@ -459,7 +459,7 @@ fn already_mounted_is_success(error: glib::Error) -> Result<(), glib::Error> {
 }
 
 /// 显式挂载网络位置时，`NotMounted` 指 GVfs 找不到对应后端，不是查询时的“尚未挂载”。
-/// `FailedHandled` 表示提问被放弃，原因由 `unanswered` 给出。
+/// 有没回答的提问，挂不上就是因为我们放弃了它：放弃以后报什么错误码，各后端、各版本不一样。
 fn classify_mount_error(
     uri: &str,
     backend: &'static str,
@@ -467,6 +467,15 @@ fn classify_mount_error(
     unanswered: Option<UnansweredPrompt>,
 ) -> NetworkMountError {
     let uri = uri.to_owned();
+    match unanswered {
+        Some(UnansweredPrompt::Login(prompt)) => {
+            return NetworkMountError::LoginRequired { uri, prompt }
+        }
+        Some(UnansweredPrompt::Question(question)) => {
+            return NetworkMountError::QuestionAsked { uri, question }
+        }
+        None => {}
+    }
     match source.kind::<gio::IOErrorEnum>() {
         Some(
             gio::IOErrorEnum::NotMounted
@@ -480,15 +489,6 @@ fn classify_mount_error(
         Some(gio::IOErrorEnum::PermissionDenied) => {
             NetworkMountError::AuthenticationFailed { uri, source }
         }
-        Some(gio::IOErrorEnum::FailedHandled) => match unanswered {
-            Some(UnansweredPrompt::Login(prompt)) => {
-                NetworkMountError::LoginRequired { uri, prompt }
-            }
-            Some(UnansweredPrompt::Question(question)) => {
-                NetworkMountError::QuestionAsked { uri, question }
-            }
-            None => NetworkMountError::MountFailed { uri, source },
-        },
         _ => NetworkMountError::MountFailed { uri, source },
     }
 }

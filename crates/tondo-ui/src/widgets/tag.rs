@@ -77,6 +77,7 @@ impl<S: 'static> From<Tag<S>> for Element<S> {
                 label: tag.label,
                 dot: tag.dot,
                 shaped: None,
+                text_width: 0.0,
             },
             children,
         )
@@ -88,6 +89,8 @@ pub(crate) struct TagBody {
     label: String,
     dot: Option<Dot>,
     shaped: Option<(f32, TextLine)>,
+    /// 名字占多宽（物理像素），放不下时比 `shaped` 窄。
+    text_width: f32,
 }
 
 impl TagBody {
@@ -120,10 +123,18 @@ impl<S: 'static> Widget<S> for TagBody {
             let line = cx.text().line(&self.label, size, FontWeight::Regular);
             self.shaped = Some((size, line));
         }
+        let mark = cx.children().first().copied();
+        let after = match mark {
+            Some(_) => cx.px(SPACING + MARK_WIDTH + TRAILING),
+            None => cx.px(LEADING),
+        };
+        // 一行放不下的名字截断，× 留在里面。
+        let room = (constraints.max.width - cx.px(self.leading()) - after).max(0.0);
         let text = self.shaped.as_ref().expect("刚排好").1.width().ceil();
+        self.text_width = text.min(room.floor());
         let height = cx.px(HEIGHT).round();
-        let mut width = cx.px(self.leading()) + text;
-        if let Some(mark) = cx.children().first().copied() {
+        let mut width = cx.px(self.leading()) + self.text_width;
+        if let Some(mark) = mark {
             let (x, mark_width) = ((width + cx.px(SPACING)).round(), cx.px(MARK_WIDTH).round());
             cx.measure(mark, Constraints::tight(mark_width, height));
             cx.place(mark, x, 0.0);
@@ -140,7 +151,7 @@ impl<S: 'static> Widget<S> for TagBody {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         if let Some((_, line)) = &self.shaped {
-            let text_end = cx.px(self.leading()).round() as i32 + line.width().ceil() as i32;
+            let text_end = cx.px(self.leading()).round() as i32 + self.text_width as i32;
             let width = text_end + cx.px(LEADING).ceil() as i32;
             paint_block(painter, cx, cx.bounds, self.dot, line, width);
         }

@@ -126,9 +126,10 @@ impl ArchiveExtractionState {
         self.validation_error = None;
     }
 
-    /// 再问一遍这一个（没填、填错）。
+    /// 再问一遍这一个（没填、填错），空着重新输：画成点的看不出错在哪，留着旧的，接着打的字会接在它后面。
     fn ask_again(&mut self, job: ArchiveJob, validation_error: Option<String>) {
         self.job = job;
+        self.password = ArchivePasswordDraft::new(String::new());
         self.checking_password = false;
         self.validation_error = validation_error;
     }

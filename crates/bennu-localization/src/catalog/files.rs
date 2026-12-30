@@ -228,6 +228,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Permissions", "权限"),
     // 右键菜单
     ("Smart Extract Here", "智能解压到当前文件夹"),
+    ("Smart Extract", "智能解压"),
     ("Extract to Archive Folder", "解压到归档文件夹"),
     ("Extract To...", "解压到..."),
     ("Browse Archive Contents", "查看归档内容"),

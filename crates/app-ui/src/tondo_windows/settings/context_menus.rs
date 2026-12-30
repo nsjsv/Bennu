@@ -401,7 +401,7 @@ impl ButtonFaces {
     /// 一格横按钮，照菜单里的样子：图标在上，名字在下（能不写），右键能展开的图标旁边有个小箭头。
     fn of(&self, app: &WindowsApp, item: FileAreaMenuItem) -> Element<WindowsApp> {
         let name = self.named.then(|| {
-            let name = text(item.label())
+            let name = text(item.button_name().unwrap_or_else(|| item.label()))
                 .size(TextSize::Caption)
                 .tone(Tone::Muted)
                 .align(Align::Center)

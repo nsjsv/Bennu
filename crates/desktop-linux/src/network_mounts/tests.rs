@@ -603,19 +603,26 @@ fn rejected_sign_ins_are_classified_by_error_code_in_any_language() {
 #[test]
 fn declined_questions_and_other_failures_keep_their_own_kind() {
     let sftp = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv").location();
-    let asked = classify_mount_error(
-        &sftp.uri,
-        sftp.protocol.backend_name(),
-        glib::Error::new(gio::IOErrorEnum::FailedHandled, "已取消"),
-        Some(UnansweredPrompt::Question(MountQuestion {
-            message: "Unknown host key".to_owned(),
-            choices: vec!["Log In Anyway".to_owned()],
-        })),
-    );
-    assert!(matches!(
-        asked,
-        NetworkMountError::QuestionAsked { question, .. } if question.message == "Unknown host key"
-    ));
+    // 放弃提问以后各后端报的错误码不一样。
+    for code in [
+        gio::IOErrorEnum::FailedHandled,
+        gio::IOErrorEnum::Failed,
+        gio::IOErrorEnum::PermissionDenied,
+    ] {
+        let asked = classify_mount_error(
+            &sftp.uri,
+            sftp.protocol.backend_name(),
+            glib::Error::new(code, "Login dialog cancelled"),
+            Some(UnansweredPrompt::Question(MountQuestion {
+                message: "Unknown host key".to_owned(),
+                choices: vec!["Log In Anyway".to_owned()],
+            })),
+        );
+        assert!(matches!(
+            asked,
+            NetworkMountError::QuestionAsked { question, .. } if question.message == "Unknown host key"
+        ));
+    }
     for error in in_both_languages(
         gio::IOErrorEnum::HostNotFound,
         "Host not found",

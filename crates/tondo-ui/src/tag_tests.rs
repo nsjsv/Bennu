@@ -63,6 +63,21 @@ fn key(harness: &mut Harness<Extensions>, key: Key) {
     harness.settle();
 }
 
+/// 比一行还长的名字截断：整块不出框，× 还点得到。
+#[test]
+fn a_name_longer_than_the_line_keeps_its_mark_inside() {
+    let long = "很长很长".repeat(20);
+    let mut harness = extensions(&[&long, "md"], 200);
+    let (block, mark) = (tags(&harness)[0], marks(&harness)[0]);
+    assert!(block.right() <= 190, "{block:?}");
+    assert!(mark.right() <= block.right(), "{mark:?}");
+    harness.click(
+        f64::from(mark.x + mark.width / 2),
+        f64::from(mark.y + mark.height / 2),
+    );
+    assert_eq!(names(&harness), ["md"]);
+}
+
 #[test]
 fn removing_a_tag_slides_the_ones_after_it_over() {
     let mut harness = extensions(&["txt", "md", "log"], 400);

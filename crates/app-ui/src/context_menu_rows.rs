@@ -210,6 +210,10 @@ fn button_row(
                 }
                 false => Some(group_row(item, &members, menu, alt_held)),
             }
+            .map(|row| MenuRow {
+                label: item.button_name().unwrap_or(row.label),
+                ..row
+            })
         })
         .collect();
     (!buttons.is_empty()).then(|| MenuRow {

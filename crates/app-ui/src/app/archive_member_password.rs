@@ -102,7 +102,9 @@ impl ArchiveMemberPasswordState {
         self.password.to_archive_password()
     }
 
+    /// 再问一遍（没填、填错），空着重新输：和解压整个包一样。
     fn wait_for_password(&mut self, validation_error: Option<String>) {
+        self.password = ArchivePasswordDraft::new(String::new());
         self.phase = ArchiveMemberPasswordPhase::WaitingForPassword;
         self.validation_error = validation_error;
     }

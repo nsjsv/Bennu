@@ -352,7 +352,8 @@ mod tests {
         let blank = Some(Path::new("/workspace"));
         assert_eq!(
             labels(&buttons(&browser, blank)),
-            ["Paste", "New File", "New Folder", "Open Terminal Here"]
+            ["Paste", "New File", "New Folder", "Terminal"],
+            "一格放不下整句，写短的"
         );
 
         browser.select_path(PathBuf::from("/workspace/report.txt"));

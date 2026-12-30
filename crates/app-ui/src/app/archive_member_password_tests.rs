@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 use file_core::ArchivePassword;
 
+use super::archive_extraction::{
+    ArchiveExtractionInspection, ArchiveExtractionMessage, ArchiveJob,
+};
 use super::archive_member_password::{
     ArchiveMemberOpenOutcome, ArchiveMemberPasswordAction, ArchiveMemberPasswordMessage,
 };
@@ -135,6 +138,7 @@ fn open_submit_starts_retry_and_invalid_result_reprompts() {
     // 密码错回到等待输入态并提示重试,与整包解压弹窗交互一致。
     let state = browser.archive_member_password.as_ref().unwrap();
     assert!(state.can_submit_password());
+    assert_eq!(state.password().as_str(), "", "输错的不留着");
     assert_eq!(
         state.validation_error(),
         Some("Incorrect password. Try again.")
@@ -223,6 +227,39 @@ fn extract_dialog_reopens_fresh_after_queue_failure() {
 
     let state = browser.archive_member_password.as_ref().unwrap();
     assert!(state.can_submit_password());
+    assert_eq!(
+        state.validation_error(),
+        Some("Incorrect password. Try again.")
+    );
+}
+
+/// 解压整个包输错了：旧的不留着，接着打就是新的。
+#[test]
+fn a_wrong_archive_password_is_not_kept_for_the_next_try() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    let job = |password: Option<&str>| {
+        ArchiveJob::Extract(file_core::ArchiveExtractionRequest {
+            archive: PathBuf::from("/a.zip"),
+            landing_directory: PathBuf::from("/"),
+            placement: file_core::ArchiveExtractionPlacement::Smart,
+            password: password.and_then(|word| ArchivePassword::new(word.to_owned())),
+        })
+    };
+    let inspected = |password, outcome| ArchiveExtractionMessage::Inspected {
+        job: job(password),
+        outcome,
+    };
+    for message in [
+        inspected(None, ArchiveExtractionInspection::PasswordRequired),
+        ArchiveExtractionMessage::PasswordChanged(ArchivePasswordDraft::new("guess".to_owned())),
+        ArchiveExtractionMessage::Submitted,
+        inspected(Some("guess"), ArchiveExtractionInspection::InvalidPassword),
+    ] {
+        drop(browser.handle_archive_extraction_message(message));
+    }
+
+    let state = browser.archive_extraction.as_ref().expect("框还开着");
+    assert_eq!(state.password().as_str(), "");
     assert_eq!(
         state.validation_error(),
         Some("Incorrect password. Try again.")

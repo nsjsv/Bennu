@@ -8,7 +8,7 @@
 use bennu_theme::icons::IconSymbol;
 use local_send::{DeviceInfo, Verification};
 use tondo_ui::{
-    button, column, come_and_go, container, gathering, icon, icon_button, item, layers,
+    button, column, come_and_go, container, gathering, icon, icon_button, item, layers, paragraph,
     progress_ring, row, text, tooltip, wrap, Align, Corner, Edges, TextSize, Tone,
 };
 
@@ -212,7 +212,7 @@ impl DevicesSnapshot {
             ]
             .align(Align::Center)
             .into(),
-            text(self.hint.clone())
+            paragraph(self.hint.clone())
                 .size(TextSize::Caption)
                 .tone(Tone::Muted)
                 .into(),

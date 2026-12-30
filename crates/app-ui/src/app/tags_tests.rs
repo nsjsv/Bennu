@@ -281,7 +281,8 @@ async fn renaming_a_branch_changes_files_and_settings_and_undoes_as_one() {
     drop(directory);
 }
 
-/// 就地打名字：重名的留在框里说清楚；新建的挑了别的颜色才算要第二个。改名和不跟着走的撞上也不行。
+/// 就地打名字：重名的留在框里说清楚；新建的挑了别的颜色才算要第二个。改名和不跟着走的撞上也不行，颜色不同也一样：两个都
+/// 带着的文件上只记得下一个。只改大小写不算撞上自己的另一种颜色。
 #[test]
 fn a_name_already_taken_stays_in_the_field_with_the_reason() {
     let mut browser = knowing(&[gray("工作"), gray("发票")]);
@@ -312,6 +313,29 @@ fn a_name_already_taken_stays_in_the_field_with_the_reason() {
         TagMessage::NamingInputChanged("工作".to_owned()),
     );
     assert_eq!(say(&mut browser, TagMessage::NamingSubmitted), Some(true));
+
+    let mut browser = knowing(&[
+        tag("Work", TagColor::Red),
+        tag("Work", TagColor::Blue),
+        tag("Draft", TagColor::Yellow),
+    ]);
+    let blue = TagBranch {
+        color: Some(TagColor::Blue),
+        ..whole("Work")
+    };
+    for (branch, input, taken) in [(whole("Draft"), "Work", Some(true)), (blue, "WORK", None)] {
+        let target = TagNamingTarget::Rename(branch);
+        say(&mut browser, TagMessage::NamingStarted(side, target));
+        say(
+            &mut browser,
+            TagMessage::NamingInputChanged(input.to_owned()),
+        );
+        assert_eq!(
+            say(&mut browser, TagMessage::NamingSubmitted),
+            taken,
+            "{input}"
+        );
+    }
 }
 
 /// 点别处照打好的办；这时已经在给另一个打名字了，说的是原来那个，不管现在这个。

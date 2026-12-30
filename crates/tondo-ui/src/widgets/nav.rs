@@ -402,8 +402,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         Change::LAYOUT
     }
 
-    /// 垫在拖着的那一块底下的卡片、选中块，然后从上到下每一行，最后是小标题右边的控件。
-    fn children(&mut self, _app: &S) -> Children<S> {
+    /// 垫在拖着的那一块底下的卡片、选中块，然后从上到下每一行，小标题右边的控件，最后是开着的右键菜单。
+    fn children(&mut self, app: &S) -> Children<S> {
         self.relist();
         let card = LiftCard {
             corner: Corner::Control,
@@ -438,6 +438,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             row.key = Some(key);
         }
         children.extend(actions.into_iter().map(|(_, action)| action));
+        // 不列上就当是多余的收掉，排版时再建一块新的：菜单开着时外面变一下，它就关了重开。
+        children.extend(self.menu_panel(app));
         Children::Lingering {
             now: children,
             gone: self.gone.iter().map(|row| row.key).collect(),

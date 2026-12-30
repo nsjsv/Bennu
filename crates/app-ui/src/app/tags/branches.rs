@@ -233,20 +233,16 @@ impl FileBrowser {
         Ok(self.start_branch_edit(TagBranchEdit::Rename { branch, to }))
     }
 
-    /// 改叫 `to` 行不行：连下层在内，不能太长，不能和不跟着走的撞上（合到一起就分不开了）。
+    /// 改叫 `to` 行不行：连下层在内，不能太长，不能和不跟着走的撞名。颜色不同也算撞：一个文件上一个名字只记一次，两个都带着的
+    /// 文件会丢掉一个。本来就同名的几种颜色不算（只改了大小写）。
     fn renaming_problem(&self, branch: &TagBranch, to: &TagName) -> Result<(), String> {
         for tag in self.all_tags.iter().filter(|tag| branch.holds(tag)) {
             let moved = tag.name.moved_under(&branch.name, to);
-            let moved = Tag {
-                name: moved.map_err(tag_name_error_text)?,
-                color: tag.color,
-            };
-            let taken = self
-                .all_tags
-                .iter()
-                .any(|other| !branch.holds(other) && other.identity() == moved.identity());
-            if taken {
-                return Err(already_there(&moved.name));
+            let moved = moved.map_err(tag_name_error_text)?;
+            let key = moved.key();
+            let mut others = self.all_tags.iter().filter(|other| !branch.holds(other));
+            if key != tag.name.key() && others.any(|other| other.name.key() == key) {
+                return Err(already_there(&moved));
             }
         }
         Ok(())

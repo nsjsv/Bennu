@@ -72,7 +72,7 @@ pub struct MountQuestion {
     pub choices: Vec<String>,
 }
 
-/// 挂载过程中没能回答的提问；挂载以 `FailedHandled` 结束时据此说明原因。
+/// 挂载过程中没能回答、放弃了的提问：挂不上的原因就是它。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum UnansweredPrompt {
     Login(LoginPrompt),

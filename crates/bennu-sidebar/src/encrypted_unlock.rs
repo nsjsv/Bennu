@@ -122,9 +122,10 @@ impl EncryptedUnlock {
         })
     }
 
-    /// 解锁失败：框不关，回到可编辑，显示原因。
+    /// 解锁失败：框不关，空着重新输，显示原因。画成点的看不出错在哪，留着旧的，接着打的字会接在它后面。
     pub fn fail(&mut self, reason: String) {
         self.phase = UnlockPhase::Editing;
+        self.passphrase = Passphrase::default();
         self.problem = Some(reason);
     }
 }
@@ -181,6 +182,7 @@ mod tests {
             unlock.problem(),
             Some("No key available with this passphrase")
         );
+        assert_eq!(unlock.passphrase().as_str(), "", "输错的不留着");
         unlock.set_passphrase(Passphrase::new("secret2".to_owned()));
         assert_eq!(unlock.problem(), None, "typing again clears the old error");
         assert!(unlock.submit().is_some());

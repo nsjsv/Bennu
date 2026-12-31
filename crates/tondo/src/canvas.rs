@@ -7,9 +7,7 @@ use crate::{Image, Rect};
 /// ARGB：Wayland 合成器都得收这种共享内存格式，X 的真彩色窗口也是这个顺序，交出去原样拷，不用逐像素
 /// 换红蓝，软件合成的合成器也不用换算（RGBA 顺序的要它慢好几倍的通用路径）。
 ///
-/// 画布自己留一份完整画面，平台只把每帧变了的区域拷给系统的缓冲区：这样不管系统手里压着
-/// 几个缓冲区、各自旧到哪一帧，都只拷差的那些块，不用整帧重画（按缓冲区年龄补画的写法要
-/// 让每个绘制步骤都知道每个缓冲区缺什么，漏一块就是残影）。
+/// 这种自己留着像素，给图标、拖出去的图和测试用；窗口直接画在交给系统的内存上（[`crate::WindowPixels`]）。
 pub struct Canvas {
     pixels: Pixels,
     recorder: Recorder,
@@ -31,13 +29,8 @@ struct Pixels {
 impl Rasterizer for Pixels {
     fn rasterize(&mut self, steps: &[Step], regions: &[Rect]) {
         self.shades.prepare(steps);
-        scene::rasterize(
-            steps,
-            &mut self.data,
-            self.width as i32,
-            regions,
-            &mut self.blur,
-        );
+        let (data, width) = (&mut self.data, self.width as i32);
+        scene::rasterize(steps, data, width, regions, &mut self.blur);
     }
 }
 
@@ -122,29 +115,34 @@ impl Canvas {
     /// 把 `area` 里的像素整体上下挪 `dy`（正数往下），返回没有像素挪进来的那一条（保留着旧像素），调用方负责重画。
     /// 滚动时这样只需要画新露出的一条，而不是重排、重画整个列表。
     pub fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
-        let area = area.intersect(self.bounds());
-        if dy.abs() >= area.height {
-            return area;
+        let (area, width) = (area.intersect(self.bounds()), self.width() as i32);
+        shift_rows(&mut self.pixels.data, width, area, dy)
+    }
+}
+
+/// 见 [`Canvas::shift_rows`]：`pixels` 一行 `stride` 个像素。
+pub(crate) fn shift_rows(pixels: &mut [u8], stride: i32, area: Rect, dy: i32) -> Rect {
+    if dy.abs() >= area.height {
+        return area;
+    }
+    let stride = stride as usize * 4;
+    let start = area.x as usize * 4;
+    let len = area.width as usize * 4;
+    let mut copy_row = |from: i32, to: i32| {
+        let from = from as usize * stride + start;
+        let to = to as usize * stride + start;
+        pixels.copy_within(from..from + len, to);
+    };
+    if dy > 0 {
+        for y in (area.y + dy..area.bottom()).rev() {
+            copy_row(y - dy, y);
         }
-        let stride = self.width() as usize * 4;
-        let start = area.x as usize * 4;
-        let len = area.width as usize * 4;
-        let copy_row = |pixels: &mut Vec<u8>, from: i32, to: i32| {
-            let from = from as usize * stride + start;
-            let to = to as usize * stride + start;
-            pixels.copy_within(from..from + len, to);
-        };
-        if dy > 0 {
-            for y in (area.y + dy..area.bottom()).rev() {
-                copy_row(&mut self.pixels.data, y - dy, y);
-            }
-            Rect::new(area.x, area.y, area.width, dy)
-        } else {
-            for y in area.y..area.bottom() + dy {
-                copy_row(&mut self.pixels.data, y - dy, y);
-            }
-            Rect::new(area.x, area.bottom() + dy, area.width, -dy)
+        Rect::new(area.x, area.y, area.width, dy)
+    } else {
+        for y in area.y..area.bottom() + dy {
+            copy_row(y - dy, y);
         }
+        Rect::new(area.x, area.bottom() + dy, area.width, -dy)
     }
 }
 

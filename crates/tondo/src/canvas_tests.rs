@@ -456,26 +456,23 @@ mod corner_cost {
             "外框重建 2560×1440   每次 {:7.2} µs",
             started.elapsed().as_secs_f64() * 1e6
         );
-        let content = Canvas::new(2560, 1440);
-        let size = frame.surface_size();
-        let mut target = vec![0u8; (size.width * size.height * 4) as usize];
-        let started = Instant::now();
-        frame.compose_margins(
-            Rect::new(0, 0, size.width as i32, size.height as i32),
-            &mut target,
-            Color::rgba(0.0, 0.0, 0.0, 0.5),
-        );
-        frame.compose(
-            &content,
-            content.bounds(),
-            &mut target,
-            Color::rgba(1.0, 1.0, 1.0, 0.1),
-            Color::rgba(0.0, 0.0, 0.0, 0.5),
-        );
-        println!(
-            "外框整面合成          每次 {:7.2} µs",
-            started.elapsed().as_secs_f64() * 1e6
-        );
+        let decorated = crate::Decorated {
+            frame: &frame,
+            border: Color::rgba(1.0, 1.0, 1.0, 0.1),
+            shadow: Color::rgba(0.0, 0.0, 0.0, 0.5),
+        };
+        let mut window = crate::WindowPixels::default();
+        window.place((2560, 1440), Some(&decorated));
+        let (width, height) = window.surface_size();
+        let mut target = vec![0u8; (width * height * 4) as usize];
+        for name in ["头一次盖上外框", "别处变了再盖一遍"] {
+            let started = Instant::now();
+            window.paint(&mut target, Some(&decorated), |_| crate::Damage::default());
+            println!(
+                "{name}   每次 {:7.2} µs",
+                started.elapsed().as_secs_f64() * 1e6
+            );
+        }
         timed(
             "半透明盖色",
             200,

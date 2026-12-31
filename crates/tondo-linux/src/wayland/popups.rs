@@ -248,9 +248,12 @@ impl Client {
                     continue;
                 }
             }
-            let mut damage = Damage::default();
-            self.app
-                .paint_popup(window, open.spec.id, open.output.canvas(), &mut damage);
+            let popup = open.spec.id;
+            let damage = open.output.paint(None, |target| {
+                let mut damage = Damage::default();
+                self.app.paint_popup(window, popup, target, &mut damage);
+                damage
+            });
             if damage.is_empty() && !open.output.has_unsent() {
                 continue;
             }

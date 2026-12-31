@@ -1,4 +1,4 @@
-//! 把画布变了的区域交给 X 服务器。有 MIT-SHM 时画面放在和服务器共享的一块内存里（memfd），只发「从这块
+//! CPU 画的窗口（弹出面）直接画在交给 X 服务器的那块内存上，变了的区域交过去。有 MIT-SHM 时是和服务器共享的一块内存（memfd），只发「从这块
 //! 内存的哪里拷到窗口的哪里」，像素不走连接；最后一块要服务器拷完回个信（[`Image::present`] 返回真），
 //! 回信以前不再往这块内存里写。没有 MIT-SHM（远程的 X）时像素随请求发过去。
 
@@ -6,23 +6,25 @@ use std::ptr::NonNull;
 
 use rustix::fs::{ftruncate, memfd_create, MemfdFlags};
 use rustix::mm::{mmap, munmap, MapFlags, ProtFlags};
-use tondo::{Canvas, Damage, Rect};
+use tondo::{Canvas, Damage, Decorated, PaintTarget, Rect, WindowPixels};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::shm::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ConnectionExt as _, Drawable, Gcontext, ImageFormat};
 use x11rb::xcb_ffi::XCBConnection;
 
-use super::output::Framed;
-use crate::pixels::copy_region;
-
-/// 一个窗口（或弹出面）的画面：服务器那边的一块共享内存，或者自己留的一份。都和画布一样大、按 X
-/// 的字节顺序（BGRA）。
+/// 一个窗口（或弹出面）的画面，按 X 的字节顺序（BGRA）。
 pub(crate) struct Image {
+    window: WindowPixels,
+    /// 内容多大。
+    size: (u32, u32),
     pixels: Pixels,
+    /// `pixels` 是多大的面。
     width: u32,
     height: u32,
     depth: u8,
+    /// 画好了还没交的。
+    unsent: Damage,
 }
 
 enum Pixels {
@@ -34,17 +36,83 @@ enum Pixels {
     Own(Vec<u8>),
 }
 
+impl Pixels {
+    fn bytes(&mut self) -> &mut [u8] {
+        match self {
+            // 映射着 `len` 字节，只有这里写；服务器只在拷的那一会儿读（见模块说明）。
+            Self::Shared { map, len, .. } => unsafe {
+                std::slice::from_raw_parts_mut(map.as_ptr(), *len)
+            },
+            Self::Own(bytes) => bytes,
+        }
+    }
+}
+
 impl Image {
     pub(crate) fn new(depth: u8) -> Self {
         Self {
+            window: WindowPixels::default(),
+            size: (0, 0),
             pixels: Pixels::Own(Vec::new()),
             width: 0,
             height: 0,
             depth,
+            unsent: Damage::default(),
         }
     }
 
-    /// 和画布一样大；变了大小就换一块（服务器按请求的先后处理，换之前交的照样拷完）。
+    /// 内容多大。
+    pub(crate) fn bounds(&self) -> Rect {
+        let (width, height) = self.size;
+        Rect::new(0, 0, width as i32, height as i32)
+    }
+
+    /// 内容换了大小，下一次 [`Self::begin`] 起按新的画。
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        self.size = (width, height);
+    }
+
+    /// 外框换了（建了新的、颜色变了）：下一帧重新盖、整面交。
+    pub(crate) fn change_frame(&mut self) {
+        self.window.change_frame();
+    }
+
+    /// 服务器丢了窗口上的画面：整面重交。
+    pub(crate) fn expose(&mut self) {
+        let (width, height) = self.window.surface_size();
+        let everything = Rect::new(0, 0, width as i32, height as i32);
+        self.unsent.add(everything);
+    }
+
+    /// 要画一帧了，内容放在 `decorated` 里。
+    pub(crate) fn begin(
+        &mut self,
+        conn: &XCBConnection,
+        shared: bool,
+        decorated: Option<&Decorated>,
+    ) -> Result<(), ReplyOrIdError> {
+        self.window.place(self.size, decorated);
+        let (width, height) = self.window.surface_size();
+        self.fit(conn, shared, width, height)
+    }
+
+    /// 在交出去的那块内存上画。返回内容变了哪几块。
+    pub(crate) fn paint(
+        &mut self,
+        decorated: Option<&Decorated>,
+        paint: impl FnOnce(&mut dyn PaintTarget) -> Damage,
+    ) -> Damage {
+        let mut damage = Damage::default();
+        let bytes = self.pixels.bytes();
+        let changed = self.window.paint(bytes, decorated, |target| {
+            damage = paint(target);
+            damage.clone()
+        });
+        self.unsent.extend(&changed);
+        damage
+    }
+
+    /// 面变了大小就换一块（服务器按请求的先后处理，换之前交的照样拷完）。
     fn fit(
         &mut self,
         conn: &XCBConnection,
@@ -66,71 +134,32 @@ impl Image {
         Ok(())
     }
 
-    fn bytes(&mut self) -> &mut [u8] {
-        match &mut self.pixels {
-            // 映射着 `len` 字节，只有这里写；服务器只在拷的那一会儿读（见模块说明）。
-            Pixels::Shared { map, len, .. } => unsafe {
-                std::slice::from_raw_parts_mut(map.as_ptr(), *len)
-            },
-            Pixels::Own(bytes) => bytes,
-        }
-    }
-
-    /// 画布上 `damage` 那几块拷到窗口 `target` 上的同一位置。`origin` 是画布上哪一点对着窗口左上角
-    /// （弹出面没有混合器时只建菜单本身那一块，阴影那圈不交）。返回要不要等服务器回信。
+    /// 画好的交到窗口 `target` 上。`origin` 是这一块上哪一点对着窗口左上角（弹出面没有混合器时只建菜单本身那一块，
+    /// 阴影那圈不交）。返回要不要等服务器回信。
     pub(crate) fn present(
         &mut self,
         conn: &XCBConnection,
-        shared: bool,
         target: (Drawable, Gcontext),
-        canvas: &Canvas,
-        damage: &Damage,
         origin: (i32, i32),
     ) -> Result<bool, ReplyOrIdError> {
-        let (width, height) = (canvas.width(), canvas.height());
-        self.fit(conn, shared, width, height)?;
-        let rects: Vec<Rect> = damage
-            .rects()
-            .iter()
-            .map(|rect| rect.intersect(canvas.bounds()))
-            .filter(|rect| !rect.is_empty())
-            .collect();
-        if rects.is_empty() {
+        let unsent = std::mem::take(&mut self.unsent);
+        if unsent.is_empty() {
             return Ok(false);
         }
-        let bytes = self.bytes();
-        for rect in &rects {
-            copy_region(canvas, *rect, bytes);
-        }
-        self.send(conn, target, &rects, origin)
+        self.send(conn, target, unsent.rects(), origin)
     }
 
-    /// 带外框交：这一块和窗口一样大，`framed` 里要重交的区域（窗口坐标）把内容放进外框里合成好再交。
-    pub(crate) fn present_framed(
+    /// 一张画好的图（拖着走的那张）整个交到窗口 `target` 上。
+    pub(crate) fn show(
         &mut self,
         conn: &XCBConnection,
         shared: bool,
         target: (Drawable, Gcontext),
         canvas: &Canvas,
-        framed: &Framed,
     ) -> Result<bool, ReplyOrIdError> {
-        let size = framed.decorated.frame.surface_size();
-        self.fit(conn, shared, size.width, size.height)?;
-        let bounds = Rect::new(0, 0, size.width as i32, size.height as i32);
-        let rects: Vec<Rect> = framed
-            .regions
-            .iter()
-            .map(|rect| rect.intersect(bounds))
-            .filter(|rect| !rect.is_empty())
-            .collect();
-        if rects.is_empty() {
-            return Ok(false);
-        }
-        let bytes = self.bytes();
-        for rect in &rects {
-            framed.decorated.compose(canvas, *rect, bytes);
-        }
-        self.send(conn, target, &rects, (0, 0))
+        self.fit(conn, shared, canvas.width(), canvas.height())?;
+        self.pixels.bytes().copy_from_slice(canvas.pixels());
+        self.send(conn, target, &[canvas.bounds()], (0, 0))
     }
 
     /// 这一块上 `rects` 那几块（这一块的坐标）交到 `target` 上，`origin` 是这一块上哪一点对着窗口左上角。

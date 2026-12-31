@@ -344,12 +344,16 @@ impl Client {
                 open.output.resize(width, height);
                 open.exposed = true;
             }
-            let mut damage = Damage::default();
-            self.app
-                .paint_popup(window, open.spec.id, open.output.canvas(), &mut damage);
+            open.output.begin(&self.conn, self.shared_memory, None)?;
             if std::mem::take(&mut open.exposed) {
-                damage.add(open.output.bounds());
+                open.output.expose();
             }
+            let popup = open.spec.id;
+            let damage = open.output.paint(None, |target| {
+                let mut damage = Damage::default();
+                self.app.paint_popup(window, popup, target, &mut damage);
+                damage
+            });
             let drawable = Drawable {
                 xid: open.xid,
                 gc: open.gc,
@@ -358,9 +362,7 @@ impl Client {
                 // 四周画影子的那一圈是透明的。
                 translucent: true,
             };
-            let presented =
-                open.output
-                    .present(&self.conn, self.shared_memory, &drawable, &damage, None)?;
+            let presented = open.output.present(&self.conn, &drawable, &damage, None)?;
             sent.push((open.xid, presented));
         }
         let mut waited = None;

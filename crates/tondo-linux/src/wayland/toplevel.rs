@@ -9,8 +9,8 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use tondo::{
-    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, InputEvent, Rendering, Resize,
-    Screen, Size, WindowAction, WindowId, WindowState,
+    Activation, Backdrop, Color, Damage, Decorated, FrameContext, FrameStyle, InputEvent,
+    Rendering, Resize, Screen, Size, WindowAction, WindowId, WindowState,
 };
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -24,7 +24,7 @@ use super::popups::Popups;
 use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::scale::Scaling;
 use super::window::Client;
-use crate::decoration::{Decorated, Decoration, Edge, Look, Zone, RESIZE_REACH};
+use crate::decoration::{Decoration, Edge, Look, Zone, RESIZE_REACH};
 use crate::motion::{self, Motion};
 use crate::wakeup::Armed;
 
@@ -457,13 +457,15 @@ impl Client {
         top.woken = false;
         top.resized = false;
         let started = Instant::now();
-        let mut damage = Damage::default();
         let frame = FrameContext {
             now: started,
             previous_frame: top.previous_frame,
         };
-        self.app
-            .paint(top.id, frame, top.output.canvas(), &mut damage);
+        let damage = top.output.paint(decorated.as_ref(), |target| {
+            let mut damage = Damage::default();
+            self.app.paint(top.id, frame, target, &mut damage);
+            damage
+        });
         self.watch_motion(index, started, &damage);
         self.sync_popups(index);
         // 这一帧画的时候换了配色（换主题时的渐变）：外框是照画之前的画的，再来一帧跟上。
@@ -561,7 +563,7 @@ impl Client {
         self.windows[index].woken = true;
     }
 
-    /// 按应用当前的外框样子建好窗口 `index` 的外框、定好颜色；外框换了就让交画面整面重拷。
+    /// 按应用当前的外框样子建好窗口 `index` 的外框、定好颜色；外框换了就重新盖、整面交。
     fn refresh_frame(&mut self, index: usize) {
         let style = self.app.frame_style();
         let top = &mut self.windows[index];

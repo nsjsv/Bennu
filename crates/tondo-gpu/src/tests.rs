@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use tondo::{
-    Canvas, Color, FontWeight, Frame, FrameGeometry, Frost, Image, PaintTarget, Painter, Rect,
-    Size, TextSystem,
+    Canvas, Color, Damage, Decorated, FontWeight, Frame, FrameGeometry, Frost, Image, PaintTarget,
+    Painter, Rect, Size, TextSystem, WindowPixels,
 };
 
 use crate::present::Look;
@@ -420,6 +420,21 @@ fn turned_masks_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
+/// CPU 那一路画出来的整个面：`paint` 画的内容，盖上外框。
+fn framed_by_cpu(decorated: &Decorated, paint: impl FnOnce(&mut dyn PaintTarget)) -> Vec<u8> {
+    let surface = decorated.frame.surface_size();
+    let mut pixels = vec![0; surface.width as usize * surface.height as usize * 4];
+    let content = decorated.frame.content();
+    let mut window = WindowPixels::default();
+    let size = (content.width as u32, content.height as u32);
+    window.place(size, Some(decorated));
+    window.paint(&mut pixels, Some(decorated), |target| {
+        paint(target);
+        Damage::default()
+    });
+    pixels
+}
+
 /// 交画面时画的窗口外框（内容外面的阴影、圆角外切掉露出阴影、边框）和 CPU 路合成的一样；没有外框时原样
 /// （面比画布小时从画布上对应的那块拷）。
 #[test]
@@ -449,13 +464,14 @@ fn the_window_frame_matches_the_cpu() {
             painter.fill_rect(Rect::new(0, 0, 200, 30), Color::hex(0x3a86ff));
         });
     };
+    let decorated = Decorated {
+        frame: &frame,
+        border,
+        shadow,
+    };
+    let (expected, surface) = (framed_by_cpu(&decorated, paint), frame.surface_size());
     let mut cpu = Canvas::new(content.width, content.height);
     paint(&mut cpu);
-    let surface = frame.surface_size();
-    let mut expected = vec![0; surface.width as usize * surface.height as usize * 4];
-    let whole_surface = Rect::new(0, 0, surface.width as i32, surface.height as i32);
-    frame.compose_margins(whole_surface, &mut expected, shadow);
-    frame.compose(&cpu, cpu.bounds(), &mut expected, border, shadow);
 
     let mut gpu = GpuCanvas::new(Arc::clone(&context), content.width, content.height);
     paint(&mut gpu);

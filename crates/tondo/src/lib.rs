@@ -31,6 +31,7 @@ mod strokes;
 mod text;
 mod text_edit;
 pub mod video;
+mod window_pixels;
 
 pub use accesskit;
 pub use app::{
@@ -45,7 +46,7 @@ pub use canvas::Canvas;
 pub use color::Color;
 pub use damage::Damage;
 pub use file_addresses::FileAddresses;
-pub use frame::{Frame, FrameGeometry, FrameStyle};
+pub use frame::{Decorated, Frame, FrameGeometry, FrameStyle};
 pub use geometry::{Axis, Rect};
 pub use image::{Image, ImageWatch, Svg, WrongPixelCount};
 pub use image_scale::Resample;
@@ -58,3 +59,4 @@ pub use spring::{reduced_motion, set_reduced_motion, Inertia, Spring, SpringPara
 pub use text::{line_height, FontStyle, FontWeight, Level, TextLine, TextSystem, GAP};
 pub use text_edit::{DisplayedText, Preedit, TextChange, TextEdit};
 pub use video::{VideoFrame, VideoSource};
+pub use window_pixels::WindowPixels;

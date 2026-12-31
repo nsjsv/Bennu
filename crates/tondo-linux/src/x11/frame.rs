@@ -6,7 +6,7 @@
 //! 少一样就不留外圈，内容贴满窗口，边上往里一小条拖着改大小。建窗口时看一次：混合器半路开、关的，新开的窗口
 //! 跟上。
 
-use tondo::{Backdrop, Color, Damage, FrameStyle, Rect, Size};
+use tondo::{Backdrop, Color, Decorated, FrameStyle, Size};
 use x11rb::errors::ReplyOrIdError;
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -14,7 +14,7 @@ use x11rb::protocol::xproto::{AtomEnum, ClipOrdering, ConnectionExt as _, PropMo
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::client::Client;
-use crate::decoration::{Decorated, Decoration, Edge, Look, Zone, RESIZE_REACH};
+use crate::decoration::{Decoration, Edge, Look, Zone, RESIZE_REACH};
 
 /// `_MOTIF_WM_HINTS` 里「只说装饰」的那一位，装饰给 0：窗口管理器不画标题栏和边。
 const MOTIF_DECORATIONS: u32 = 1 << 1;
@@ -25,10 +25,8 @@ pub(crate) struct WindowFrame {
     pub(crate) margin: i32,
     /// 窗口管理器给的 X 窗口大小（含外框）。
     pub(crate) outer: (u32, u32),
-    /// 上一帧外框用的边框色、阴影色：变了要整面重交。
+    /// 上一帧外框用的边框色、阴影色：变了要重新盖。
     colors: Option<(Color, Color)>,
-    /// 下一帧整面重交（外框建了新的、换了颜色、露出来了）。
-    stale: bool,
     /// 告诉过窗口管理器、混合器的。变了才重说。
     announced: Option<Announced>,
     /// 指针在外框的哪条边上（显示改大小的箭头、按下就拖这条边）。
@@ -49,38 +47,12 @@ struct Announced {
 }
 
 impl WindowFrame {
-    /// 外框要整面重交。
-    pub(crate) fn invalidate(&mut self) {
-        self.stale = true;
-    }
-
-    /// 按应用现在的外框样子建好外框、定好颜色，返回这一帧要重交的区域（窗口坐标）：内容里变了的挪到外框
-    /// 里面，外框换了就是整面。不画外框时是空的，内容原样交。
-    pub(crate) fn refresh(
-        &mut self,
-        style: &FrameStyle,
-        content: Size,
-        factor: f64,
-        damage: &Damage,
-    ) -> Vec<Rect> {
+    /// 按应用现在的外框样子建好外框、定好颜色。返回和上一帧比换没换。
+    pub(crate) fn refresh(&mut self, style: &FrameStyle, content: Size, factor: f64) -> bool {
         let rebuilt = self.decoration.rebuild(content, self.margin, factor, style);
-        let colors = self.decoration.colors(style);
-        if rebuilt || self.colors != Some(colors) {
-            self.colors = Some(colors);
-            self.stale = true;
-        }
-        let Some(frame) = self.decoration.frame() else {
-            return Vec::new();
-        };
-        if std::mem::take(&mut self.stale) {
-            let size = frame.surface_size();
-            return vec![Rect::new(0, 0, size.width as i32, size.height as i32)];
-        }
-        damage
-            .rects()
-            .iter()
-            .map(|rect| rect.translate(self.margin, self.margin))
-            .collect()
+        let colors = Some(self.decoration.colors(style));
+        let recolored = std::mem::replace(&mut self.colors, colors) != colors;
+        rebuilt || recolored
     }
 
     /// 带外框交时的外框和颜色；不画外框时没有。
@@ -109,7 +81,6 @@ impl Client {
             decoration,
             outer: (0, 0),
             colors: None,
-            stale: true,
             announced: None,
             edge: None,
             pointer_in_content: false,
@@ -144,7 +115,6 @@ impl Client {
         let top = &mut self.windows[index];
         if margin != top.frame.margin {
             top.frame.margin = margin;
-            top.frame.stale = true;
             top.exposed = true;
             top.woken = true;
         }

@@ -13,7 +13,6 @@ mod keys;
 mod launch;
 mod motion;
 mod parent;
-mod pixels;
 mod settings;
 mod transfer;
 mod tray;

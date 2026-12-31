@@ -4,7 +4,7 @@
 //! 画不了阴影时（X11 上没有混合器）不留外圈，只在内容最外一圈描边（不然同色的两个窗口叠着分不出边），窗口边上往里
 //! 一小条拖着改大小。
 
-use tondo::{Canvas, Color, Frame, FrameGeometry, FrameStyle, PointerShape, Rect, Size};
+use tondo::{Color, Frame, FrameGeometry, FrameStyle, PointerShape, Size};
 
 /// 内容外面留多宽画阴影（逻辑像素）。
 const MARGIN: u32 = 28;
@@ -213,36 +213,11 @@ impl Decoration {
     }
 }
 
-/// 外框和它这一帧的颜色。
-pub(crate) struct Decorated<'a> {
-    pub(crate) frame: &'a Frame,
-    pub(crate) border: Color,
-    pub(crate) shadow: Color,
-}
-
-impl Decorated<'_> {
-    /// 整个窗口坐标 `region` 那块放进 `target`（一行窗口那么宽）：内容外面只有阴影，内容里交给外框合成。
-    pub(crate) fn compose(&self, canvas: &Canvas, region: Rect, target: &mut [u8]) {
-        self.frame.compose_margins(region, target, self.shadow);
-        let content = self.frame.content();
-        let inside = region.intersect(content);
-        if !inside.is_empty() {
-            self.frame.compose(
-                canvas,
-                inside.translate(-content.x, -content.y),
-                target,
-                self.border,
-                self.shadow,
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use tondo::{Canvas, Color, FrameStyle, Rect, Size};
+    use tondo::{Color, Damage, Decorated, FrameStyle, Rect, Size, WindowPixels};
 
-    use super::{Decorated, Decoration, Edge, Look, Zone};
+    use super::{Decoration, Edge, Look, Zone};
 
     fn zone(decoration: &Decoration, x: f64, y: f64) -> Option<Edge> {
         match decoration.zone((x, y), (400, 300), 1.0, decoration.margin() as i32) {
@@ -277,19 +252,25 @@ mod tests {
         let mut inset = Decoration::new(Look::Inset);
         assert!(inset.rebuild(content, 0, 1.0, &style));
         let (border, shadow) = inset.colors(&style);
-        let mut canvas = Canvas::new(60, 40);
-        let bounds = canvas.bounds();
-        canvas
-            .painter(bounds)
-            .fill_rect(bounds, Color::hex(0xffffff));
-        let mut window = vec![0; 60 * 40 * 4];
+        let bounds = Rect::new(0, 0, 60, 40);
+        let mut pixels = vec![0; 60 * 40 * 4];
         let decorated = Decorated {
             frame: inset.frame().expect("描边"),
             border,
             shadow,
         };
-        decorated.compose(&canvas, bounds, &mut window);
-        for (index, pixel) in window.chunks(4).enumerate() {
+        let mut window = WindowPixels::default();
+        window.place((60, 40), Some(&decorated));
+        window.paint(&mut pixels, Some(&decorated), |target| {
+            let mut painting = target.painting();
+            painting
+                .region(bounds)
+                .fill_rect(bounds, Color::hex(0xffffff));
+            let mut damage = Damage::default();
+            damage.add(bounds);
+            damage
+        });
+        for (index, pixel) in pixels.chunks(4).enumerate() {
             let at = Rect::new(index as i32 % 60, index as i32 / 60, 1, 1);
             let inside = bounds.inset(1).intersects(at);
             assert_eq!(pixel[3], 255, "没有混合器，处处不透明");

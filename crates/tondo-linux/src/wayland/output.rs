@@ -1,4 +1,4 @@
-//! 窗口、弹出面的画布和把它交给合成器的：CPU 画的拷进共享内存缓冲区（[`Presenter`]），显卡直接画在交给合成器的图上
+//! 窗口、弹出面的画布和把它交给合成器的：CPU 直接画在共享内存缓冲区上（[`Presenter`]），显卡直接画在交给合成器的图上
 //! （[`ImageRing`]），合成器收不了时经交换链交（[`GpuSurface`]）。换画法时整个换掉，新画布整面画
 //! （[`tondo::PaintTarget::fresh`]）。
 
@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use smithay_client_toolkit::shm::Shm;
-use tondo::{Backdrop, Canvas, Damage, PaintTarget, Rect};
+use tondo::{Backdrop, Damage, Decorated, PaintTarget, Rect};
 use tondo_gpu::wgpu::rwh::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
@@ -15,17 +15,13 @@ use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy};
 
-use super::present::{PresentError, Presenter};
+use super::present::Presenter;
 use super::shared_images::{Buffer, SharedImages};
-use crate::decoration::Decorated;
 
 // 一个窗口（弹出面）一个，两种差几百字节无所谓。
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Output {
-    Shm {
-        canvas: Canvas,
-        presenter: Presenter,
-    },
+    Shm(Presenter),
     Shared {
         ring: ImageRing<Buffer>,
         /// 画布没变也要再交一次（只换了面上别的）。
@@ -71,10 +67,9 @@ pub(crate) struct Broken(pub(crate) String);
 
 impl Output {
     pub(crate) fn shm(shm: &Shm, (width, height): (u32, u32)) -> Self {
-        Self::Shm {
-            canvas: Canvas::new(width, height),
-            presenter: Presenter::new(shm),
-        }
+        let mut presenter = Presenter::new(shm);
+        presenter.resize(width, height);
+        Self::Shm(presenter)
     }
 
     pub(crate) fn shared(ring: ImageRing<Buffer>) -> Self {
@@ -107,7 +102,7 @@ impl Output {
     /// 用的是不是这块显卡（`None` 是 CPU）。
     pub(crate) fn uses(&self, wanted: Option<&Arc<GpuContext>>) -> bool {
         match (self, wanted) {
-            (Self::Shm { .. }, None) => true,
+            (Self::Shm(_), None) => true,
             (Self::Shared { ring, .. }, Some(wanted)) => Arc::ptr_eq(ring.context(), wanted),
             (Self::Gpu(gpu), Some(wanted)) => Arc::ptr_eq(&gpu.context, wanted),
             _ => false,
@@ -117,7 +112,7 @@ impl Output {
     /// 用哪块显卡画的（CPU 画的没有）：弹出面跟着窗口用同一种。
     pub(crate) fn context(&self) -> Option<&Arc<GpuContext>> {
         match self {
-            Self::Shm { .. } => None,
+            Self::Shm(_) => None,
             Self::Shared { ring, .. } => Some(ring.context()),
             Self::Gpu(gpu) => Some(&gpu.context),
         }
@@ -131,7 +126,11 @@ impl Output {
         images: &SharedImages,
     ) -> Result<bool, Broken> {
         match self {
-            Self::Shm { .. } | Self::Gpu(_) => Ok(true),
+            Self::Shm(presenter) => Ok(presenter.begin(decorated).unwrap_or_else(|error| {
+                eprintln!("要不到交画面的共享内存：{}", error.0);
+                false
+            })),
+            Self::Gpu(_) => Ok(true),
             Self::Shared { ring, .. } => {
                 let (size, placement) = placed(ring.bounds(), decorated);
                 ring.begin(size, placement, |image| images.buffer(image))
@@ -140,17 +139,22 @@ impl Output {
         }
     }
 
-    pub(crate) fn canvas(&mut self) -> &mut dyn PaintTarget {
+    /// 画 [`Self::begin`] 开始的那一帧：`paint` 画内容、报告变了哪几块，原样返回。
+    pub(crate) fn paint(
+        &mut self,
+        decorated: Option<&Decorated>,
+        paint: impl FnOnce(&mut dyn PaintTarget) -> Damage,
+    ) -> Damage {
         match self {
-            Self::Shm { canvas, .. } => canvas,
-            Self::Shared { ring, .. } => ring,
-            Self::Gpu(gpu) => &mut gpu.canvas,
+            Self::Shm(presenter) => presenter.paint(decorated, paint),
+            Self::Shared { ring, .. } => paint(ring),
+            Self::Gpu(gpu) => paint(&mut gpu.canvas),
         }
     }
 
     pub(crate) fn bounds(&self) -> Rect {
         match self {
-            Self::Shm { canvas, .. } => canvas.bounds(),
+            Self::Shm(presenter) => presenter.bounds(),
             Self::Shared { ring, .. } => ring.bounds(),
             Self::Gpu(gpu) => gpu.canvas.bounds(),
         }
@@ -158,7 +162,7 @@ impl Output {
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         match self {
-            Self::Shm { canvas, .. } => canvas.resize(width, height),
+            Self::Shm(presenter) => presenter.resize(width, height),
             Self::Shared { ring, .. } => ring.resize(width, height),
             Self::Gpu(gpu) => gpu.canvas.resize(width, height),
         }
@@ -167,7 +171,7 @@ impl Output {
     /// 外框换了、面上别的变了：画布没变也要再交一次。
     pub(crate) fn invalidate(&mut self) {
         match self {
-            Self::Shm { presenter, .. } => presenter.invalidate(),
+            Self::Shm(presenter) => presenter.invalidate(),
             Self::Shared { stale, .. } => *stale = true,
             Self::Gpu(gpu) => gpu.stale = true,
         }
@@ -176,7 +180,7 @@ impl Output {
     /// 画布没变也有要交的（外框换了、上次没交出去）。
     pub(crate) fn has_unsent(&self) -> bool {
         match self {
-            Self::Shm { presenter, .. } => presenter.has_unsent(),
+            Self::Shm(presenter) => presenter.has_unsent(),
             Self::Shared { stale, .. } => *stale,
             Self::Gpu(gpu) => gpu.stale,
         }
@@ -192,7 +196,7 @@ impl Output {
     /// 换过大小以后还留着旧大小的缓冲区（交换链的归驱动管）。
     pub(crate) fn has_old_sizes(&self) -> bool {
         match self {
-            Self::Shm { presenter, .. } => presenter.has_old_sizes(),
+            Self::Shm(presenter) => presenter.has_old_sizes(),
             Self::Shared { ring, .. } => ring.has_old_sizes(),
             Self::Gpu(_) => false,
         }
@@ -200,7 +204,7 @@ impl Output {
 
     pub(crate) fn drop_old_sizes(&mut self) {
         match self {
-            Self::Shm { presenter, .. } => presenter.drop_old_sizes(),
+            Self::Shm(presenter) => presenter.drop_old_sizes(),
             Self::Shared { ring, .. } => ring.drop_old_sizes(),
             Self::Gpu(_) => {}
         }
@@ -216,16 +220,13 @@ impl Output {
         decorated: Option<Decorated>,
     ) -> Result<Option<Presented>, Broken> {
         match self {
-            Self::Shm { canvas, presenter } => {
-                match presenter.present(canvas, damage, surface, decorated) {
-                    Ok(()) => Ok(Some(Presented::Attached(surface.clone()))),
-                    Err(PresentError::AllBuffersBusy) => Ok(None),
-                    Err(PresentError::Shm(message)) => {
-                        eprintln!("交画面给合成器失败：{message}");
-                        Ok(None)
-                    }
+            Self::Shm(presenter) => match presenter.present(surface) {
+                Ok(()) => Ok(Some(Presented::Attached(surface.clone()))),
+                Err(error) => {
+                    eprintln!("交画面给合成器失败：{}", error.0);
+                    Ok(None)
                 }
-            }
+            },
             Self::Shared { ring, stale } => {
                 *stale = false;
                 // 画布没变的只再提交一次，画面还是合成器手里那张。

@@ -1,11 +1,13 @@
 //! 程序自己画的窗口外框：内容外面一圈透明边上的阴影，内容边上的细边框，内容的圆角。
 //!
-//! 应用只管画内容，画布就是内容那么大；交给合成器时由平台用 [`Frame`] 把内容放进带阴影的
-//! 那一圈里：内容中间原样拷，圆角外切掉、露出底下的阴影，最外一圈描上边框。
+//! 应用只管画内容，画布就是内容那么大，在整个表面里往里缩一圈；画好以后再用 [`Frame`] 盖上外框：圆角外切掉、
+//! 露出底下的阴影，最外一圈描上边框，外面那一圈画阴影。
+
+use std::ops::Range;
 
 use crate::corner::RoundedShape;
 use crate::shadow::ShadowField;
-use crate::{Canvas, Color, Rect, Shape, Size};
+use crate::{Color, Damage, Rect, Shape, Size};
 
 /// 外框的颜色和圆角，由应用按自己的配色给（逻辑像素）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +37,41 @@ pub struct FrameGeometry {
     /// 阴影往下偏多少（光从上面来）。
     pub offset: i32,
     pub border: f32,
+}
+
+/// 一帧里的外框和它的颜色。
+pub struct Decorated<'a> {
+    pub frame: &'a Frame,
+    pub border: Color,
+    pub shadow: Color,
+}
+
+impl Decorated<'_> {
+    /// 内容画好了（`target` 是整个表面，一行 `surface_size().width` 个像素），把拿掉的那几段（[`FrameEdge::uncover`]）
+    /// 盖回去。`changed`（表面坐标）以外的内容和上次一样。
+    pub(crate) fn cover(&self, edge: &mut FrameEdge, changed: &Damage, target: &mut [u8]) {
+        let frame = self.frame;
+        let stride = frame.surface.width as usize;
+        for index in edge.bare.drain(..) {
+            let span = &mut edge.spans[index];
+            span.bare = false;
+            let under = &mut edge.content[span.first..][..span.length()];
+            let over = &mut edge.covered[span.first..][..span.length()];
+            for rect in changed.rects() {
+                if span.y < rect.y || span.y >= rect.bottom() {
+                    continue;
+                }
+                for x in span.start.max(rect.x)..span.end.min(rect.right()) {
+                    let index = (x - span.start) as usize;
+                    let at = (span.y as usize * stride + x as usize) * 4;
+                    under[index] = target[at..at + 4].try_into().expect("四个字节");
+                    over[index] =
+                        frame.edge_pixel(x, span.y, under[index], self.border, self.shadow);
+                }
+            }
+            target[span.bytes(stride)].copy_from_slice(over.as_flattened());
+        }
+    }
 }
 
 pub struct Frame {
@@ -94,53 +131,19 @@ impl Frame {
         self.shadow
     }
 
-    /// 把画布上 `rect`（画布坐标）那块放进整个表面的像素 `target`（和画布一样的字节顺序，一行
-    /// `surface_size().width` 个像素）。
-    pub fn compose(
-        &self,
-        canvas: &Canvas,
-        rect: Rect,
-        target: &mut [u8],
-        border: Color,
-        shadow: Color,
-    ) {
-        let rect = rect.intersect(canvas.bounds());
-        let surface_width = self.surface.width as usize;
-        let canvas_width = canvas.width() as usize;
-        let source = canvas.pixels();
-        let (offset_x, offset_y) = (self.content.x, self.content.y);
-        for y in rect.y..rect.bottom() {
-            let surface_y = y + offset_y;
-            let (start, end, coverage) = self.inner.row_interior(surface_y);
-            // 这一行里内框整段盖满的部分：没有边框、没有圆角，原样拷。
-            let (plain_start, plain_end) = if coverage >= 1.0 {
-                (
-                    (start - offset_x).clamp(rect.x, rect.right()),
-                    (end - offset_x).clamp(rect.x, rect.right()),
-                )
-            } else {
-                (rect.x, rect.x)
-            };
-            let plain_end = plain_end.max(plain_start);
-            if plain_end > plain_start {
-                let from = (y as usize * canvas_width + plain_start as usize) * 4;
-                let to =
-                    (surface_y as usize * surface_width + (plain_start + offset_x) as usize) * 4;
-                let length = (plain_end - plain_start) as usize * 4;
-                target[to..to + length].copy_from_slice(&source[from..from + length]);
-            }
-            for x in (rect.x..plain_start).chain(plain_end..rect.right()) {
-                let from = (y as usize * canvas_width + x as usize) * 4;
-                let content: [u8; 4] = source[from..from + 4].try_into().expect("四个字节");
-                let pixel = self.edge_pixel(x + offset_x, surface_y, content, border, shadow);
-                let to = (surface_y as usize * surface_width + (x + offset_x) as usize) * 4;
-                target[to..to + 4].copy_from_slice(&pixel);
-            }
+    /// 内容第 `y` 行（表面坐标）里外框盖到的两段：中间内框整段盖满，没有边框、没有圆角。
+    fn covered_spans(&self, y: i32) -> [(i32, i32); 2] {
+        let (left, right) = (self.content.x, self.content.right());
+        let (start, end, coverage) = self.inner.row_interior(y);
+        if coverage < 1.0 {
+            return [(left, right), (right, right)];
         }
+        let start = start.clamp(left, right);
+        [(left, start), (end.clamp(start, right), right)]
     }
 
     /// `region`（表面坐标）里内容外面的像素：只有阴影。只走内容上下的整行和左右两段。
-    pub fn compose_margins(&self, region: Rect, target: &mut [u8], shadow: Color) {
+    pub(crate) fn compose_margins(&self, region: Rect, target: &mut [u8], shadow: Color) {
         let region = region.intersect(Rect::new(
             0,
             0,
@@ -191,6 +194,85 @@ impl Frame {
         std::array::from_fn(|channel| {
             (((outlined[channel] * weight + 128) >> 8) + u32::from(under[channel])).min(255) as u8
         })
+    }
+}
+
+/// 内容边上被边框、圆角盖住的那一圈：原来是什么、盖好了什么样。内容和外框在同一块内存里，画内容以前要先把原来的放回去，
+/// 不然滚动时会把边框也挪走，半透明的也会混在盖过的颜色上。只动画到的那几段：窗口再高，闪一下光标也只碰光标那几行。
+#[derive(Default)]
+pub(crate) struct FrameEdge {
+    /// 从上到下。
+    spans: Vec<EdgeSpan>,
+    /// 外框拿掉了、还没盖回去的是第几段。
+    bare: Vec<usize>,
+    content: Vec<[u8; 4]>,
+    covered: Vec<[u8; 4]>,
+}
+
+/// 一行里连着的一段（表面坐标），像素从第 `first` 个起。
+struct EdgeSpan {
+    y: i32,
+    start: i32,
+    end: i32,
+    first: usize,
+    /// 在 [`FrameEdge::bare`] 里：表面上现在是内容，不能再把存着的放回去。
+    bare: bool,
+}
+
+impl EdgeSpan {
+    fn length(&self) -> usize {
+        (self.end - self.start) as usize
+    }
+
+    /// 在一行 `stride` 个像素的表面里的第几个字节到第几个字节。
+    fn bytes(&self, stride: usize) -> Range<usize> {
+        let first = self.y as usize * stride + self.start as usize;
+        first * 4..(first + self.length()) * 4
+    }
+}
+
+impl FrameEdge {
+    /// 照 `frame` 盖的那一圈，像素还没记（接着整个 [`Decorated::cover`]）。
+    pub(crate) fn of(frame: &Frame) -> Self {
+        let mut spans = Vec::new();
+        let mut pixels = 0;
+        for y in frame.content.y..frame.content.bottom() {
+            for (start, end) in frame.covered_spans(y) {
+                if start < end {
+                    let first = pixels;
+                    pixels += (end - start) as usize;
+                    spans.push(EdgeSpan {
+                        y,
+                        start,
+                        end,
+                        first,
+                        bare: true,
+                    });
+                }
+            }
+        }
+        Self {
+            bare: (0..spans.len()).collect(),
+            spans,
+            content: vec![[0; 4]; pixels],
+            covered: vec![[0; 4]; pixels],
+        }
+    }
+
+    /// `area`（表面坐标）马上要画：盖在里面的那几段放回内容原来的像素。`target` 是整个表面，一行 `stride` 个像素。
+    pub(crate) fn uncover(&mut self, area: Rect, target: &mut [u8], stride: u32) {
+        let first = self.spans.partition_point(|span| span.y < area.y);
+        let end = self.spans.partition_point(|span| span.y < area.bottom());
+        for index in first..end {
+            let span = &mut self.spans[index];
+            if span.bare || span.start >= area.right() || span.end <= area.x {
+                continue;
+            }
+            let under = &self.content[span.first..][..span.length()];
+            target[span.bytes(stride as usize)].copy_from_slice(under.as_flattened());
+            span.bare = true;
+            self.bare.push(index);
+        }
     }
 }
 
@@ -284,114 +366,4 @@ impl ShadowRing {
 enum Slot {
     Row(usize),
     Side(usize),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Frame, FrameGeometry};
-    use crate::{Canvas, Color, Rect, Size};
-
-    fn geometry() -> FrameGeometry {
-        FrameGeometry {
-            margin: 20,
-            radius: 12.0,
-            sigma: 6.0,
-            offset: 2,
-            border: 1.0,
-        }
-    }
-
-    fn composed(canvas: &Canvas, frame: &Frame) -> Vec<u8> {
-        let size = frame.surface_size();
-        let mut target = vec![0; (size.width * size.height * 4) as usize];
-        let border = Color::rgba(1.0, 1.0, 1.0, 0.5);
-        let shadow = Color::rgba(0.0, 0.0, 0.0, 0.4);
-        frame.compose_margins(
-            Rect::new(0, 0, size.width as i32, size.height as i32),
-            &mut target,
-            shadow,
-        );
-        frame.compose(canvas, canvas.bounds(), &mut target, border, shadow);
-        target
-    }
-
-    /// 表面上 `(x, y)` 那一点：R、G、B、A。
-    fn pixel(target: &[u8], width: u32, x: i32, y: i32) -> [u8; 4] {
-        let index = ((y as u32 * width + x as u32) * 4) as usize;
-        let [b, g, r, a] = target[index..index + 4].try_into().unwrap();
-        [r, g, b, a]
-    }
-
-    #[test]
-    fn content_middle_is_copied_and_corners_show_the_shadow() {
-        let mut canvas = Canvas::new(100, 60);
-        let bounds = canvas.bounds();
-        canvas
-            .painter(bounds)
-            .fill_rect(bounds, Color::hex(0x3366cc));
-        let frame = Frame::new(
-            Size {
-                width: 100,
-                height: 60,
-            },
-            geometry(),
-        );
-        let target = composed(&canvas, &frame);
-        let width = frame.surface_size().width;
-        assert_eq!(
-            frame.surface_size(),
-            Size {
-                width: 140,
-                height: 100
-            }
-        );
-        // 中间原样。
-        assert_eq!(pixel(&target, width, 70, 50), [0x33, 0x66, 0xcc, 255]);
-        // 内容最外一圈描了边框（比内容亮）。
-        let edge = pixel(&target, width, 70, 20);
-        assert!(edge[0] > 0x33 && edge[3] == 255, "{edge:?}");
-        // 圆角外面不是内容色，是半透明的阴影。
-        let corner = pixel(&target, width, 20, 20);
-        assert!(corner[3] < 255 && corner[2] < 0xcc, "{corner:?}");
-        // 下面阴影比上面浓（往下偏）、离得越远越淡。
-        let below = pixel(&target, width, 70, 81)[3];
-        let above = pixel(&target, width, 70, 18)[3];
-        let far = pixel(&target, width, 70, 97)[3];
-        assert!(below > above && below > far, "{below} {above} {far}");
-    }
-
-    /// 只合成一小块和整块合成，那一小块里的像素一样。
-    #[test]
-    fn composing_a_part_matches_composing_everything() {
-        let mut canvas = Canvas::new(100, 60);
-        let bounds = canvas.bounds();
-        canvas
-            .painter(bounds)
-            .fill_rect(bounds, Color::hex(0x204060));
-        canvas
-            .painter(bounds)
-            .fill_rect(Rect::new(0, 0, 30, 30), Color::hex(0xffcc00));
-        let frame = Frame::new(
-            Size {
-                width: 100,
-                height: 60,
-            },
-            geometry(),
-        );
-        let whole = composed(&canvas, &frame);
-        let size = frame.surface_size();
-        let mut part = vec![0; (size.width * size.height * 4) as usize];
-        let border = Color::rgba(1.0, 1.0, 1.0, 0.5);
-        let shadow = Color::rgba(0.0, 0.0, 0.0, 0.4);
-        frame.compose(&canvas, Rect::new(0, 0, 25, 18), &mut part, border, shadow);
-        for y in 20..38 {
-            for x in 20..45 {
-                assert_eq!(
-                    pixel(&part, size.width, x, y),
-                    pixel(&whole, size.width, x, y),
-                    "({x}, {y})"
-                );
-            }
-        }
-    }
 }

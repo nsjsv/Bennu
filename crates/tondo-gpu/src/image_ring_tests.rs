@@ -2,7 +2,6 @@ use super::*;
 use crate::ImageRing;
 use ash::{khr, vk};
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
-use tondo::Damage;
 use wgpu::hal::api::Vulkan;
 
 const CONTENT: Size = Size {
@@ -108,13 +107,14 @@ fn draw(ring: &mut Ring, frame: &Frame, step: i32, next: &mut u32) -> Option<(u3
 }
 
 fn expected(frame: &Frame, step: i32) -> Vec<u8> {
-    let mut cpu = Canvas::new(CONTENT.width, CONTENT.height);
-    whole(&mut cpu, |painter| content(painter, step));
-    let mut pixels = vec![0; (SURFACE.0 * SURFACE.1 * 4) as usize];
-    let surface = Rect::new(0, 0, SURFACE.0 as i32, SURFACE.1 as i32);
-    frame.compose_margins(surface, &mut pixels, SHADOW);
-    frame.compose(&cpu, cpu.bounds(), &mut pixels, BORDER, SHADOW);
-    pixels
+    let decorated = Decorated {
+        frame,
+        border: BORDER,
+        shadow: SHADOW,
+    };
+    framed_by_cpu(&decorated, |target| {
+        whole(target, |painter| content(painter, step))
+    })
 }
 
 /// 每一帧交出去的都是完整的一帧（连外框），不管轮到的那张有多旧。

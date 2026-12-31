@@ -22,8 +22,8 @@ use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPi
 use smithay_client_toolkit::delegate_data_device;
 use smithay_client_toolkit::reexports::calloop::PostAction;
 use tondo::{
-    ClipboardWrite, Damage, Drag, DragImage, DragOrigin, DropFailure, InputEvent, Transfer,
-    TransferKinds, WindowId, WindowRequests,
+    ClipboardWrite, Drag, DragImage, DragOrigin, DropFailure, InputEvent, Transfer, TransferKinds,
+    WindowId, WindowRequests,
 };
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -304,15 +304,9 @@ impl Client {
     fn show_drag_icon(&self, index: usize, icon: &mut DragIcon, image: &DragImage) {
         let factor = self.windows[index].scaling.factor();
         let logical = |value: i32| (f64::from(value) / factor).round() as i32;
-        let bounds = image.canvas.bounds();
         let surface = icon.surface.wl_surface();
-        let mut damage = Damage::default();
-        damage.add(bounds);
-        if icon
-            .presenter
-            .present(&image.canvas, &damage, surface, None)
-            .is_err()
-        {
+        if let Err(error) = icon.presenter.show(&image.canvas, surface) {
+            eprintln!("拖着走的图交不出去：{}", error.0);
             return;
         }
         // 挪图要 wl_surface 第 5 版；更老的合成器上图的左上角对着指针。

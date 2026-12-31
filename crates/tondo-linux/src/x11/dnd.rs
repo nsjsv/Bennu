@@ -362,16 +362,8 @@ impl Client {
             image: Image::new(self.visual.depth),
             grip: image.grip,
         };
-        let mut damage = tondo::Damage::default();
-        damage.add(image.canvas.bounds());
-        icon.image.present(
-            conn,
-            self.shared_memory,
-            (xid, gc),
-            &image.canvas,
-            &damage,
-            (0, 0),
-        )?;
+        icon.image
+            .show(conn, self.shared_memory, (xid, gc), &image.canvas)?;
         Ok(icon)
     }
 

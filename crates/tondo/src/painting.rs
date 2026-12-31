@@ -69,7 +69,8 @@ pub struct Recorder {
 
 /// 画布里把记下的几步画上去的那一半：CPU 画布的像素，或者显卡上的纹理。
 pub trait Rasterizer {
-    /// 把 `steps` 画进 `regions`（互不重叠的几块；每一步只画在它自己的裁剪框里）。
+    /// 把 `steps` 画进 `regions`（互不重叠的几块；每一步只画在它自己的裁剪框里）。只准读写这几块：窗口的画布上，别处的
+    /// 边上还盖着外框。
     fn rasterize(&mut self, steps: &[Step], regions: &[Rect]);
 }
 

@@ -19,7 +19,7 @@ use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
 use super::frame::WindowFrame;
-use super::output::{Drawable, Framed, Output, Sent};
+use super::output::{Drawable, Output, Sent};
 use super::popups::Popups;
 use crate::motion::{self, Motion};
 use crate::parent::{modal_blockers, own_parent};
@@ -492,23 +492,6 @@ impl Client {
     /// 画一帧：先窗口、再每块弹出面。
     pub(crate) fn draw(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
         self.sync_rendering(index)?;
-        let top = &mut self.windows[index];
-        top.woken = false;
-        let started = Instant::now();
-        let mut damage = Damage::default();
-        let frame = FrameContext {
-            now: started,
-            previous_frame: top.previous_frame,
-        };
-        self.app
-            .paint(top.id, frame, top.output.canvas(), &mut damage);
-        self.watch_motion(index, started, &damage);
-        let top = &mut self.windows[index];
-        if std::mem::take(&mut top.exposed) {
-            damage.add(top.output.bounds());
-            top.frame.invalidate();
-        }
-        self.sync_popups(index)?;
         let style = self.app.frame_style();
         let top = &mut self.windows[index];
         let bounds = top.output.bounds();
@@ -516,11 +499,33 @@ impl Client {
             width: bounds.width as u32,
             height: bounds.height as u32,
         };
-        let regions = top.frame.refresh(&style, content, self.scale, &damage);
-        let framed = top
-            .frame
-            .decorated()
-            .map(|decorated| Framed { decorated, regions });
+        if top.frame.refresh(&style, content, self.scale) {
+            top.output.change_frame();
+        }
+        let decorated = top.frame.decorated();
+        top.output
+            .begin(&self.conn, self.shared_memory, decorated.as_ref())?;
+        if std::mem::take(&mut top.exposed) {
+            top.output.expose();
+        }
+        top.woken = false;
+        let started = Instant::now();
+        let frame = FrameContext {
+            now: started,
+            previous_frame: top.previous_frame,
+        };
+        let damage = top.output.paint(decorated.as_ref(), |target| {
+            let mut damage = Damage::default();
+            self.app.paint(top.id, frame, target, &mut damage);
+            damage
+        });
+        self.watch_motion(index, started, &damage);
+        self.sync_popups(index)?;
+        let top = &mut self.windows[index];
+        // 这一帧画的时候换了配色（换主题时的渐变）：外框是照画之前的画的，再来一帧跟上。
+        if self.app.frame_style() != style {
+            top.woken = true;
+        }
         // 外面留了一圈时窗口上有透明的阴影和圆角，不管应用的窗口底是什么都要按透明度混。
         let drawable = Drawable {
             xid: top.xid,
@@ -529,9 +534,10 @@ impl Client {
             origin: (0, 0),
             translucent: top.frame.margin > 0 || top.backdrop() != Backdrop::Opaque,
         };
-        let sent =
-            top.output
-                .present(&self.conn, self.shared_memory, &drawable, &damage, framed)?;
+        let decorated = top.frame.decorated();
+        let sent = top
+            .output
+            .present(&self.conn, &drawable, &damage, decorated)?;
         let xid = drawable.xid;
         let window = self.sent(index, sent).then_some(xid);
         let popup = self.present_popups(index)?;

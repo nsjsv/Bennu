@@ -1,11 +1,11 @@
-//! 窗口、弹出面的画布和把它交给 X 服务器的：CPU 画的经共享内存交（[`Image`]），显卡画的经显卡的面交
+//! 窗口、弹出面的画布和把它交给 X 服务器的：CPU 直接画在共享内存上（[`Image`]），显卡画的经显卡的面交
 //! （[`GpuSurface`]）。换画法时整个换掉，新画布整面画（[`tondo::PaintTarget::fresh`]）。
 
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use tondo::{Canvas, Damage, PaintTarget, Rect};
+use tondo::{Damage, Decorated, PaintTarget, Rect};
 use tondo_gpu::wgpu::rwh::{RawDisplayHandle, RawWindowHandle, XcbDisplayHandle, XcbWindowHandle};
 use tondo_gpu::{GpuCanvas, GpuContext, GpuError, GpuSurface, Placement, PresentError};
 use x11rb::errors::ReplyOrIdError;
@@ -13,12 +13,11 @@ use x11rb::protocol::xproto::{Gcontext, Window as XWindow};
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::present::Image;
-use crate::decoration::Decorated;
 
 // 一个窗口（弹出面）一个，两种差几百字节无所谓。
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Output {
-    Image { canvas: Canvas, image: Image },
+    Image(Image),
     Gpu(GpuOutput),
 }
 
@@ -26,7 +25,7 @@ pub(crate) struct GpuOutput {
     context: Arc<GpuContext>,
     canvas: GpuCanvas,
     surface: GpuSurface,
-    /// 画布没变也要再交一次（上次没交出去）。
+    /// 画布没变也要再交一次（外框换了、服务器丢了画面、上次没交出去）。
     stale: bool,
 }
 
@@ -38,12 +37,6 @@ pub(crate) struct Drawable {
     pub(crate) origin: (i32, i32),
     /// 窗口里有透明的地方（菜单的阴影、半透明的窗口底），要混合器按透明度混。
     pub(crate) translucent: bool,
-}
-
-/// 带外框交：外框和这一帧要重交的区域（窗口坐标）。
-pub(crate) struct Framed<'a> {
-    pub(crate) decorated: Decorated<'a>,
-    pub(crate) regions: Vec<Rect>,
 }
 
 /// 交了以后的样子。
@@ -60,10 +53,7 @@ pub(crate) enum Sent {
 
 impl Output {
     pub(crate) fn image(depth: u8) -> Self {
-        Self::Image {
-            canvas: Canvas::new(1, 1),
-            image: Image::new(depth),
-        }
+        Self::Image(Image::new(depth))
     }
 
     /// 用显卡 `context` 画、交到 X 窗口 `xid` 上的。窗口收掉前先收它（[`Self::destroy`]）。
@@ -91,7 +81,7 @@ impl Output {
     /// 用的是不是这块显卡（`None` 是 CPU）。
     pub(crate) fn uses(&self, wanted: Option<&Arc<GpuContext>>) -> bool {
         match (self, wanted) {
-            (Self::Image { .. }, None) => true,
+            (Self::Image(_), None) => true,
             (Self::Gpu(gpu), Some(wanted)) => Arc::ptr_eq(&gpu.context, wanted),
             _ => false,
         }
@@ -100,49 +90,78 @@ impl Output {
     /// 用哪块显卡画的（CPU 画的没有）：弹出面跟着窗口用同一种。
     pub(crate) fn context(&self) -> Option<&Arc<GpuContext>> {
         match self {
-            Self::Image { .. } => None,
+            Self::Image(_) => None,
             Self::Gpu(gpu) => Some(&gpu.context),
         }
     }
 
-    pub(crate) fn canvas(&mut self) -> &mut dyn PaintTarget {
+    /// 要画一帧了，画布这一帧放在 `decorated` 这个外框里（没有就铺满）。
+    pub(crate) fn begin(
+        &mut self,
+        conn: &XCBConnection,
+        shared: bool,
+        decorated: Option<&Decorated>,
+    ) -> Result<(), ReplyOrIdError> {
         match self {
-            Self::Image { canvas, .. } => canvas,
-            Self::Gpu(gpu) => &mut gpu.canvas,
+            Self::Image(image) => image.begin(conn, shared, decorated),
+            Self::Gpu(_) => Ok(()),
+        }
+    }
+
+    /// 画 [`Self::begin`] 开始的那一帧：`paint` 画内容、报告变了哪几块，原样返回。
+    pub(crate) fn paint(
+        &mut self,
+        decorated: Option<&Decorated>,
+        paint: impl FnOnce(&mut dyn PaintTarget) -> Damage,
+    ) -> Damage {
+        match self {
+            Self::Image(image) => image.paint(decorated, paint),
+            Self::Gpu(gpu) => paint(&mut gpu.canvas),
+        }
+    }
+
+    /// 外框换了：画布没变也要重新盖、整面交。
+    pub(crate) fn change_frame(&mut self) {
+        match self {
+            Self::Image(image) => image.change_frame(),
+            Self::Gpu(gpu) => gpu.stale = true,
+        }
+    }
+
+    /// 服务器丢了窗口上的画面：画布没变也要整面重交。
+    pub(crate) fn expose(&mut self) {
+        match self {
+            Self::Image(image) => image.expose(),
+            Self::Gpu(gpu) => gpu.stale = true,
         }
     }
 
     pub(crate) fn bounds(&self) -> Rect {
         match self {
-            Self::Image { canvas, .. } => canvas.bounds(),
+            Self::Image(image) => image.bounds(),
             Self::Gpu(gpu) => gpu.canvas.bounds(),
         }
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         match self {
-            Self::Image { canvas, .. } => canvas.resize(width, height),
+            Self::Image(image) => image.resize(width, height),
             Self::Gpu(gpu) => gpu.canvas.resize(width, height),
         }
     }
 
-    /// 把画布上变了的（`damage`）交到 `drawable` 上；带外框的（`framed`）放进外框里交。显卡那种每次整面交，
-    /// 什么都没变时不交。
+    /// 画好的交到 `drawable` 上，有外框的放进 `decorated` 里。显卡那种每次整面交，内容没变（`damage`）、别的也没变时不交。
     pub(crate) fn present(
         &mut self,
         conn: &XCBConnection,
-        shared: bool,
         drawable: &Drawable,
         damage: &Damage,
-        framed: Option<Framed>,
+        decorated: Option<Decorated>,
     ) -> Result<Sent, ReplyOrIdError> {
         match self {
-            Self::Image { canvas, image } => {
+            Self::Image(image) => {
                 let target = (drawable.xid, drawable.gc);
-                let waits = match &framed {
-                    Some(framed) => image.present_framed(conn, shared, target, canvas, framed)?,
-                    None => image.present(conn, shared, target, canvas, damage, drawable.origin)?,
-                };
+                let waits = image.present(conn, target, drawable.origin)?;
                 Ok(if waits { Sent::Waiting } else { Sent::Done })
             }
             Self::Gpu(gpu) => {
@@ -152,14 +171,11 @@ impl Output {
                     stale,
                     ..
                 } = gpu;
-                let frame_changed = framed
-                    .as_ref()
-                    .is_some_and(|framed| !framed.regions.is_empty());
-                if damage.is_empty() && !frame_changed && !*stale {
+                if damage.is_empty() && !*stale {
                     return Ok(Sent::Done);
                 }
-                let placement = match &framed {
-                    Some(Framed { decorated, .. }) => Placement::Framed {
+                let placement = match &decorated {
+                    Some(decorated) => Placement::Framed {
                         frame: decorated.frame,
                         border: decorated.border,
                         shadow: decorated.shadow,
@@ -189,7 +205,7 @@ impl Output {
 
     /// 窗口收掉时：共享的那块还给服务器，显卡的面收掉（要在 X 窗口销毁之前）。
     pub(crate) fn destroy(self, conn: &XCBConnection) {
-        if let Self::Image { image, .. } = self {
+        if let Self::Image(image) = self {
             image.destroy(conn);
         }
     }

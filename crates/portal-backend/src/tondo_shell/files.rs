@@ -7,10 +7,12 @@ use std::num::NonZeroUsize;
 use bennu_localization::tr;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
+use tondo::Image;
 use tondo_ui::{
     awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text, Align,
     Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, TextSize,
@@ -296,8 +298,12 @@ fn cell(
             let part = |part, content| entry_part((), entry.path(), part, content);
             let tone = name_tone(session, row_index);
             let name = super::editing::entry_name(shell, portal, session, entry, tone, quiet);
+            let thumbnail = entry_thumbnail(shell, session, entry);
             let mut parts = vec![
-                part(EntryPart::Icon, entry_icon(shell, session, entry, ROW_ICON)),
+                part(
+                    EntryPart::Icon,
+                    entry_icon(shell, entry, thumbnail, ROW_ICON),
+                ),
                 part(EntryPart::Name, name),
             ];
             let dots = shell.pictures.tag_dots(entry, shell.dark());
@@ -378,17 +384,15 @@ fn grid_icon(
     entry: &DirectoryEntry,
 ) -> Element<PortalShell> {
     let part = |part, content| entry_part((), entry.path(), part, content);
-    let icon = entry_icon(shell, session, entry, GRID_ICON);
+    let thumbnail = entry_thumbnail(shell, session, entry);
+    let icon = entry_icon(shell, entry, thumbnail.clone(), GRID_ICON);
     let icon = part(EntryPart::Icon, icon);
     let Some(dots) = shell.pictures.tag_dots(entry, shell.dark()) else {
         return icon;
     };
-    let dots = container(part(EntryPart::TagDots, dots))
-        .align_x(Align::End)
-        .align_y(Align::Start)
-        .width(GRID_ICON)
-        .height(GRID_ICON);
-    tondo_ui::layers(vec![icon, dots.into()]).into()
+    let dots = part(EntryPart::TagDots, dots);
+    let dots = on_upper_corner(dots, Align::End, thumbnail.as_ref(), GRID_ICON);
+    tondo_ui::layers(vec![icon, dots]).into()
 }
 
 /// 列表或大图生成了哪几项：会话照它排缩略图、读扩展属性。
@@ -405,19 +409,26 @@ fn shown(
     }
 }
 
-/// 条目的图标：做好了缩略图（图片、视频、设了封面的文件夹）就画缩略图，坏链接画警告，其余按设置里的文件图标风格。
-pub(super) fn entry_icon(
+/// 做好了的缩略图：图片、视频、设了封面的文件夹有。
+pub(super) fn entry_thumbnail(
     shell: &PortalShell,
     session: &PickerSession,
     entry: &DirectoryEntry,
+) -> Option<Image> {
+    let (ready, smaller) = session.entry_thumbnail(entry)?;
+    shell.thumbnail(&ready.image_handle()).or_else(|| {
+        let mut thumbnails = shell.thumbnails.borrow_mut();
+        thumbnails.at_hand(&smaller?.image_handle())
+    })
+}
+
+/// 条目的图标：有缩略图就画缩略图，坏链接画警告，其余按设置里的文件图标风格。
+pub(super) fn entry_icon(
+    shell: &PortalShell,
+    entry: &DirectoryEntry,
+    thumbnail: Option<Image>,
     side: f32,
 ) -> Element<PortalShell> {
-    let thumbnail = session.entry_thumbnail(entry).and_then(|(ready, smaller)| {
-        shell.thumbnail(&ready.image_handle()).or_else(|| {
-            let mut thumbnails = shell.thumbnails.borrow_mut();
-            thumbnails.at_hand(&smaller?.image_handle())
-        })
-    });
     if thumbnail.is_none() && entry.is_broken_symlink() {
         return icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
             .size(side)

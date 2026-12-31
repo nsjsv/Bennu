@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use bennu_preview::entry_icons::named_entry_icon;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_looks::MARK_GAP;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use file_operations::IncomingMember;
-use tondo::{DragOrigin, KeyInput, TransferKinds};
+use tondo::{DragOrigin, Image, KeyInput, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
     list, menu_item, progress_ring, row, see_through, space, swap, tag_strip, text, unfold, Align,
@@ -575,7 +576,8 @@ fn entry_cell(
     let selected = browser.pane_tab(pane).selected_paths.contains(entry.path());
     match kind {
         ListColumnKind::Name => {
-            let icon = entry_icon(shell, entry, icon_side, LIST_THUMBNAIL_EDGE);
+            let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
+            let icon = entry_icon(shell, entry, thumbnail, icon_side);
             let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
             let icon = with_transfer(icon, browser.transfer_ring(entry.path()), icon_side);
             let tone = match selected {
@@ -593,8 +595,9 @@ fn entry_cell(
                 space(NAME_GAP, 0).into(),
                 part(EntryPart::Name, name),
             ];
-            let mark = entry_marks::git_mark(shell, entry, TextSize::Body);
-            parts.extend(mark.map(|mark| part(EntryPart::GitMark, mark)));
+            if let Some(mark) = entry_marks::git_mark(shell, entry, TextSize::Body) {
+                parts.extend([space(MARK_GAP, 0).into(), part(EntryPart::GitMark, mark)]);
+            }
             if let Some(dots) = tag_dots(shell, entry) {
                 parts.extend([space(NAME_GAP, 0).into(), part(EntryPart::TagDots, dots)]);
             }
@@ -768,17 +771,17 @@ pub(super) fn renamable(
     name.editing(input, problem).into()
 }
 
-/// 条目画的样子，和文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
+/// 条目画的样子，和文件选择窗口是同一套（`bennu_tondo::entry_looks`）。
 pub(super) fn entry_icon(
     shell: &MainShell,
     entry: &DirectoryEntry,
+    thumbnail: Option<Image>,
     side: f32,
-    edge: u32,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
     shell.pictures.entry_picture(
         entry,
-        shell.entry_thumbnail(entry, edge),
+        thumbnail,
         browser.user_config().file_icon_style,
         browser.is_dark(),
         side,

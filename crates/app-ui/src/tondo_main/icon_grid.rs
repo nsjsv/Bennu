@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::rc::Rc;
 
+use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::DirectoryEntry;
 use tondo_ui::{
@@ -95,19 +96,13 @@ fn grid_cell(
     let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = renamable(shell, entry, Align::Center, label(entry.name(), tone));
     let name = part(EntryPart::Name, name);
-    let icon = entry_icon(shell, entry, icon_side, thumbnail_edge);
+    let thumbnail = shell.entry_thumbnail(entry, thumbnail_edge);
+    let icon = entry_icon(shell, entry, thumbnail.clone(), icon_side);
     let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
     let transfer = shell.browser.transfer_ring(entry.path());
     let icon = part(EntryPart::Icon, with_transfer(icon, transfer, icon_side));
     // 名字居中、折好几行，旁边没地方放标记：都叠在图标的角上，标签圆点右上，git 字母左上（左下是剪切、复制的角标）。
-    let corner = |side, mark| -> Element<MainShell> {
-        container(mark)
-            .align_x(side)
-            .align_y(Align::Start)
-            .width(icon_side)
-            .height(icon_side)
-            .into()
-    };
+    let corner = |across, mark| on_upper_corner(mark, across, thumbnail.as_ref(), icon_side);
     let dots =
         tag_dots(shell, entry).map(|dots| corner(Align::End, part(EntryPart::TagDots, dots)));
     let mark = entry_marks::git_mark(shell, entry, TextSize::Body)

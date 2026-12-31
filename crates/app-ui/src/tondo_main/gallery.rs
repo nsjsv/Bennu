@@ -69,7 +69,8 @@ pub(super) fn film(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell
 }
 
 fn film_cell(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Element<MainShell> {
-    let icon = entry_icon(shell, entry, FILM_ICON, LIST_THUMBNAIL_EDGE);
+    let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
+    let icon = entry_icon(shell, entry, thumbnail, FILM_ICON);
     let icon = entry_marks::with_pending_badge(shell, icon, entry, FILM_ICON);
     let transfer = shell.browser.transfer_ring(entry.path());
     let icon = with_transfer(icon, transfer, FILM_ICON);
@@ -151,7 +152,7 @@ fn still(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Elem
             entry_picture(pane, entry.path(), picture)
         }
         None => {
-            let icon = entry_icon(shell, entry, LARGE_ICON, PREVIEW_THUMBNAIL_MAX_EDGE);
+            let icon = entry_icon(shell, entry, None, LARGE_ICON);
             let icon = entry_picture(pane, entry.path(), icon);
             centered(entry_marks::faded_entry(shell, entry, icon))
         }

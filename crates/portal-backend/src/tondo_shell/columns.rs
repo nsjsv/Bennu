@@ -4,6 +4,7 @@
 
 use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_looks::MARK_GAP;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::FileKind;
@@ -12,7 +13,7 @@ use tondo_ui::{
     Edges, Element, Selection, Tone,
 };
 
-use super::files::{entry_icon, WAITING_DELAY};
+use super::files::{entry_icon, entry_thumbnail, WAITING_DELAY};
 use super::PortalShell;
 use crate::picker_session::VISIBLE_LANE_COUNT;
 use crate::picker_session::{DirectoryListing, PickerSession, SessionMessage};
@@ -178,13 +179,15 @@ fn lane_row(
     };
     let part = |part, content| entry_part((), entry.path(), part, content);
     let name = super::editing::entry_name(shell, portal, session, entry, tone, Tone::Muted);
+    let thumbnail = entry_thumbnail(shell, session, entry);
     let mut parts = vec![
-        part(EntryPart::Icon, entry_icon(shell, session, entry, ICON)),
+        part(EntryPart::Icon, entry_icon(shell, entry, thumbnail, ICON)),
         space(NAME_GAP, 0).into(),
         container(part(EntryPart::Name, name)).width(fill()).into(),
     ];
-    let dots = shell.pictures.tag_dots(entry, shell.dark());
-    parts.extend(dots.map(|dots| part(EntryPart::TagDots, dots)));
+    if let Some(dots) = shell.pictures.tag_dots(entry, shell.dark()) {
+        parts.extend([space(MARK_GAP, 0).into(), part(EntryPart::TagDots, dots)]);
+    }
     if entry.followed_kind() == FileKind::Directory {
         let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
             .size(CHEVRON)

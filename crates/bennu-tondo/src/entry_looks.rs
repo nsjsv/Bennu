@@ -14,8 +14,8 @@ use bennu_theme::icons::IconSymbol;
 use file_core::{ChosenIcon, DirectoryEntry, FolderStyle, TagColor};
 use tondo::{Color, Image};
 use tondo_ui::{
-    container, icon, image, layers, row, space, swap, text, Align, Corner, Edges, Element, Icon,
-    TextSize, Tone,
+    column, container, icon, image, layers, row, space, swap, text, unfold, Align, Corner, Edges,
+    Element, Icon, TextSize, Tone,
 };
 
 use crate::pictures::{parse_file_icon, Pictures};
@@ -24,6 +24,8 @@ use crate::system_icons::{SystemIconShown, PATIENCE};
 /// 标签圆点多大、隔多远。
 const TAG_DOT: f32 = 8.0;
 const TAG_DOT_GAP: f32 = 3.0;
+/// 一行里名字和它后面的标记（git 字母、标签圆点）之间：git 字母自己那一格左右还各空一点。
+pub const MARK_GAP: f32 = 6.0;
 /// 角标里的图标占角标多大。
 const BADGE_ICON_RATIO: f32 = 0.66;
 /// 圆点：一个白的圆，画的时候整个染成标签色。
@@ -59,6 +61,25 @@ pub fn tag_color(color: TagColor, dark: bool) -> Color {
         f32::from(rgb as u8) / 255.0,
         1.0,
     )
+}
+
+/// 大图里叠在图标上沿的一块（标签圆点、git 字母），`across` 说靠左角还是右角。横的图在 `side` 见方的格子里上下空着，让到图的
+/// 上沿，不飘在图上面；缩略图刚做好时滑下来。竖的图左右空着的不让：图窄，两个角上的会撞在一起。
+pub fn on_upper_corner<A: 'static>(
+    mark: Element<A>,
+    across: Align,
+    thumbnail: Option<&Image>,
+    side: f32,
+) -> Element<A> {
+    let above = thumbnail
+        .filter(|picture| picture.width() > picture.height())
+        .map(|picture| side * (1.0 - picture.height() as f32 / picture.width() as f32) / 2.0);
+    let above = unfold(above.map(|above| space(0, above).into()));
+    container(column![above, mark].align(across))
+        .align_x(across)
+        .width(side)
+        .height(side)
+        .into()
 }
 
 impl Pictures {
@@ -361,6 +382,60 @@ mod tests {
         ] {
             assert!(pictures.motive_svg(motive).is_some(), "{motive:?}");
         }
+    }
+
+    struct Marked(Option<Image>, Option<tondo_ui::Handle<Marked>>);
+
+    const SIDE: f32 = 60.0;
+
+    impl tondo_ui::App for Marked {
+        fn view(&self, _window: tondo_ui::WindowId) -> Element<Self> {
+            on_upper_corner(text("M").into(), Align::End, self.0.as_ref(), SIDE)
+        }
+
+        fn started(&mut self, handle: tondo_ui::Handle<Self>) {
+            self.1 = Some(handle);
+        }
+    }
+
+    /// 横的图上下空着，标记让到图的上沿；竖的图、图标上还在格子的角上。缩略图刚做好时一路滑下来，不跳。
+    #[test]
+    fn marks_sit_on_the_upper_edge_of_a_wide_picture() {
+        use std::time::{Duration, Instant};
+        use tondo::Application;
+        let picture = |width: u32, height: u32| {
+            let pixels = vec![255; (width * height * 4) as usize];
+            Some(Image::from_rgba(width, height, pixels).unwrap())
+        };
+        let start = Instant::now();
+        let mut canvas = tondo::Canvas::new(100, 100);
+        let mut above = |runtime: &mut tondo_ui::Runtime<Marked>, frame: u64| {
+            let context = tondo::FrameContext {
+                now: start + Duration::from_millis(16 * frame),
+                previous_frame: Duration::ZERO,
+            };
+            let window = tondo_ui::MAIN_WINDOW;
+            runtime.paint(window, context, &mut canvas, &mut Default::default());
+            runtime.bounds_of::<tondo_ui::Text>(window)[0].y
+        };
+        for (shown, expected) in [
+            (None, 0),
+            (picture(20, 40), 0),
+            (picture(40, 20), SIDE as i32 / 4),
+        ] {
+            let mut runtime = tondo_ui::Runtime::new(Marked(shown, None));
+            assert_eq!(above(&mut runtime, 0), expected);
+        }
+
+        let mut runtime = tondo_ui::Runtime::new(Marked(None, None));
+        above(&mut runtime, 0);
+        let handle = runtime.app().1.clone().expect("开始跑了");
+        handle.update(move |app| app.0 = picture(40, 20));
+        runtime.woken();
+        let way: Vec<i32> = (1..60).map(|frame| above(&mut runtime, frame)).collect();
+        assert!(way.is_sorted(), "{way:?}");
+        assert!(way[0] < SIDE as i32 / 8, "{way:?}");
+        assert_eq!(way.last(), Some(&(SIDE as i32 / 4)));
     }
 
     #[test]

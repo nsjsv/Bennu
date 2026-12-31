@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_looks::MARK_GAP;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use tondo_ui::{
     awaiting, container, fill, icon, list, row, see_through, space, strip, swap, text, Align, App,
@@ -316,7 +317,8 @@ fn column_row(
         false => Tone::Text,
     };
     let side = (ICON * density).round();
-    let picture = entry_icon(shell, entry, side, COLUMN_THUMBNAIL_EDGE);
+    let thumbnail = shell.entry_thumbnail(entry, COLUMN_THUMBNAIL_EDGE);
+    let picture = entry_icon(shell, entry, thumbnail, side);
     let picture = entry_marks::with_pending_badge(shell, picture, entry, side);
     let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = part(EntryPart::Name, sized_name(shell, entry, tone, size));
@@ -328,9 +330,12 @@ fn column_row(
         space(NAME_GAP, 0).into(),
         container(name).width(fill()).into(),
     ];
-    let mark = entry_marks::git_mark(shell, entry, size);
-    parts.extend(mark.map(|mark| part(EntryPart::GitMark, mark)));
-    parts.extend(tag_dots(shell, entry).map(|dots| part(EntryPart::TagDots, dots)));
+    if let Some(mark) = entry_marks::git_mark(shell, entry, size) {
+        parts.extend([space(MARK_GAP, 0).into(), part(EntryPart::GitMark, mark)]);
+    }
+    if let Some(dots) = tag_dots(shell, entry) {
+        parts.extend([space(MARK_GAP, 0).into(), part(EntryPart::TagDots, dots)]);
+    }
     if entry.expands_as_directory() {
         let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
             .size((CHEVRON * density).round())

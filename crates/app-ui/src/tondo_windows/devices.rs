@@ -268,7 +268,11 @@ fn device_tile(
         (None, true) if browser.sender_trust(&device) == SenderTrust::Verified => {
             Note::Hint(tr!("Verified"))
         }
-        (None, true) => Note::Hint(device.device_model.clone().unwrap_or_default()),
+        // 很多手机拿型号当名字：一样的不写两遍。
+        (None, true) => {
+            let model = device.device_model.clone();
+            Note::Hint(model.filter(|model| *model != name).unwrap_or_default())
+        }
         (None, false) => Note::Hint(tr!("Offline")),
     };
     Tile {
@@ -657,5 +661,18 @@ mod tests {
         assert_eq!(sent_fraction(120, 100), 1.0);
         // 发送端还没报进度：对方在决定要不要收，只画底环。
         assert_eq!(sent_fraction(0, 0), 0.0);
+    }
+
+    #[test]
+    fn a_device_named_after_its_model_does_not_say_it_twice() {
+        let (browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let below = |name: &str| {
+            let mut device = crate::app::transfer::tests::sample_device("phone");
+            device.device_model = Some("Pixel 9".to_owned());
+            let checked = Default::default();
+            device_tile(&browser, device, name.to_owned(), true, &checked, None).status
+        };
+        assert_eq!(below("Pixel 9"), Note::Hint(String::new()));
+        assert_eq!(below("书房"), Note::Hint("Pixel 9".to_owned()));
     }
 }

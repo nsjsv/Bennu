@@ -162,11 +162,13 @@ fn plan_from_probe(output: &str) -> Option<StillPlan> {
         ) else {
             continue;
         };
-        // 拼图的旋转（手机竖拍）只写成组里的显示矩阵，没有 rotation 这一项。
-        let quarter_turn = (0..8).any(|side| {
-            fields
-                .get(format!("{component}.side_data_list.side_data.{side}.displaymatrix").as_str())
-                .is_some_and(|matrix| display_matrix_turns_quarter(matrix))
+        // 拼图的旋转（手机竖拍）是一个显示矩阵：老的 ffprobe 写在拼图的参数里，新的（9.1）写在组自己下面。
+        let quarter_turn = [&component, &prefix].iter().any(|place| {
+            (0..8).any(|side| {
+                fields
+                    .get(format!("{place}.side_data_list.side_data.{side}.displaymatrix").as_str())
+                    .is_some_and(|matrix| display_matrix_turns_quarter(matrix))
+            })
         });
         let (width, height) = if quarter_turn {
             (height, width)
@@ -398,23 +400,32 @@ streams.stream.0.height=720
         );
     }
 
+    /// 新老 ffprobe 把拼图的显示矩阵写在不同的地方。
     #[test]
     fn a_rotated_grid_swaps_its_size() {
-        let output = r#"stream_groups.stream_group.0.type="Tile Grid"
+        for place in [
+            "stream_groups.stream_group.0.components.component.0",
+            "stream_groups.stream_group.0",
+        ] {
+            let output = format!(
+                r#"stream_groups.stream_group.0.type="Tile Grid"
 stream_groups.stream_group.0.components.component.0.width=4032
 stream_groups.stream_group.0.components.component.0.height=3024
-stream_groups.stream_group.0.components.component.0.side_data_list.side_data.1.side_data_type="Display Matrix"
-stream_groups.stream_group.0.components.component.0.side_data_list.side_data.1.displaymatrix="\n00000000:            0       65536           0\n00000001:       -65536           0           0\n00000002:            0           0  1073741824\n"
-"#;
-        assert_eq!(
-            plan_from_probe(output),
-            Some(StillPlan {
-                input: "0:g:0".to_owned(),
-                decoder_threads: TILE_DECODER_THREADS,
-                width: 3024,
-                height: 4032
-            })
-        );
+{place}.side_data_list.side_data.1.side_data_type="Display Matrix"
+{place}.side_data_list.side_data.1.displaymatrix="\n00000000:            0       65536           0\n00000001:       -65536           0           0\n00000002:            0           0  1073741824\n"
+"#
+            );
+            assert_eq!(
+                plan_from_probe(&output),
+                Some(StillPlan {
+                    input: "0:g:0".to_owned(),
+                    decoder_threads: TILE_DECODER_THREADS,
+                    width: 3024,
+                    height: 4032
+                }),
+                "{place}"
+            );
+        }
     }
 
     #[test]

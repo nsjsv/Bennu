@@ -15,6 +15,7 @@ use bennu_preview::text_view::{TextViewChange, TextViewSettings};
 use bennu_preview::tondo_panel::RENDERED_SWITCH_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::window_controls::window_controls;
 use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, Key, KeyInput};
@@ -25,8 +26,7 @@ use tondo_ui::{
 };
 
 use super::dialogs::{framed, hint};
-use super::preview_window::header_bar;
-use super::toolbar::window_controls_for;
+use super::preview_window::{header_bar, HEADER_GAP};
 use super::MainShell;
 use crate::commands::open_article_link;
 use crate::model::{BrowserLocation, Message};
@@ -213,7 +213,9 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
 /// 两头是窗口按钮，正中是文件名；有没存的时名字前面多一点，右边滑出「保存」。
 fn header(shell: &MainShell, article: &Article) -> Element<MainShell> {
     let window = article.window;
-    let left = window_controls_for(shell, WindowControlSide::Left, article.state);
+    let config = &shell.browser.user_config().window_controls;
+    let controls = |side| window_controls(config, side, article.state, HEADER_GAP);
+    let left = controls(WindowControlSide::Left).into_iter().collect();
     let dot = (article.unsaved()).then(|| text("•").tone(Tone::Accent).into());
     let title = tondo_ui::row![reveal(dot), text(article.name()).elide_middle()]
         .gap(4.0)
@@ -225,11 +227,7 @@ fn header(shell: &MainShell, article: &Article) -> Element<MainShell> {
         tooltip(save, tr!("Save (Ctrl+S)")).into()
     });
     let mut right = vec![reveal(save).into()];
-    right.extend(window_controls_for(
-        shell,
-        WindowControlSide::Right,
-        article.state,
-    ));
+    right.extend(controls(WindowControlSide::Right));
     header_bar(left, title, right)
 }
 

@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
+use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::window_controls::window_controls;
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, layers, menu_item, overflow_row,
-    row, see_through, space, stretch, suggestions, swap, text, text_input, tooltip, window_button,
-    Align, Corner, Edges, Element, IconButton, MenuItem, Stretch, TextSize, Tone, WindowButton,
-    Yields, BUTTON_ICON,
+    row, see_through, space, stretch, suggestions, swap, text, text_input, tooltip, Align, Corner,
+    Edges, Element, IconButton, MenuItem, Stretch, TextSize, Tone, Yields, BUTTON_ICON,
 };
 
 use super::address::address;
@@ -32,16 +32,17 @@ const MORE_SIDE: f32 = 36.0;
 /// 顶上各项之间空多少；底部条的挨得近一些。
 const TOP_GAP: f32 = 6.0;
 const BOTTOM_GAP: f32 = 4.0;
+/// 用户那几项和右边的窗口按钮之间、窗口按钮之间。
+const FIRST_ROW_GAP: f32 = 8.0;
 /// 分隔那条细线多高。
 const SEPARATOR_HEIGHT: f32 = 20.0;
 /// 地址栏最窄缩到多宽，再窄就开始收按钮。
 const ADDRESS_LEAST: f32 = 200.0;
 
-/// `room` 是最前面让出来的地方（侧栏藏起来时窗口按钮、设置压在那里），`end` 是排在用户那几项后面的窗口按钮。
+/// `room` 是最前面让出来的地方（侧栏藏起来时窗口按钮、设置压在那里）；放在右边的窗口按钮排在用户那几项后面。
 pub(super) fn toolbar(
     shell: &MainShell,
     room: Stretch<MainShell>,
-    end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
     let top = shell.browser.top_toolbar();
     let mut rows = top
@@ -50,11 +51,16 @@ pub(super) fn toolbar(
         .enumerate()
         .map(|(at, row_items)| strip(shell, ToolbarBar::Top, at, &top.slots, row_items));
     let mut first = vec![rows.next().unwrap_or_else(|| space(fill(), 0).into())];
-    first.extend(end);
+    first.extend(window_controls(
+        &shell.browser.user_config().window_controls,
+        WindowControlSide::Right,
+        shell.window_state,
+        FIRST_ROW_GAP,
+    ));
     let mut bars = vec![Element::from(row![
         room,
         row(first)
-            .gap(8.0)
+            .gap(FIRST_ROW_GAP)
             .align(Align::Center)
             .height(HEADER_HEIGHT),
     ])];
@@ -329,40 +335,6 @@ fn recent_searches(shell: &MainShell, field: Element<MainShell>) -> Element<Main
         shell.dispatch(Message::SearchHistoryCleared);
     })
     .into()
-}
-
-/// 用户放在 `side` 这边的窗口按钮（设置里能挪、能藏）。只照用户的设置放：平铺的合成器不报能最小化，放上的
-/// 按钮也不能因此没了（2026-12-21 用户：「最小化按钮不见了」）。
-pub(super) fn window_controls(
-    shell: &MainShell,
-    side: WindowControlSide,
-) -> Vec<Element<MainShell>> {
-    window_controls_for(shell, side, shell.window_state)
-}
-
-/// 某个窗口的窗口按钮：照这个窗口最新的状态（主窗口、预览窗口各有一份）。
-pub(super) fn window_controls_for(
-    shell: &MainShell,
-    side: WindowControlSide,
-    state: tondo_ui::WindowState,
-) -> Vec<Element<MainShell>> {
-    shell
-        .browser
-        .user_config()
-        .window_controls
-        .placements_on(side)
-        .filter(|placement| placement.visibility().is_visible())
-        .map(|placement| {
-            let kind = placement.kind();
-            let button = match kind {
-                WindowControlKind::Minimize => WindowButton::Minimize,
-                WindowControlKind::MaximizeRestore if state.maximized => WindowButton::Restore,
-                WindowControlKind::MaximizeRestore => WindowButton::Maximize,
-                WindowControlKind::Close => WindowButton::Close,
-            };
-            tooltip(window_button(button), kind.label()).into()
-        })
-        .collect()
 }
 
 /// 打开设置窗口。有没看过的新版本时角上一个小圆点，提示里说是哪一版。

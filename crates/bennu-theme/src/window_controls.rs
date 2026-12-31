@@ -269,6 +269,16 @@ impl WindowControlsConfig {
             .filter(move |placement| placement.side == side)
     }
 
+    /// 放在 `side` 这边、没藏起来的，按先后。
+    pub fn shown_on(
+        &self,
+        side: WindowControlSide,
+    ) -> impl Iterator<Item = WindowControlKind> + '_ {
+        self.placements_on(side)
+            .filter(|placement| placement.visibility.is_visible())
+            .map(WindowControlPlacement::kind)
+    }
+
     pub fn placement(&self, kind: WindowControlKind) -> WindowControlPlacement {
         self.placements
             .iter()

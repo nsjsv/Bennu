@@ -17,6 +17,7 @@ use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::window_controls::window_controls;
 use tondo::{Activation, KeyInput, Parent, Resize};
 use tondo_ui::{
     between, column, container, drag_window, fill, icon_button, reveal, text, tooltip, unfold,
@@ -24,12 +25,13 @@ use tondo_ui::{
 };
 
 use super::article_window::notice;
-use super::toolbar::window_controls_for;
 use super::MainShell;
 use crate::model::Message;
 
 /// 顶栏两头离窗口边多远。
 const HEADER_INSET: f32 = 10.0;
+/// 顶栏一头的几个按钮之间。
+pub(super) const HEADER_GAP: f32 = 4.0;
 
 /// 预览窗口这边记着的：最近一次要窗口改成多大、窗口管理器最新给的状态。
 #[derive(Default)]
@@ -169,7 +171,9 @@ fn header(shell: &MainShell) -> Element<MainShell> {
             }),
         if pinned { tr!("Unpin") } else { tr!("Pin") },
     );
-    let mut left = window_controls_for(shell, WindowControlSide::Left, state);
+    let config = &shell.browser.user_config().window_controls;
+    let controls = |side| window_controls(config, side, state, HEADER_GAP);
+    let mut left: Vec<_> = controls(WindowControlSide::Left).into_iter().collect();
     left.push(pin.into());
     let edit = shell.previewed_article_is_editable().then(|| {
         let edit = icon_button(shell.symbol(IconSymbol::Pencil))
@@ -177,7 +181,7 @@ fn header(shell: &MainShell) -> Element<MainShell> {
         tooltip(edit, tr!("Edit (Ctrl+E)")).into()
     });
     let mut right = vec![reveal(edit).into()];
-    right.extend(window_controls_for(shell, WindowControlSide::Right, state));
+    right.extend(controls(WindowControlSide::Right));
     header_bar(left, text(title(shell)).elide_middle(), right)
 }
 
@@ -188,9 +192,9 @@ pub(super) fn header_bar(
     right: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
     let bar = between(
-        tondo_ui::row(left).gap(4.0).align(Align::Center),
+        tondo_ui::row(left).gap(HEADER_GAP).align(Align::Center),
         name,
-        tondo_ui::row(right).gap(4.0).align(Align::Center),
+        tondo_ui::row(right).gap(HEADER_GAP).align(Align::Center),
     )
     .gap(HEADER_INSET);
     drag_window(

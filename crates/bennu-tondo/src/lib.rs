@@ -15,6 +15,7 @@ pub mod system_icons;
 pub mod theme;
 pub mod thumbnails;
 pub mod verification_icons;
+pub mod window_controls;
 
 pub use gpu_use::GpuUse;
 pub use pictures::Pictures;

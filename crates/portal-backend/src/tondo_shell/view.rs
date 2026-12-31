@@ -3,6 +3,7 @@
 
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::{beside_rail, rail_margin};
+use bennu_tondo::window_controls::window_controls;
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
@@ -10,7 +11,8 @@ use tondo_ui::{
     Corner, Edges, Element, TextSize, Tone, WindowId,
 };
 
-use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
+use super::preview::HEADER_GAP;
+use super::toolbar::{toolbar, HEADER_HEIGHT};
 use super::{files, footer, sidebar, PortalShell};
 use crate::picker_session::{PickerSession, SessionMessage};
 
@@ -64,7 +66,9 @@ fn rail_content(
     session: &PickerSession,
     state: tondo_ui::WindowState,
 ) -> Element<PortalShell> {
-    let mut header = window_controls(shell, WindowControlSide::Left, state);
+    let config = &shell.daemon.look.window_controls;
+    let controls = window_controls(config, WindowControlSide::Left, state, HEADER_GAP);
+    let mut header: Vec<_> = controls.into_iter().collect();
     header.push(
         text(session.window_title())
             .size(TextSize::Body)
@@ -87,7 +91,7 @@ fn rail_content(
     column![
         drag_window(
             row(header)
-                .gap(4.0)
+                .gap(HEADER_GAP)
                 .align(Align::Center)
                 .padding(Edges {
                     left: RAIL_INSET + 2.0,

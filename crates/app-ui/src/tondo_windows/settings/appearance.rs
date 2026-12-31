@@ -72,13 +72,7 @@ struct TitleBar {
 
 impl TitleBar {
     fn of(config: &WindowControlsConfig) -> Self {
-        let shown = |side| {
-            config
-                .placements_on(side)
-                .filter(|placement| placement.visibility().is_visible())
-                .map(|placement| placement.kind())
-                .collect()
-        };
+        let shown = |side| config.shown_on(side).collect();
         let visible = |kind| config.placement(kind).visibility().is_visible();
         Self {
             left: shown(WindowControlSide::Left),

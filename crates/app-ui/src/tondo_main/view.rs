@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
+use bennu_tondo::window_controls::{window_controls, APART};
 use tondo_ui::{
     column, come_and_go, container, drag_window, fill, gestures, landing_area, layers, scroll,
     space, split, stretch, swap, toast, unfold, Align, Axis, Edges, Element, Stretch, Wheel,
@@ -13,7 +14,7 @@ use tondo_ui::{
 use super::search_bar::search_bar;
 use super::tag_bar::tag_bar;
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN, INDICATOR_ROOM};
-use super::toolbar::{self, settings_button, window_controls};
+use super::toolbar::{self, settings_button};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
 use super::{
@@ -90,12 +91,15 @@ fn body(shell: &MainShell) -> Element<MainShell> {
 /// 侧栏顶上和工具栏一样高的一条：左边的窗口按钮、书架、设置，和它最窄能到多宽（逻辑像素）。侧栏窄得放不下书架时（窗口
 /// 按钮也在左边）不画它。
 fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
-    let mut buttons = window_controls(shell, WindowControlSide::Left);
-    let left = match buttons.is_empty() {
-        true => RAIL_INSET,
-        false => RAIL_INSET + 2.0,
+    let config = &shell.browser.user_config().window_controls;
+    let (left, controls_width) = match config.shown_on(WindowControlSide::Left).count() {
+        0 => (RAIL_INSET, 0.0),
+        count => (
+            RAIL_INSET + 2.0,
+            count as f32 * (CONTROL_HEIGHT + HEADER_GAP) + APART,
+        ),
     };
-    let others = left + (buttons.len() + 1) as f32 * (CONTROL_HEIGHT + HEADER_GAP) + GEAR_INSET;
+    let others = left + controls_width + CONTROL_HEIGHT + HEADER_GAP + GEAR_INSET;
     let browser = &shell.browser;
     let room = match browser.sidebar_visible() {
         true => browser.sidebar_width_when_shown - others,
@@ -106,10 +110,17 @@ fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
         false => (space(0, 0).into(), 0.0),
     };
     let least = others + middle_width;
-    buttons.push(container(middle).width(fill()).into());
-    buttons.push(settings_button(shell));
+    let controls = window_controls(
+        config,
+        WindowControlSide::Left,
+        shell.window_state,
+        HEADER_GAP,
+    );
+    let mut items: Vec<Element<MainShell>> = controls.into_iter().collect();
+    items.push(container(middle).width(fill()).into());
+    items.push(settings_button(shell));
     let header = drag_window(
-        tondo_ui::row(buttons)
+        tondo_ui::row(items)
             .gap(HEADER_GAP)
             .align(Align::Center)
             .padding(Edges {
@@ -185,9 +196,8 @@ fn sheet(shell: &MainShell, room: Stretch<MainShell>) -> Element<MainShell> {
         false => task_indicator(shell),
     };
     let files = with_task_indicator(panes(shell), indicator, Align::Start);
-    let end = window_controls(shell, WindowControlSide::Right);
     let content = column![
-        toolbar::toolbar(shell, room, end),
+        toolbar::toolbar(shell, room),
         // 超级输入框、「标签…」浮窗从工具栏下面弹出来，那一条不占高。
         super_box::super_box(shell),
         tag_editor::tag_editor(shell),

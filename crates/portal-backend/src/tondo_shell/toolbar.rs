@@ -8,12 +8,13 @@ use std::path::Path;
 
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
+use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::window_controls::window_controls;
 use bennu_ui_types::window;
 use tondo_ui::{
     container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, squeeze,
-    suggestions, swap, text, text_input, tooltip, window_button, with_pointer, Align, Corner,
-    Edges, Element, PointerShape, Tone, WindowButton, WindowState,
+    suggestions, swap, text, text_input, tooltip, with_pointer, Align, Corner, Edges, Element,
+    PointerShape, Tone, WindowState,
 };
 
 use super::PortalShell;
@@ -23,6 +24,8 @@ use crate::picker_session::{
 use crate::task::PortalField;
 
 pub(super) const HEADER_HEIGHT: f32 = 54.0;
+/// 顶上各项之间空多少。
+const TOP_GAP: f32 = 6.0;
 const ADDRESS_HEIGHT: f32 = 32.0;
 const SEARCH_WIDTH: f32 = 180.0;
 /// 搜着的时候搜索框宽一点，看得见打了什么。
@@ -75,10 +78,15 @@ pub(super) fn toolbar(
             .on_press(send(SessionMessage::ViewModeSelected { mode }));
         items.push(tooltip(chosen, name).into());
     }
-    items.extend(window_controls(shell, WindowControlSide::Right, state));
+    items.extend(window_controls(
+        &shell.daemon.look.window_controls,
+        WindowControlSide::Right,
+        state,
+        TOP_GAP,
+    ));
     drag_window(
         row(items)
-            .gap(6.0)
+            .gap(TOP_GAP)
             .align(Align::Center)
             .padding(Edges {
                 left: INSET,
@@ -275,29 +283,4 @@ fn search(
         field = field.select_on_focus(range);
     }
     field.into()
-}
-
-/// 用户放在 `side` 这边的窗口按钮（主程序设置里能挪、能藏）。
-pub(super) fn window_controls(
-    shell: &PortalShell,
-    side: WindowControlSide,
-    state: WindowState,
-) -> Vec<Element<PortalShell>> {
-    shell
-        .daemon
-        .look
-        .window_controls
-        .placements_on(side)
-        .filter(|placement| placement.visibility().is_visible())
-        .map(|placement| {
-            let kind = placement.kind();
-            let button = match kind {
-                WindowControlKind::Minimize => WindowButton::Minimize,
-                WindowControlKind::MaximizeRestore if state.maximized => WindowButton::Restore,
-                WindowControlKind::MaximizeRestore => WindowButton::Maximize,
-                WindowControlKind::Close => WindowButton::Close,
-            };
-            tooltip(window_button(button), kind.label()).into()
-        })
-        .collect()
 }

@@ -1,8 +1,10 @@
 use std::time::{Duration, Instant};
 
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowControlKind};
 use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size};
 use tondo_ui::{IconButton, Runtime, TextInput, MAIN_WINDOW};
+
+use bennu_tondo::window_controls::APART;
 
 use super::*;
 use crate::model::BrowserViewMode;
@@ -123,4 +125,60 @@ fn the_dot_for_a_new_release_belongs_to_the_settings_button() {
     // 指针挪开，角上只剩侧栏的底。
     window.send(InputEvent::PointerMoved { x: 700.0, y: 500.0 });
     assert_ne!(color(&window), shown);
+}
+
+/// 窗口按钮自成一组：放在哪边，和旁边的按钮都比它们互相离得远。
+#[test]
+fn the_window_buttons_stand_apart_from_the_buttons_beside_them() {
+    let gaps = |config| {
+        let mut window = Window::of(shell_with(config), BrowserViewMode::List, Vec::new());
+        let buttons = window
+            .runtime
+            .bounds_of::<IconButton<MainShell>>(MAIN_WINDOW);
+        let named = |window: &mut Window, name: &str| {
+            let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+            let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+            let node = nodes.find(|node| node.label() == Some(name)).expect(name);
+            node.bounds().expect("排过").x0.round() as i32
+        };
+        let minimize = named(&mut window, "Minimize");
+        let close = named(&mut window, "Close");
+        let row = buttons
+            .iter()
+            .find(|button| button.x == minimize)
+            .unwrap()
+            .y;
+        let mut spots: Vec<_> = buttons
+            .into_iter()
+            .filter(|button| button.y == row)
+            .collect();
+        spots.sort_by_key(|button| button.x);
+        let gap = |left: usize| spots[left + 1].x - spots[left].right();
+        let first = spots
+            .iter()
+            .position(|button| button.x == minimize)
+            .unwrap();
+        let last = spots.iter().position(|button| button.x == close).unwrap();
+        let outside = match first {
+            0 => gap(last),
+            first => gap(first - 1),
+        };
+        (gap(first), outside)
+    };
+    let mut on_the_left = crate::config::default_user_config();
+    for kind in [
+        WindowControlKind::Minimize,
+        WindowControlKind::MaximizeRestore,
+        WindowControlKind::Close,
+    ] {
+        let controls = &mut on_the_left.window_controls;
+        controls.place(kind, WindowControlSide::Left, None);
+    }
+    for config in [crate::config::default_user_config(), on_the_left] {
+        let (inside, outside) = gaps(config);
+        assert!(
+            outside >= inside + APART as i32,
+            "里面 {inside}，外面 {outside}"
+        );
+    }
 }

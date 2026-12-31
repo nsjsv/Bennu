@@ -177,7 +177,7 @@ impl<S: 'static> Widget<S> for KeyCapture<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         let words = self.words();
         let scale = cx.scale();
         let restyled = self.line.as_ref().is_some_and(|shaped| shaped.size != size);

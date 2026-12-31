@@ -64,7 +64,7 @@ impl<S: 'static> Widget<S> for TagStrip {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().text.caption);
+        let size = cx.px(cx.theme().text.caption);
         if self.shaped.as_ref().is_none_or(|(at, _)| *at != size) {
             let names = self.tags.iter();
             let lines = names.map(|(name, _)| cx.text().line(name, size, FontWeight::Regular));

@@ -302,7 +302,7 @@ pub struct SystemSettings {
     pub high_contrast: bool,
     /// 少动画：框架的弹簧直接到位，应用自己的动效也该省掉。
     pub reduced_motion: bool,
-    /// 字放大多少倍（「大字体」「字体缩放」）：框架排字时乘上。
+    /// 字放大多少倍（「大字体」「字体缩放」）：框架把整个界面跟着放大。
     pub text_scale: f32,
     /// 两下隔多久以内算连着点（双击、三击）。
     pub double_click: Duration,

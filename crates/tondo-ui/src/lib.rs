@@ -408,7 +408,8 @@ pub trait App: Sized + 'static {
     /// 之前到。框架接着重新描述。
     fn resized(&mut self, _window: WindowId, _size: (u32, u32)) {}
 
-    /// 窗口 `window` 在哪块屏幕上（平台说了才调：刚放上去、挪了屏幕、屏幕变了）。按屏幕定大小的存下来。
+    /// 窗口 `window` 在哪块屏幕上（刚放上去、挪了屏幕、屏幕变了、整体放大变了）。缩放里含整体放大：物理像素除以它，和
+    /// [`App::resized`] 是同一种单位。按屏幕定大小的存下来。
     fn screen(&mut self, _window: WindowId, _screen: tondo::Screen) {}
 
     /// 窗口管理器改了窗口 `window` 的状态（最大化、全屏、是不是现在用着的、能做什么）。自己画标题栏的

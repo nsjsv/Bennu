@@ -232,7 +232,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         let width = constraints
             .fit(self.frame, Extent::new(constraints.max.width, 0.0), scale)
             .width;
-        let size = cx.font_px(cx.theme().text.of(self.size));
+        let size = cx.px(cx.theme().text.of(self.size));
         let stale = self
             .shaped
             .as_ref()

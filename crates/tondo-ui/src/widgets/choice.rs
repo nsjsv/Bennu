@@ -481,7 +481,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
             Kind::Chip { .. } => FontWeight::Medium,
             _ => FontWeight::Regular,
         };
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()

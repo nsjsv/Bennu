@@ -168,7 +168,7 @@ impl<S: 'static> Tree<S> {
                 // 卡片只画了按住的那一个：拖的是好几个，右上角标出来，落在四周留给影子的那圈里。
                 let line = shared.text.line(
                     &count.to_string(),
-                    shared.theme.text.caption * scale * shared.text_scale,
+                    shared.theme.text.caption * scale,
                     FontWeight::Medium,
                 );
                 let height = (COUNT_HEIGHT * scale).round() as i32;

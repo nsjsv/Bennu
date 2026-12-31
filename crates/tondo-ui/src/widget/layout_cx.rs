@@ -48,11 +48,6 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         self.shared.incoming_drag
     }
 
-    /// 字号（逻辑像素）换成排字用的物理像素：再乘上系统的字体缩放。
-    pub fn font_px(&self, logical: f32) -> f32 {
-        logical * self.shared.scale * self.shared.text_scale
-    }
-
     /// 要排的子控件（不含浮层：浮层框架自己排）。
     pub fn children(&self) -> Vec<NodeId> {
         self.tree

@@ -114,7 +114,7 @@ impl<S: 'static> Widget<S> for Button<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         if self
             .shaped
             .as_ref()

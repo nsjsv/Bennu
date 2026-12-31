@@ -189,7 +189,7 @@ impl<S: 'static> Widget<S> for Toast<S> {
         if self.hidden() {
             return Extent::ZERO;
         }
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         let (padding, gap) = (cx.px(2.0 * PADDING), cx.px(ACTION_GAP));
         let widest = cx
             .px(WIDEST)

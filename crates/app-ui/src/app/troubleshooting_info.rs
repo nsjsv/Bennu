@@ -125,9 +125,11 @@ impl FileBrowser {
     pub(super) fn copy_troubleshooting_info(&self) -> Task<Message> {
         let app = self.troubleshooting_app_summary();
         ask(UiRequest::ReadScreen).map(move |screen| {
+            // 量来的含界面字号的放大，那一份另写。
+            let interface_scale = f64::from(app.interface_scale);
             Message::TroubleshootingInfoGathered(troubleshooting_text(
                 &app,
-                screen.map(|screen| screen.scale),
+                screen.map(|screen| screen.scale / interface_scale),
                 &SystemSummary::read(),
             ))
         })

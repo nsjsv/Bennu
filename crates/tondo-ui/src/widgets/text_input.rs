@@ -179,7 +179,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 .panel(Editing::Editable, self.edit.selection().is_some()),
         );
         let scale = cx.scale();
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         // 折着行的先按最宽的折，再照折好的字定多宽；别的先有宽度，再排字。
         let given = match self.lines {
             Lines::Folded { most, .. } => cx.px(most).min(constraints.max.width),

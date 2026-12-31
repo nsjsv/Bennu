@@ -13,8 +13,6 @@ pub struct Shared {
     pub text: TextSystem,
     pub theme: Theme,
     pub scale: f32,
-    /// 系统的字体缩放（[`tondo::SystemSettings::text_scale`]）：排字时乘上。
-    pub text_scale: f32,
     /// 应用给的框架用字（[`crate::App::labels`]）。
     pub labels: Rc<crate::Labels>,
     /// 垫在最底下的几种底，透明窗口的带透明度。

@@ -1,4 +1,4 @@
-//! 系统设置：字体缩放让字排大、整窗重排；双击间隔照系统的；少动画时动作一帧到位；应用拿到设置换配色。
+//! 系统设置：字体缩放让整个界面跟着放大；双击间隔照系统的；少动画时动作一帧到位；应用拿到设置换配色。
 
 use std::time::Duration;
 
@@ -41,10 +41,12 @@ fn apply(harness: &mut Harness<Settled>, settings: SystemSettings) {
     harness.settle();
 }
 
+/// 高度写死的控件也跟着字一起变大，不然字在里面放不下。
 #[test]
-fn a_larger_text_scale_lays_text_out_larger_and_reaches_the_app() {
+fn a_larger_text_scale_enlarges_controls_with_their_text_and_reaches_the_app() {
     let mut harness = harness();
     let before = harness.runtime.bounds_of::<Text>(MAIN_WINDOW)[0];
+    let button = harness.runtime.bounds_of::<Button<Settled>>(MAIN_WINDOW)[0];
     let larger = SystemSettings {
         text_scale: 1.5,
         ..SystemSettings::default()
@@ -54,6 +56,8 @@ fn a_larger_text_scale_lays_text_out_larger_and_reaches_the_app() {
     let ratio = after.width as f32 / before.width as f32;
     assert!((1.35..1.65).contains(&ratio), "{before:?} → {after:?}");
     assert!(after.height > before.height);
+    let grown = harness.runtime.bounds_of::<Button<Settled>>(MAIN_WINDOW)[0];
+    assert_eq!(grown.height, (button.height as f32 * 1.5).round() as i32);
     assert_eq!(harness.runtime.app().seen, [larger]);
 }
 
@@ -164,10 +168,11 @@ fn the_app_zoom_enlarges_controls_and_the_window_it_asks_for() {
     assert_eq!((window.size, window.min_size), ((600, 450), (300, 150)));
 }
 
-/// 记着窗口管理器给的大小。
+/// 记着窗口管理器给的大小、所在的屏幕。
 #[derive(Default)]
 struct Sized {
     sizes: Vec<(u32, u32)>,
+    screen: Option<tondo::Screen>,
     zoom: f32,
 }
 
@@ -183,6 +188,37 @@ impl App for Sized {
     fn resized(&mut self, _window: WindowId, size: (u32, u32)) {
         self.sizes.push(size);
     }
+
+    fn screen(&mut self, _window: WindowId, screen: tondo::Screen) {
+        self.screen = Some(screen);
+    }
+}
+
+/// 按屏幕定窗口多大的，拿到的屏幕和窗口要是同一种单位：界面放大了，屏幕就装得下更少。
+#[test]
+fn the_screen_is_reported_in_the_units_of_the_enlarged_interface() {
+    let zoomed = Sized {
+        zoom: 1.2,
+        ..Sized::default()
+    };
+    let mut harness = Harness::new(zoomed, 800, 600);
+    let screen = tondo::Screen {
+        pixels: (2400, 1200),
+        scale: 1.0,
+    };
+    harness.runtime.screen(MAIN_WINDOW, screen);
+    let height = |harness: &Harness<Sized>| {
+        let screen = harness.runtime.app().screen.expect("报过");
+        (f64::from(screen.pixels.1) / screen.scale).round()
+    };
+    assert_eq!(height(&harness), 1000.0);
+    // 系统的字号后来又放大了一倍。
+    let larger = SystemSettings {
+        text_scale: 2.0,
+        ..SystemSettings::default()
+    };
+    harness.runtime.system_settings(larger);
+    assert_eq!(height(&harness), 500.0);
 }
 
 #[test]

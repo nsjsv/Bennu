@@ -284,12 +284,12 @@ impl Piece {
 
 impl Form {
     fn line(&self, size: TextSize) -> f32 {
-        tondo::line_height(self.sizes.of(size) * self.unit)
+        tondo::line_height(self.sizes.of(size) * self.scale)
     }
 
     /// `len` 个字节的字按宽 `width` 大约折成几行。
     fn lines_of(&self, len: usize, size: TextSize, width: f32) -> f32 {
-        let em = self.sizes.of(size) * self.unit;
+        let em = self.sizes.of(size) * self.scale;
         (len as f32 * EM_PER_BYTE * em / width.max(em))
             .ceil()
             .max(1.0)

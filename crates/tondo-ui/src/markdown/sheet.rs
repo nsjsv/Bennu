@@ -51,7 +51,6 @@ pub(crate) struct Spot {
 pub(crate) struct Form {
     pub(crate) width: f32,
     scale: f32,
-    unit: f32,
     sizes: TextSizes,
 }
 
@@ -60,7 +59,6 @@ impl Form {
         Self {
             width,
             scale: cx.scale(),
-            unit: cx.font_px(1.0),
             sizes: cx.theme().text,
         }
     }
@@ -69,7 +67,6 @@ impl Form {
     pub(crate) fn zoomed(self, zoom: f32) -> Self {
         Self {
             scale: self.scale * zoom,
-            unit: self.unit * zoom,
             ..self
         }
     }
@@ -100,7 +97,7 @@ impl<'a> Shaper<'a> {
     }
 
     pub(super) fn font_px(&self, size: TextSize) -> f32 {
-        self.form.sizes.of(size) * self.form.unit
+        self.px(self.form.sizes.of(size))
     }
 
     /// 一行这么大的字多高（物理像素）。

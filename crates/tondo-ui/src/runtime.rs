@@ -54,9 +54,11 @@ struct Common<A: App> {
     double_click: Duration,
     /// 系统里光标怎么闪（[`crate::EventCx::caret_blink`]）。
     caret_blink: CaretBlink,
-    /// 应用要的整体放大（[`App::zoom`]）：排版、画都按屏幕缩放乘上它；和平台来往（窗口大小、弹出面的缩放）
-    /// 时在这里乘、除，里面一律是物理像素。
+    /// 整体放大：应用要的（[`App::zoom`]）乘上系统的字体缩放。排版、画都按屏幕缩放乘上它；和平台来往（窗口
+    /// 大小、弹出面的缩放）时在这里乘、除，里面一律是物理像素。
     zoom: f32,
+    /// 系统的字体缩放（[`SystemSettings::text_scale`]）。不只放大字：行高、按钮高都是写死的，只有字大了会被裁。
+    text_scale: f32,
     /// 系统设置里开着「少动画」。
     system_reduced_motion: bool,
 }
@@ -83,6 +85,8 @@ struct Pane<A: App> {
     tree: Tree<A>,
     size: Size,
     scale: f32,
+    /// 在哪块屏幕上，缩放是平台报的那个。
+    screen: Option<tondo::Screen>,
     full_repaint: bool,
     /// 指针在哪个面上、在哪：内容在指针底下滚过去时，悬停要跟着换。
     pointer_surface: Surface,
@@ -150,7 +154,6 @@ impl<A: App> Runtime<A> {
                     text: TextSystem::new(),
                     theme,
                     scale: 1.0,
-                    text_scale: 1.0,
                     labels,
                     grounds: theme.palette.grounds(Backdrop::Opaque),
                     composited: true,
@@ -166,6 +169,7 @@ impl<A: App> Runtime<A> {
                 double_click: SystemSettings::default().double_click,
                 caret_blink: CaretBlink::default(),
                 zoom,
+                text_scale: 1.0,
                 system_reduced_motion: false,
             },
             panes: Vec::new(),
@@ -282,21 +286,7 @@ impl<A: App> Runtime<A> {
         if *self.common.shared.labels != labels {
             self.common.shared.labels = Rc::new(labels);
         }
-        let zoom = self.common.app.zoom();
-        if zoom != self.common.zoom {
-            self.common.zoom = zoom;
-            for pane in &mut self.panes {
-                pane.tree.invalidate_layout();
-                pane.full_repaint = true;
-                // 窗口没变大，按应用的单位量的大小变了：按它排版的（分栏宽、预览内容多大）要重新知道。
-                if pane.scale > 0.0 {
-                    let unit = pane.scale * zoom;
-                    let logical = |physical: u32| (physical as f32 / unit).round() as u32;
-                    let size = (logical(pane.size.width), logical(pane.size.height));
-                    self.common.app.resized(pane.id, size);
-                }
-            }
-        }
+        self.sync_zoom();
         let theme = self.common.app.theme();
         if theme != self.theme_target {
             self.theme_from = self.common.shared.theme;
@@ -319,6 +309,29 @@ impl<A: App> Runtime<A> {
             let window = self.panes[index].id;
             let (common, pane) = self.enter(window);
             pane.rebuild(common, now);
+        }
+    }
+
+    /// 应用的放大、系统的字体缩放变了：所有窗口重排、整面重画。
+    fn sync_zoom(&mut self) {
+        let zoom = self.common.app.zoom() * self.common.text_scale;
+        if zoom == self.common.zoom {
+            return;
+        }
+        self.common.zoom = zoom;
+        for pane in &mut self.panes {
+            pane.tree.invalidate_layout();
+            pane.full_repaint = true;
+            // 窗口没变大，按应用的单位量的大小变了：按它排版的（分栏宽、预览内容多大）要重新知道。
+            if pane.scale > 0.0 {
+                let unit = pane.scale * zoom;
+                let logical = |physical: u32| (physical as f32 / unit).round() as u32;
+                let size = (logical(pane.size.width), logical(pane.size.height));
+                self.common.app.resized(pane.id, size);
+            }
+            if let Some(screen) = pane.screen {
+                self.common.app.screen(pane.id, zoomed_screen(screen, zoom));
+            }
         }
     }
 
@@ -390,6 +403,14 @@ impl<A: App> Runtime<A> {
     }
 }
 
+/// 屏幕换成应用的单位：和 [`App::resized`] 报的窗口大小能直接比。
+fn zoomed_screen(screen: tondo::Screen, zoom: f32) -> tondo::Screen {
+    tondo::Screen {
+        scale: screen.scale * f64::from(zoom),
+        ..screen
+    }
+}
+
 impl<A: App> Application for Runtime<A> {
     /// 应用报的窗口；大小是放大前的逻辑像素，交给平台时乘上放大。
     fn windows(&mut self) -> Vec<Window> {
@@ -414,20 +435,15 @@ impl<A: App> Application for Runtime<A> {
         self.handle.set_waker(waker);
     }
 
-    /// 少动画：这个线程上的弹簧从此直接到位；字体缩放变了所有窗口重排、整面重画；应用照它换配色。
+    /// 少动画：这个线程上的弹簧从此直接到位；字体缩放马上算进整体放大（平台接着就按它要窗口大小）；应用照它换配色。
     fn system_settings(&mut self, settings: SystemSettings) {
         self.common.system_reduced_motion = settings.reduced_motion;
         self.apply_motion();
+        self.common.text_scale = settings.text_scale;
+        self.sync_zoom();
         let common = &mut self.common;
         common.double_click = settings.double_click;
         common.caret_blink = settings.caret_blink;
-        if settings.text_scale != common.shared.text_scale {
-            common.shared.text_scale = settings.text_scale;
-            for pane in &mut self.panes {
-                pane.tree.invalidate_layout();
-                pane.full_repaint = true;
-            }
-        }
         common.app.system_settings(settings);
         common.view_stale = true;
     }
@@ -463,8 +479,12 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn screen(&mut self, window: WindowId, screen: tondo::Screen) {
-        self.common.app.screen(window, screen);
-        self.common.view_stale = true;
+        let (common, pane) = self.enter(window);
+        pane.screen = Some(screen);
+        common
+            .app
+            .screen(window, zoomed_screen(screen, common.zoom));
+        common.view_stale = true;
     }
 
     fn configure(&mut self, window: WindowId, size: Size, scale: f64) {

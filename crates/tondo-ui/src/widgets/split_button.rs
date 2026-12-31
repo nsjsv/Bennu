@@ -253,7 +253,7 @@ impl<S: 'static> Widget<S> for SplitButton<S> {
                 corner: cx.theme().radius.control,
             };
         }
-        let size = cx.font_px(cx.theme().text.body);
+        let size = cx.px(cx.theme().text.body);
         if self.shaped.as_ref().is_none_or(|(at, _)| *at != size) {
             let line = cx.text().line(&self.label, size, FontWeight::Medium);
             self.shaped = Some((size, line));

@@ -337,7 +337,7 @@ impl State {
                 );
                 scaled
             });
-            let note_px = cx.font_px(NOTE_SIZE);
+            let note_px = cx.px(NOTE_SIZE);
             let note = note.map(|line| cx.text().line(&line, note_px, FontWeight::Regular));
             self.pages.push(ShownPage {
                 index,

@@ -27,6 +27,7 @@ impl<A: App> Pane<A> {
             tree: Tree::default(),
             size: Size::default(),
             scale: 1.0,
+            screen: None,
             full_repaint: true,
             pointer_surface: Surface::Window,
             pointer: None,

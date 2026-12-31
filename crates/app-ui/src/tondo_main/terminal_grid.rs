@@ -444,7 +444,7 @@ impl Widget<MainShell> for TerminalGrid {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, MainShell>, constraints: Constraints) -> Extent {
         self.cell = (cx.px(cell_width()), cx.px(CELL_HEIGHT));
-        let font = cx.font_px(FONT_SIZE);
+        let font = cx.px(FONT_SIZE);
         if font != self.font {
             self.font = font;
             self.lines.borrow_mut().clear();

@@ -316,7 +316,7 @@ impl<S: 'static> Widget<S> for RecordsView {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
-        let size = cx.font_px(cx.theme().text.of(TextSize::Body));
+        let size = cx.px(cx.theme().text.of(TextSize::Body));
         if self.measured_at != Some(size) {
             self.measure(cx.text(), size, scale);
         }

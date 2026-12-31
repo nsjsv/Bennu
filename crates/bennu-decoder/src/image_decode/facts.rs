@@ -1,9 +1,8 @@
 //! 图片信息层要的事实：格式、色深、颜色配置、拍摄参数（EXIF）。只读文件头和元数据块，
 //! 不解像素；读不到的项留空（信息层不显示那一行），这里不报错。
 
-use std::io::{self, Cursor};
+use std::io;
 
-use image::codecs::jpeg::JpegDecoder;
 use image::{ImageDecoder, ImageFormat};
 
 use super::iso_media::{iso_boxes, IsoBox};
@@ -132,9 +131,9 @@ fn read_camera_raw_metadata(source: &Source, facts: &mut ImageFacts) -> io::Resu
         }
         // 富士的拍摄参数只在预览图自带的 EXIF 里。
         camera_raw::RawLayout::Raf => {
-            let preview = camera_raw::read_embedded_preview(source).map_err(io::Error::other)?;
-            let mut decoder =
-                JpegDecoder::new(Cursor::new(preview.jpeg())).map_err(io::Error::other)?;
+            let (mut decoder, _) = camera_raw::find_embedded_preview(source)
+                .and_then(|preview| preview.decoder(source))
+                .map_err(io::Error::other)?;
             if let Some(exif) = decoder.exif_metadata().ok().flatten() {
                 read_exif_block(&exif, facts);
             }

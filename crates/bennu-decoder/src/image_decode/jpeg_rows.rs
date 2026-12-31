@@ -1,7 +1,7 @@
 //! 系统 libjpeg-turbo 解 JPEG 的 Rust 一侧：读文件头、解码时缩小、逐行出（C 包装在 `jpeg_rows.c`，
 //! 为什么用它也写在那里）。
 
-use std::ffi::{c_char, c_int, c_uint, CStr};
+use std::ffi::{c_char, c_int, c_uint, c_ulonglong, CStr};
 use std::os::fd::IntoRawFd;
 use std::ptr::NonNull;
 
@@ -31,12 +31,13 @@ extern "C" {
         message: *mut c_char,
         message_len: usize,
     ) -> c_int;
-    fn bennu_jpeg_start(
+    fn bennu_jpeg_choose_scale(
         jpeg: *mut RawJpeg,
         min_width: c_uint,
         min_height: c_uint,
         width: *mut c_uint,
         height: *mut c_uint,
+        held_bytes: *mut c_ulonglong,
         message: *mut c_char,
         message_len: usize,
     ) -> c_int;
@@ -58,11 +59,12 @@ pub(super) struct JpegFile {
     orientation: Orientation,
 }
 
-/// 开始解了的 JPEG，按 `start` 选的那一档一段段出行。
+/// 定好按多大解的 JPEG，一段段出行。
 pub(super) struct JpegRows {
     jpeg: NonNull<RawJpeg>,
     width: u32,
     height: u32,
+    held_bytes: u64,
 }
 
 // 解码状态只归这一个对象，跟着它在线程间移动，不共享。
@@ -70,10 +72,11 @@ unsafe impl Send for JpegFile {}
 unsafe impl Send for JpegRows {}
 
 impl JpegFile {
-    /// CMYK/YCCK 的 JPEG 返回 `None`，交给整张解码（libjpeg 不转 RGB）。
-    pub(super) fn open(source: &Source) -> Result<Option<Self>, ImageDecodeError> {
+    /// `start` 是 JPEG 在文件里从哪开始（相机 RAW 里的预览图不在开头）。CMYK/YCCK 的 JPEG 返回 `None`，
+    /// 交给整张解码（libjpeg 不转 RGB）。
+    pub(super) fn open(source: &Source, start: u64) -> Result<Option<Self>, ImageDecodeError> {
         // C 侧接管这个 fd（成功、失败都由它关）。
-        let fd = source.stream_fd()?.into_raw_fd();
+        let fd = source.stream_fd(start)?.into_raw_fd();
         let mut jpeg = std::ptr::null_mut();
         let (mut width, mut height) = (0, 0);
         let (mut exif, mut exif_len) = (std::ptr::null(), 0);
@@ -121,24 +124,25 @@ impl JpegFile {
         self.orientation
     }
 
-    /// 开始解，出每边都不小于 `min`（文件里存的方向）的最小一档；要原尺寸时给原图大小。
-    pub(super) fn start(
+    /// 按每边都不小于 `min`（文件里存的方向）的最小一档解；要原尺寸时给原图大小。
+    pub(super) fn rows_at_least(
         self,
         (min_width, min_height): (u32, u32),
     ) -> Result<JpegRows, ImageDecodeError> {
         let jpeg = self.jpeg;
         // 解码对象交给 `JpegRows`（或出错时在这里关掉），不再由 `self` 释放。
         std::mem::forget(self);
-        let (mut width, mut height) = (0, 0);
+        let (mut width, mut height, mut held_bytes) = (0, 0, 0);
         let mut message = [0 as c_char; MESSAGE_LEN];
         // SAFETY: `jpeg` 来自 `bennu_jpeg_open`、还没开始解；参数都指向本函数里活着的值。
         let status = unsafe {
-            bennu_jpeg_start(
+            bennu_jpeg_choose_scale(
                 jpeg.as_ptr(),
                 min_width,
                 min_height,
                 &mut width,
                 &mut height,
+                &mut held_bytes,
                 message.as_mut_ptr(),
                 MESSAGE_LEN,
             )
@@ -147,6 +151,7 @@ impl JpegFile {
             jpeg,
             width,
             height,
+            held_bytes,
         };
         if status == OK {
             Ok(rows)
@@ -166,6 +171,10 @@ impl Drop for JpegFile {
 impl RowReader for JpegRows {
     fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    fn held_bytes(&self) -> u64 {
+        self.held_bytes
     }
 
     fn read_rows(&mut self, rgba: &mut [u8]) -> Result<usize, ImageDecodeError> {
@@ -193,7 +202,7 @@ impl RowReader for JpegRows {
 
 impl Drop for JpegRows {
     fn drop(&mut self) {
-        // SAFETY: `jpeg` 来自 `bennu_jpeg_open`，`start` 交过来以后只在这里释放一次。
+        // SAFETY: `jpeg` 来自 `bennu_jpeg_open`，`rows_at_least` 交过来以后只在这里释放一次。
         unsafe { bennu_jpeg_close(self.jpeg.as_ptr()) }
     }
 }

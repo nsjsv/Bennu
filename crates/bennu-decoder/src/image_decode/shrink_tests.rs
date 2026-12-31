@@ -1,10 +1,8 @@
-//! 缩小解码（JPEG 的 DCT 缩放、大 PNG 边读边缩）出来的图，要和整图解码再缩的一样；整图解码
-//! 共用的内存预算满了要等。
+//! 边读边缩（JPEG、PNG、TIFF）出来的图，要和整图解码再缩的一样；读的时候手里压着多少要报准。
 
 use std::path::Path;
 
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
-use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, RgbImage, RgbaImage};
 
 use super::by_path::{decode_image, open_jpeg, open_rows};
@@ -76,7 +74,7 @@ fn a_jpeg_shrunk_while_decoding_matches_the_whole_picture_shrunk() {
     let scaled = open_jpeg(&path)
         .expect("jpeg header")
         .expect("RGB JPEG")
-        .start((200, 150))
+        .rows_at_least((200, 150))
         .expect("start decoding");
     assert_eq!(
         super::row_reader::RowReader::dimensions(&scaled),
@@ -264,60 +262,29 @@ fn a_tiled_tiff_is_shrunk_one_row_of_tiles_at_a_time() {
     assert!(difference < 3.0, "{difference}");
 }
 
-/// 每种图走哪条路：缩一半以上的 JPEG 解码时缩，超出预算的 PNG 逐行读，要缩的 TIFF 按段读；
-/// 不用缩的整解。
+/// 渐进式 JPEG 出第一行之前要把整张的系数读进内存，得照实报出来好要预算；一遍存完的不压东西。
 #[test]
-fn each_picture_takes_the_cheapest_decode_route() {
-    let thumbnail = |size| {
-        ShrinkPlan::new(
-            size,
-            Orientation::NoTransforms,
-            DecodeBound::within(256, 256),
-        )
+fn a_progressive_jpeg_reports_the_coefficients_it_holds() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let progressive = directory.path().join("progressive.jpg");
+    // 64×48，4:2:0：亮度 8×6 块，两个色度各 4×3 块，每块 64 个 16 位系数。
+    let bytes = include_bytes!("../../tests/fixtures/progressive.jpg");
+    std::fs::write(&progressive, bytes).expect("write jpeg");
+    let baseline = directory.path().join("baseline.jpg");
+    std::fs::write(&baseline, jpeg_bytes(&gradient(64, 48))).expect("write jpeg");
+    let held = |path| {
+        open_rows(path, ImageFormat::Jpeg)
+            .expect("open")
+            .expect("RGB JPEG")
+            .held_bytes()
     };
-    let over_budget = WHOLE_DECODE_BUDGET_BYTES + 1;
-    assert_eq!(
-        decode_route(
-            Some(ImageFormat::Jpeg),
-            &thumbnail((12000, 9000)),
-            over_budget
-        ),
-        DecodeRoute::ShrinkJpeg
-    );
-    assert_eq!(
-        decode_route(
-            Some(ImageFormat::Png),
-            &thumbnail((8000, 8000)),
-            over_budget
-        ),
-        DecodeRoute::Rows
-    );
-    assert_eq!(
-        decode_route(
-            Some(ImageFormat::Tiff),
-            &thumbnail((4000, 3000)),
-            72_000_000
-        ),
-        DecodeRoute::Rows
-    );
-    assert_eq!(
-        decode_route(Some(ImageFormat::Tiff), &thumbnail((200, 100)), 60_000),
-        DecodeRoute::Whole
-    );
-    assert_eq!(
-        decode_route(Some(ImageFormat::Png), &thumbnail((1920, 1080)), 8_294_400),
-        DecodeRoute::Whole
-    );
-    // 放大预览要原图：缩不了，整解。
-    let full = ShrinkPlan::new((12000, 9000), Orientation::NoTransforms, DecodeBound::FULL);
-    assert_eq!(
-        decode_route(Some(ImageFormat::Jpeg), &full, over_budget),
-        DecodeRoute::Whole
-    );
-    assert_eq!(
-        decode_route(Some(ImageFormat::Png), &full, over_budget),
-        DecodeRoute::Whole
-    );
+    assert_eq!(held(&progressive), (8 * 6 + 2 * 4 * 3) * 64 * 2);
+    assert_eq!(held(&baseline), 0);
+
+    let bound = DecodeBound::within(16, 16);
+    let shrunk = decode_image(&progressive, RasterSource::Picture, bound).expect("decode");
+    let difference = mean_difference(&shrunk.pixels, &whole_jpeg(&progressive, bound).pixels);
+    assert!(difference < 3.0, "{difference}");
 }
 
 /// 透明像素不参与颜色平均：红与全透明各一半，平均出来是半透明的红，不是暗红。

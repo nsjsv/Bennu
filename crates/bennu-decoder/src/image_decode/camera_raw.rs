@@ -42,22 +42,24 @@ const CANON_PREVIEW_UUID: [u8; 16] = [
     0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
 ];
 
-type PreviewDecoder<'a> = JpegDecoder<Cursor<&'a [u8]>>;
+type PreviewDecoder = JpegDecoder<Cursor<Vec<u8>>>;
 
-/// 选中的预览图：JPEG 字节，加上 RAW 记的方向（RAF 的预览图自己带 EXIF 方向，这里是 None）。
+/// 选中的预览图：JPEG 在文件里的位置，加上 RAW 记的方向（RAF 的预览图自己带 EXIF 方向，这里是 None）。
 pub(super) struct EmbeddedPreview {
-    jpeg: Vec<u8>,
-    raw_orientation: Option<Orientation>,
+    pub(super) start: u64,
+    length: u64,
+    pub(super) raw_orientation: Option<Orientation>,
 }
 
 impl EmbeddedPreview {
-    pub(super) fn jpeg(&self) -> &[u8] {
-        &self.jpeg
-    }
-
-    /// 解码器（只读了头）、该用的方向。
-    pub(super) fn decoder(&self) -> Result<(PreviewDecoder<'_>, Orientation), ImageDecodeError> {
-        let mut decoder = JpegDecoder::new(Cursor::new(self.jpeg.as_slice()))?;
+    /// 整张解的解码器（只读了头）、该用的方向。
+    pub(super) fn decoder(
+        &self,
+        source: &Source,
+    ) -> Result<(PreviewDecoder, Orientation), ImageDecodeError> {
+        let mut jpeg = vec![0; self.length as usize];
+        source.reader().read_exact_at(self.start, &mut jpeg)?;
+        let mut decoder = JpegDecoder::new(Cursor::new(jpeg))?;
         let orientation = match self.raw_orientation {
             Some(orientation) => orientation,
             None => decoder.orientation()?,
@@ -94,7 +96,7 @@ pub(super) fn raw_layout(file: &mut SourceReader, file_len: u64) -> io::Result<R
     })
 }
 
-pub(super) fn read_embedded_preview(source: &Source) -> Result<EmbeddedPreview, ImageDecodeError> {
+pub(super) fn find_embedded_preview(source: &Source) -> Result<EmbeddedPreview, ImageDecodeError> {
     let mut file = source.reader();
     let file_len = file.len()?;
     let (candidates, raw_orientation) = match raw_layout(&mut file, file_len)? {
@@ -120,9 +122,10 @@ pub(super) fn read_embedded_preview(source: &Source) -> Result<EmbeddedPreview, 
             (candidates, Some(orientation))
         }
     };
-    let jpeg = largest_displayable_jpeg(&mut file, file_len, candidates)?;
+    let (start, length) = largest_displayable_jpeg(&mut file, file_len, candidates)?;
     Ok(EmbeddedPreview {
-        jpeg,
+        start,
+        length,
         raw_orientation,
     })
 }
@@ -323,7 +326,7 @@ fn largest_displayable_jpeg(
     file: &mut SourceReader,
     file_len: u64,
     mut candidates: Vec<ByteRange>,
-) -> Result<Vec<u8>, ImageDecodeError> {
+) -> Result<ByteRange, ImageDecodeError> {
     candidates.retain(|(offset, length)| {
         *length >= MIN_PREVIEW_BYTES
             && offset
@@ -335,12 +338,9 @@ fn largest_displayable_jpeg(
     for (offset, length) in candidates {
         let mut prefix = vec![0; length.min(JPEG_HEADER_PREFIX_BYTES) as usize];
         file.read_exact_at(offset, &mut prefix)?;
-        if !is_displayable_jpeg(&prefix) {
-            continue;
+        if is_displayable_jpeg(&prefix) {
+            return Ok((offset, length));
         }
-        let mut jpeg = vec![0; length as usize];
-        file.read_exact_at(offset, &mut jpeg)?;
-        return Ok(jpeg);
     }
     Err(ImageDecodeError::NoEmbeddedPreview)
 }

@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 /// 两边不一致（升级后没重启 Bennu）时 worker 的 `Hello` 对不上，主程序报错而不是猜着解。
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// 同时在整图解码的图最多占这么多内存（主程序按它发 `MemoryGranted`）。worker 也按它选解法：
-/// 整图超过它、又要缩小的 PNG 改成逐行读。
+/// 同时在整图解码的图最多占这么多内存（主程序按它发 `MemoryGranted`）。
 pub const WHOLE_DECODE_BUDGET_BYTES: u64 = 64 << 20;
 
 /// worker 启动后先发 `Hello`；之后每条请求恰好换来一条 `Reply`，中间可以夹着 `NeedMemory`、

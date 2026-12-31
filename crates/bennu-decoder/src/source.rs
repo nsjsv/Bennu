@@ -50,10 +50,10 @@ impl Source {
         unsafe { memmap2::MmapOptions::new().map_copy_read_only(&*self.file) }
     }
 
-    /// 给 C 库的 `FILE*` 用的一份 fd，偏移在开头。只有它用文件偏移，别的读取器都按偏移读。
-    pub fn stream_fd(&self) -> io::Result<OwnedFd> {
+    /// 给 C 库的 `FILE*` 用的一份 fd，从 `start` 读起。只有它用文件偏移，别的读取器都按偏移读。
+    pub fn stream_fd(&self, start: u64) -> io::Result<OwnedFd> {
         let fd = self.file.as_fd().try_clone_to_owned()?;
-        rustix::fs::seek(&fd, rustix::fs::SeekFrom::Start(0))?;
+        rustix::fs::seek(&fd, rustix::fs::SeekFrom::Start(start))?;
         Ok(fd)
     }
 }

@@ -23,6 +23,7 @@ pub(super) struct TiffRows {
     chunk_width: u32,
     chunks_across: u32,
     chunks_down: u32,
+    chunk_bytes: u64,
     /// 解好的一排图块（RGBA），`band_rows` 行，已交出 `band_next` 行。
     band: Vec<u8>,
     band_rows: usize,
@@ -52,6 +53,7 @@ impl TiffRows {
             chunk_width,
             chunks_across: width.div_ceil(chunk_width),
             chunks_down: height.div_ceil(chunk_height),
+            chunk_bytes,
             band: vec![0; chunk_height as usize * width as usize * 4],
             band_rows: 0,
             band_next: 0,
@@ -87,6 +89,10 @@ impl TiffRows {
 impl RowReader for TiffRows {
     fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    fn held_bytes(&self) -> u64 {
+        self.chunk_bytes + self.band.len() as u64
     }
 
     fn read_rows(&mut self, rgba: &mut [u8]) -> Result<usize, ImageDecodeError> {

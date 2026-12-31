@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use sandboxed_decoding::protocol::{DecodeBound, PixelSize, RasterSource};
+use sandboxed_decoding::protocol::{
+    DecodeBound, PixelSize, RasterSource, WHOLE_DECODE_BUDGET_BYTES,
+};
 use sandboxed_decoding::tile_layout::{tile_levels, tiles_file_bytes, TILE_SIZE};
 use sandboxed_decoding::{BuiltinOutcome, DecodeError, DecoderPool, SourceFile};
 
@@ -291,6 +293,50 @@ async fn a_missing_program_is_reported() {
         .await
         .unwrap_err();
     assert!(matches!(error, DecodeError::Unavailable(_)), "{error:?}");
+}
+
+/// 要缩小的 PNG、JPEG、相机 RAW 里的预览图都边读边缩，不占整图解码的预算：别的图把预算占满了，它们也不用等。
+#[tokio::test(flavor = "multi_thread")]
+async fn shrinking_a_picture_does_not_wait_for_the_memory_budget() {
+    let _serial = SERIAL.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let png = gradient_png(directory.path(), "screenshot.png", 1200, 800);
+    let jpeg = directory.path().join("photo.jpg");
+    image::RgbImage::from_fn(1200, 800, |x, y| image::Rgb([x as u8, y as u8, 7]))
+        .save(&jpeg)
+        .unwrap();
+    // 富士 RAF：签名，第 84 字节起是预览图的位置和长度（大端）。
+    let preview = std::fs::read(&jpeg).unwrap();
+    let mut raf = b"FUJIFILMCCD-RAW ".to_vec();
+    raf.resize(84, 0);
+    raf.extend(92u32.to_be_bytes());
+    raf.extend((preview.len() as u32).to_be_bytes());
+    raf.extend(&preview);
+    let raw = directory.path().join("shot.raf");
+    std::fs::write(&raw, raf).unwrap();
+
+    let pool = pool();
+    let _everything = pool
+        .memory_budget()
+        .reserve(WHOLE_DECODE_BUDGET_BYTES)
+        .await;
+    for (path, kind) in [
+        (&png, RasterSource::Picture),
+        (&jpeg, RasterSource::Picture),
+        (&raw, RasterSource::CameraRaw),
+    ] {
+        let source = SourceFile::open(path).unwrap();
+        // 只缩一点点（预览常见）也一样。
+        let decoding = pool.decode_image(&source, kind, DecodeBound::within(900, 900));
+        let decoded = tokio::time::timeout(Duration::from_secs(20), decoding)
+            .await
+            .unwrap_or_else(|_| panic!("{path:?} waited for the budget"))
+            .unwrap();
+        let decoded = done(decoded);
+        assert_eq!((decoded.width, decoded.height), (1200, 800));
+        let pixels = (decoded.pixels.width(), decoded.pixels.height());
+        assert_eq!(pixels, (900, 600));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

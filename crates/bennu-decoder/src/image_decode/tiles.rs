@@ -63,9 +63,11 @@ impl<'a> TileWriter<'a> {
     }
 
     fn write(mut self, reader: &mut dyn RowReader) -> Result<(), ImageDecodeError> {
-        // 两条带加读行的缓冲按预算申请，和缩略图共用一份预算。
+        // 两条带加读行的缓冲、读取器自己压着的，合起来一次按预算申请（和缩略图共用一份预算；分两次要，合起来
+        // 超过整个预算就永远等不到）。
         memory_grant::reserve(
-            (self.full.band.len() + self.half.band.len()) as u64
+            reader.held_bytes()
+                + (self.full.band.len() + self.half.band.len()) as u64
                 + u64::from(self.full.level.stored.0) * 4 * BAND_ROWS as u64,
         );
         let row_bytes = self.full.level.stored.0 as usize * 4;
@@ -189,7 +191,7 @@ fn stored_orientation(
 ) -> Result<Orientation, ImageDecodeError> {
     if format == ImageFormat::Jpeg {
         return Ok(
-            JpegFile::open(source)?.map_or(Orientation::NoTransforms, |file| file.orientation())
+            JpegFile::open(source, 0)?.map_or(Orientation::NoTransforms, |file| file.orientation())
         );
     }
     let Some(reader) = guessed_reader(source)? else {

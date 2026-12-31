@@ -1,6 +1,6 @@
 /*
  * 用系统的 libjpeg-turbo 逐行解 JPEG：超大图切块时只占几行的内存（纯 Rust 的解码器只能整张解）；
- * 要缩小时在反变换里就缩（见 bennu_jpeg_start），熵解码也比纯 Rust 的快几倍。
+ * 要缩小时在反变换里就缩（见 bennu_jpeg_choose_scale），熵解码也比纯 Rust 的快几倍。
  *
  * libjpeg 出错时默认调 exit()。这里换成 longjmp 回到本文件的入口函数，转成错误文字返回；
  * setjmp/longjmp 只在本文件和 libjpeg 的 C 帧之间跳，不穿过 Rust（本项目 panic = abort，
@@ -36,6 +36,7 @@ struct bennu_jpeg {
     struct jpeg_decompress_struct decompress;
     struct bennu_jpeg_error error;
     FILE *file;
+    int started;
 };
 
 static void bennu_error_exit(j_common_ptr info) {
@@ -118,11 +119,14 @@ int bennu_jpeg_open(int fd, struct bennu_jpeg **out, unsigned *width, unsigned *
     return BENNU_JPEG_OK;
 }
 
-/* 开始解码，输出每像素 4 字节 RGBA（灰度也转成 RGBA）。JPEG 按 8×8 块存频率系数，libjpeg 只对
+/* 定下按多大解，输出每像素 4 字节 RGBA（灰度也转成 RGBA）。JPEG 按 8×8 块存频率系数，libjpeg 只对
  * 低频那几个做反变换就直接得到 n/8 大小：取每边都不小于 `min_width`×`min_height` 的最小一档，
- * 1.08 亿像素的照片做缩略图不用先解出整图。要原尺寸（切块）时给原图大小。 */
-int bennu_jpeg_start(struct bennu_jpeg *jpeg, unsigned min_width, unsigned min_height,
-                     unsigned *width, unsigned *height, char *message, size_t message_len) {
+ * 1.08 亿像素的照片做缩略图不用先解出整图。要原尺寸（切块）时给原图大小。只用 1、2、4、8 这几档：
+ * 别的档没有向量指令写的反变换，不比高一档再按面积缩快，还更糊。
+ * `*held_bytes`：分几遍存的（渐进式）要先把整张的系数读进内存才出得了第一行，占这么多；一遍存完的是 0。 */
+int bennu_jpeg_choose_scale(struct bennu_jpeg *jpeg, unsigned min_width, unsigned min_height,
+                            unsigned *width, unsigned *height, unsigned long long *held_bytes,
+                            char *message, size_t message_len) {
     struct jpeg_decompress_struct *decompress = &jpeg->decompress;
     if (setjmp(jpeg->error.jump)) {
         copy_message(message, message_len, jpeg->error.message);
@@ -133,21 +137,34 @@ int bennu_jpeg_start(struct bennu_jpeg *jpeg, unsigned min_width, unsigned min_h
     while (num < 8
            && ((decompress->image_width * num + 7) / 8 < min_width
                || (decompress->image_height * num + 7) / 8 < min_height)) {
-        num++;
+        num *= 2;
     }
     decompress->scale_num = num;
     decompress->scale_denom = 8;
     decompress->out_color_space = JCS_EXT_RGBA;
-    jpeg_start_decompress(decompress);
+    jpeg_calc_output_dimensions(decompress);
     *width = decompress->output_width;
     *height = decompress->output_height;
+    *held_bytes = 0;
+    if (jpeg_has_multiple_scans(decompress)) {
+        for (int i = 0; i < decompress->num_components; i++) {
+            const jpeg_component_info *component = &decompress->comp_info[i];
+            *held_bytes += (unsigned long long)component->width_in_blocks
+                           * component->height_in_blocks * sizeof(JBLOCK);
+        }
+    }
     return BENNU_JPEG_OK;
 }
 
 /* 行计数放在不调 setjmp 的函数里：libjpeg 出错 longjmp 回来时，调 setjmp 的函数里在 setjmp 之后改过的局部变量
  * 值不确定（GCC 的 -Wclobbered 说的就是这个），这个函数的栈帧那时已经没了，没有这种变量。 */
-static __attribute__((noinline)) unsigned read_rows(struct jpeg_decompress_struct *decompress,
-                                                    unsigned char *rgba, unsigned max_rows) {
+static __attribute__((noinline)) unsigned read_rows(struct bennu_jpeg *jpeg, unsigned char *rgba,
+                                                    unsigned max_rows) {
+    struct jpeg_decompress_struct *decompress = &jpeg->decompress;
+    if (!jpeg->started) {
+        jpeg_start_decompress(decompress);
+        jpeg->started = 1;
+    }
     size_t stride = (size_t)decompress->output_width * 4;
     unsigned rows = 0;
     while (rows < max_rows && decompress->output_scanline < decompress->output_height) {
@@ -165,7 +182,7 @@ int bennu_jpeg_read_rows(struct bennu_jpeg *jpeg, unsigned char *rgba, unsigned 
         copy_message(message, message_len, jpeg->error.message);
         return BENNU_JPEG_FAILED;
     }
-    *rows_read = read_rows(&jpeg->decompress, rgba, max_rows);
+    *rows_read = read_rows(jpeg, rgba, max_rows);
     return BENNU_JPEG_OK;
 }
 

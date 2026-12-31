@@ -51,5 +51,5 @@ pub(super) fn open_rows(
 }
 
 pub(super) fn open_jpeg(path: &Path) -> Result<Option<JpegFile>, ImageDecodeError> {
-    JpegFile::open(&source(path))
+    JpegFile::open(&source(path), 0)
 }

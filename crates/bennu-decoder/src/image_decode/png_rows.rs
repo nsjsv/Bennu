@@ -40,6 +40,10 @@ impl RowReader for PngRows {
         (self.width, self.height)
     }
 
+    fn held_bytes(&self) -> u64 {
+        0
+    }
+
     fn read_rows(&mut self, rgba: &mut [u8]) -> Result<usize, ImageDecodeError> {
         let mut rows = 0;
         for slot in rgba.chunks_exact_mut(self.width as usize * 4) {

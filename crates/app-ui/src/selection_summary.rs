@@ -21,8 +21,8 @@ impl PaneSelectionSummary {
 }
 
 /// 底部工具栏单窗格状态:选中统计(无选中为空)+ 当前目录可见文件总大小。
-/// 总大小由文件系统事实按 show_hidden_files 推导,加载中为 None(显 "-")。
-/// 隐藏条目数是原样事实,两种开关状态都显示;None = 未加载,幽灵组隐藏。
+/// 总大小由文件系统事实按 show_hidden_files 推导,加载中、搜索结果里为 None(不写)。
+/// 隐藏条目数是原样事实,两种开关状态都显示;一项都没有、未加载(None)时幽灵组隐藏。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PaneStatusStripEntry {
     pub(crate) selection: Option<PaneSelectionSummary>,

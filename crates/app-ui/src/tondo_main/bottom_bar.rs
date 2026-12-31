@@ -58,8 +58,8 @@ pub(super) fn bottom_bar(shell: &MainShell) -> Option<Element<MainShell>> {
     )
 }
 
-/// 选中统计：几个文件夹、几个文件、选中的多大 / 一共多大；后面是隐藏了几项，点了显示或藏起来。分屏时每个
-/// 窗格一组，竖线隔开。
+/// 选中统计：几个文件夹、几个文件、选中的多大 / 一共多大；后面是隐藏了几项，点了显示或藏起来。没有的不写。分屏时
+/// 每个窗格一组，竖线隔开。
 pub(super) fn selection_summary(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let symbol = |symbol| {
@@ -84,27 +84,23 @@ pub(super) fn selection_summary(shell: &MainShell) -> Element<MainShell> {
         });
         let files = (files > 0).then(|| row![symbol(IconSymbol::File), space(6, 0)].into());
         let mut group: Vec<Element<MainShell>> = Vec::new();
-        let total = entry
-            .visible_files_total_size_bytes
-            .map(format_file_size)
-            .unwrap_or_else(|| "-".to_owned());
-        // 有选中时是「选中的 / 一共」，没有时只写一共多大。
-        let size = match entry.selection {
-            Some(selection) if selection.file_count > 0 => format!(
-                "{} · {} / {}",
-                selection.file_count,
-                format_file_size(selection.file_total_bytes),
-                total
-            ),
-            Some(selection) => format!(
-                "{} / {}",
-                format_file_size(selection.file_total_bytes),
-                total
-            ),
+        let total = entry.visible_files_total_size_bytes.map(format_file_size);
+        // 选中了文件时是「选中的 / 一共」，没选时只写一共多大。只选了文件夹时不写：挨着文件夹的个数，看着像它有这么大。
+        let size = match selection {
+            Some(chosen) if chosen.file_count > 0 => {
+                let size = format_file_size(chosen.file_total_bytes);
+                let chosen = format!("{} · {size}", chosen.file_count);
+                Some(match total {
+                    Some(total) => format!("{chosen} / {total}"),
+                    None => chosen,
+                })
+            }
+            Some(_) => None,
             None => total,
         };
-        group.push(caption(size).into());
-        if let Some(hidden) = entry.hidden_entry_count {
+        group.push(reveal(size.map(|size| caption(size).into())).into());
+        let hidden = entry.hidden_entry_count.filter(|count| *count > 0);
+        let hidden = hidden.map(|hidden| {
             let ghost = match browser.options.include_hidden {
                 true => IconSymbol::GhostX,
                 false => IconSymbol::Ghost,
@@ -113,19 +109,22 @@ pub(super) fn selection_summary(shell: &MainShell) -> Element<MainShell> {
                 .gap(4.0)
                 .align(Align::Center)
                 .padding(4);
-            group.push(
-                tooltip(
-                    item(toggle).on_press(|shell: &mut MainShell| {
-                        shell.dispatch(Message::ShowHiddenFilesToggled);
-                    }),
-                    tr!("Show Hidden Files"),
-                )
-                .into(),
-            );
-        }
+            tooltip(
+                item(toggle).on_press(|shell: &mut MainShell| {
+                    shell.dispatch(Message::ShowHiddenFilesToggled);
+                }),
+                tr!("Show Hidden Files"),
+            )
+            .into()
+        });
+        group.push(reveal(hidden).into());
         let sizes = row(group).gap(6.0).align(Align::Center);
         let group = row![reveal(folders), reveal(files), sizes];
         groups.push(group.align(Align::Center).into());
     }
     row(groups).gap(16.0).align(Align::Center).into()
 }
+
+#[cfg(test)]
+#[path = "bottom_bar_tests.rs"]
+mod tests;

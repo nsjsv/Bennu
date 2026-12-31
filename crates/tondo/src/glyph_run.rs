@@ -14,6 +14,10 @@ use crate::{Color, Painter, Rect};
 /// 备好的一行，和排出来的字形一一对应。
 pub(crate) struct GlyphRun {
     glyphs: Box<[Placed]>,
+    /// 各个字形照排好的宽占到哪，左右一起看：最左、最右。
+    outer: (i32, i32),
+    /// 最靠左的右边、最靠右的左边：这两头都露着，就一个都没藏住。
+    inner: (i32, i32),
     overlaps: OnceLock<bool>,
 }
 
@@ -24,9 +28,17 @@ pub(crate) struct Placed {
 }
 
 impl GlyphRun {
-    pub(crate) fn new(glyphs: Box<[Placed]>) -> Self {
+    /// `laid` 是排出来的，`glyphs` 是照它备好的。
+    pub(crate) fn new(laid: &[LayoutGlyph], glyphs: Box<[Placed]>) -> Self {
+        let (mut outer, mut inner) = ((i32::MAX, i32::MIN), (i32::MAX, i32::MIN));
+        for (left, right) in laid.iter().map(advance) {
+            outer = (outer.0.min(left), outer.1.max(right));
+            inner = (inner.0.min(right), inner.1.max(left));
+        }
         Self {
             glyphs,
+            outer,
+            inner,
             overlaps: OnceLock::new(),
         }
     }
@@ -71,6 +83,12 @@ impl GlyphRun {
     }
 }
 
+/// 一个字形照排好的宽左右占到哪（相对这一行的左边，往外取整）。
+fn advance(glyph: &LayoutGlyph) -> (i32, i32) {
+    let left = glyph.x.floor() as i32;
+    (left, left + glyph.w.ceil() as i32)
+}
+
 /// 一个字形怎么画：站在哪一行上，这一行（段落）的左上角在哪，什么颜色。
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct GlyphPaint {
@@ -113,8 +131,42 @@ impl Stretch {
     }
 }
 
-/// 记 `glyphs`（排好的一行，或者它开头的一截；`run` 是这一行备好的），`paint` 说第几个怎么画，不画的没有。左右露不出来的
-/// 不记：一行可以有几十万个字。
+/// 记站在 `line` 上的一行 `glyphs`（整行，或者它开头的一截；`run` 是这一行备好的），每个字按它所在的段（排的时候记在字形上）
+/// 取 `colors` 里的颜色，没分段的都是第 0 段。
+pub(crate) fn record_line(
+    painter: &mut Painter,
+    glyphs: &[LayoutGlyph],
+    run: &Arc<GlyphRun>,
+    (line, origin): (LineBox, (i32, i32)),
+    colors: &[Color],
+) {
+    if glyphs.is_empty() {
+        return;
+    }
+    let paint = |color| GlyphPaint {
+        line,
+        origin,
+        color,
+    };
+    let (clip, pad) = (painter.clip(), line.spread());
+    let shows_whole = glyphs.len() == run.glyphs.len()
+        && origin.0 + run.inner.0 + pad > clip.x
+        && origin.0 + run.inner.1 - pad < clip.right();
+    // 界面上的字几乎都是这样。一屏上千个字，每帧一个个地看左右露不露，画字的时间一半花在这上面。
+    if shows_whole && colors.iter().all(|color| *color == colors[0]) {
+        let whole = Stretch {
+            range: 0..glyphs.len() as u32,
+            paint: paint(colors[0]),
+            sides: (origin.0 + run.outer.0 - pad, origin.0 + run.outer.1 + pad),
+        };
+        return whole.record(painter, run);
+    }
+    record_row(painter, glyphs, run, |_, glyph| {
+        Some(paint(colors[glyph.metadata.min(colors.len() - 1)]))
+    });
+}
+
+/// 记 `glyphs`（同 [`record_line`]），`paint` 说第几个怎么画，不画的没有。左右露不出来的不记：一行可以有几十万个字。
 pub(crate) fn record_row(
     painter: &mut Painter,
     glyphs: &[LayoutGlyph],
@@ -127,8 +179,8 @@ pub(crate) fn record_row(
         let shown = paint(index, glyph).and_then(|paint| {
             // 字形还没光栅化，不知道多大：左右各放一行的高度估它会画到哪。
             let pad = paint.line.spread();
-            let left = paint.origin.0 + glyph.x.floor() as i32;
-            let sides = (left - pad, left + glyph.w.ceil() as i32 + pad);
+            let (left, right) = advance(glyph);
+            let sides = (paint.origin.0 + left - pad, paint.origin.0 + right + pad);
             (sides.0 < clip.right() && sides.1 > clip.x).then_some((paint, sides))
         });
         let index = index as u32;

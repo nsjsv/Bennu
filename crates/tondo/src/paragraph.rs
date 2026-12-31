@@ -13,7 +13,7 @@ use cosmic_text::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
-use crate::glyph_run::{record_row, GlyphPaint, GlyphRun};
+use crate::glyph_run::{record_line, record_row, GlyphPaint, GlyphRun};
 use crate::text::{
     line_height, shaping_for, visible_controls, FontStyle, FontWeight, Level, LineBox, TextSystem,
     GAP,
@@ -542,11 +542,13 @@ impl Paragraph {
         for (run, row) in self.laid_rows(lines) {
             let (line, start) = (LineBox::of(&run, self.baseline), self.starts[run.line_i]);
             // 挪着的字可能从看不见的行挪进来：有它们的行不跳过。
-            let moves = run
-                .glyphs
-                .iter()
-                .any(|glyph| moving.contains(&(start + glyph.start)));
+            let moves = !moving.is_empty()
+                && (run.glyphs.iter()).any(|glyph| moving.contains(&(start + glyph.start)));
             if !moves && !line.meets(clip, origin.1, self.overhang) {
+                continue;
+            }
+            if !moves && self.levels.is_empty() {
+                record_line(painter, run.glyphs, row.run(text), (line, origin), colors);
                 continue;
             }
             record_row(painter, run.glyphs, row.run(text), |_, glyph| {

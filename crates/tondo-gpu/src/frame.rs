@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use tondo::Rect;
+
 use crate::batches::{cover, merged, Reach};
 use crate::blur::{BlurInstance, BlurWork};
 use crate::images::Home;
@@ -121,6 +123,22 @@ impl Frame {
         let instance = instance.moved(self.offset);
         self.sprites.push(instance);
         self.extend(pass, self.sprites.len(), instance.reach());
+    }
+
+    /// 一行字里的一个字形：抄一份 `ink`（一行一份），再填它自己的位置。一个字拼一整份的话，零碎写进去的马上又要整块读出来
+    /// 搬走，处理器得等前面的写完，一个字等几十个周期，一屏上千个字。
+    pub(crate) fn glyph(
+        &mut self,
+        pass: Pass,
+        ink: &SpriteInstance,
+        (frame, shown): (Rect, Rect),
+        at: (i32, i32),
+    ) {
+        self.sprites.push(*ink);
+        let glyph = self.sprites.last_mut().expect("刚放进去");
+        glyph.stand(frame, shown, at);
+        let reach = glyph.reach();
+        self.extend(pass, self.sprites.len(), reach);
     }
 
     /// 刚加的那个（它那一串的第 `end - 1` 个）接在上一批后面，画法不同时另起一批。

@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::fonts::interface_fonts;
 use crate::glyph::Glyph;
-use crate::glyph_run::{record_row, GlyphPaint, GlyphRun, Placed};
+use crate::glyph_run::{record_line, record_row, GlyphPaint, GlyphRun, Placed};
 use crate::{Color, Painter, Rect};
 
 /// 简单的排法认的字（[`is_plain`]）去掉控制字符剩下的头一个、最后一个：空格到 `~`。
@@ -170,7 +170,7 @@ impl TextSystem {
                 glyph: self.glyph(physical.cache_key),
             }
         });
-        Arc::new(GlyphRun::new(placed.collect()))
+        Arc::new(GlyphRun::new(glyphs, placed.collect()))
     }
 
     pub(crate) fn attrs(style: impl Into<FontStyle>) -> Attrs<'static> {
@@ -411,7 +411,7 @@ impl TextLine {
         top: i32,
         color: Color,
     ) {
-        self.draw_until(painter, text, (x, top), &[color], f32::INFINITY);
+        self.draw_whole(painter, text, (x, top), &[color]);
     }
 
     /// 按格子画（终端的一段 ASCII 字）：从第几个字节起的字形落在第几格，格宽 `cell`（物理像素），字形在格子里
@@ -462,7 +462,7 @@ impl TextLine {
         color: Color,
     ) {
         if self.width <= max_width as f32 {
-            self.draw_until(painter, text, (x, top), &[color], f32::INFINITY);
+            self.draw_whole(painter, text, (x, top), &[color]);
             return;
         }
         let ellipsis = text.ellipsis(self.size, self.weight);
@@ -496,7 +496,7 @@ impl TextLine {
         colors: &[Color],
     ) {
         if self.width <= max_width as f32 {
-            self.draw_until(painter, text, (x, top), colors, f32::INFINITY);
+            self.draw_whole(painter, text, (x, top), colors);
             return;
         }
         let ellipsis = text.ellipsis(self.size, self.weight);
@@ -518,8 +518,22 @@ impl TextLine {
             .reduce(|(left, right), (from, to)| (left.min(from), right.max(to)))
     }
 
-    /// 画到右边缘超过 `limit` 的第一个字形为止，返回画到的右边缘。每个字按它所在的段（排的时候记在字形上）取
-    /// `colors` 里的颜色，没分段的都是第 0 段。
+    /// 画整行，颜色见 [`record_line`]。
+    fn draw_whole(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        origin: (i32, i32),
+        colors: &[Color],
+    ) {
+        let line = self.line_box();
+        if line.meets(painter.clip(), origin.1, self.overhang()) {
+            let run = self.run(text);
+            record_line(painter, &self.glyphs, run, (line, origin), colors);
+        }
+    }
+
+    /// 画到右边缘超过 `limit` 的第一个字形为止，返回画到的右边缘。颜色见 [`record_line`]。
     fn draw_until(
         &self,
         painter: &mut Painter,
@@ -534,14 +548,13 @@ impl TextLine {
         }
         let cut = (self.glyphs.iter()).position(|glyph| glyph.x + glyph.w > limit);
         let shown = &self.glyphs[..cut.unwrap_or(self.glyphs.len())];
-        record_row(painter, shown, self.run(text), |_, glyph| {
-            Some(GlyphPaint {
-                line,
-                origin,
-                color: colors[glyph.metadata.min(colors.len() - 1)],
-            })
-        });
+        record_line(painter, shown, self.run(text), (line, origin), colors);
         shown.last().map_or(0.0, |glyph| glyph.x + glyph.w)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn laid_glyphs(&self) -> &[LayoutGlyph] {
+        &self.glyphs
     }
 
     fn run(&self, text: &mut TextSystem) -> &Arc<GlyphRun> {

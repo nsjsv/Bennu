@@ -43,14 +43,26 @@ impl SpriteInstance {
         Some(sprite)
     }
 
-    pub(crate) fn color_glyph(frame: Rect, clip: Rect) -> Option<Self> {
-        Self::new(
-            frame.intersect(clip),
-            frame,
-            Color::TRANSPARENT,
-            COLOR_GLYPH,
-            None,
-        )
+    /// 一行字里各个字形都一样的那部分：彩色的（表情）照原色画，别的按 `color` 盖。每个字再 [`Self::stand`]。
+    pub(crate) fn ink(colored: bool, color: Color, offset: [f32; 2]) -> Self {
+        Self {
+            bounds: [0.0; 4],
+            place: [0.0; 4],
+            color: [color.r, color.g, color.b, color.a],
+            edges: [0.0; 4],
+            corner: [0.0, 2.0],
+            kind: match colored {
+                true => COLOR_GLYPH,
+                false => MASK,
+            },
+            offset,
+        }
+    }
+
+    /// 站到 `frame`，只露出 `shown`，像素在图集的 `at`。
+    pub(crate) fn stand(&mut self, frame: Rect, shown: Rect, at: (i32, i32)) {
+        self.bounds = [shown.x, shown.y, shown.right(), shown.bottom()].map(|edge| edge as f32);
+        self.place = [frame.x, frame.y, at.0, at.1].map(|edge| edge as f32);
     }
 
     /// 从纹理（图集、图片那页）`at` 处开始取。

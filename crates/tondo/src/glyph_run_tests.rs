@@ -58,3 +58,55 @@ fn letters_drawn_alike_share_one_step() {
     assert_eq!(cut.len(), 2, "{cut:?}");
     assert!(cut[0].start == 0 && cut[0].end < 9, "{cut:?}");
 }
+
+/// 整行露着的一步记完，和一个个字地看记下的一样：从哪边露出多少都一样。
+#[test]
+fn a_line_recorded_at_once_is_the_same_as_letter_by_letter() {
+    /// 每一步记了第几个字形、会画到哪。
+    #[derive(Default)]
+    struct Reached(Vec<(Range<u32>, Rect)>);
+
+    impl Rasterizer for Reached {
+        fn rasterize(&mut self, steps: &[Step], _regions: &[Rect]) {
+            for step in steps {
+                if let Command::Glyphs { range, .. } = &step.command {
+                    self.0.push((range.clone(), step.reach));
+                }
+            }
+        }
+    }
+
+    let mut text = TextSystem::new();
+    let line = LineBox {
+        top: 0.0,
+        baseline: 14.0,
+        height: 20.0,
+    };
+    let color = Color::hex(0x101010);
+    for words in ["一行字 with letters, 12.5", "שלום عليكم", "i", ""] {
+        let laid = text.line(words, 14.0, FontWeight::Regular);
+        let glyphs = laid.laid_glyphs().to_vec();
+        let run = text.glyph_run(&glyphs);
+        for left in -200..220 {
+            let steps = |draw: &dyn Fn(&mut Painter)| {
+                let clip = Rect::new(0, 0, 180, 20);
+                let (mut recorder, mut reached) = (Recorder::default(), Reached::default());
+                draw(&mut Painting::new(&mut recorder, &mut reached, clip).region(clip));
+                reached.0
+            };
+            let at_once = steps(&|painter| {
+                record_line(painter, &glyphs, &run, (line, (left, 0)), &[color]);
+            });
+            let one_by_one = steps(&|painter| {
+                record_row(painter, &glyphs, &run, |_, _| {
+                    Some(GlyphPaint {
+                        line,
+                        origin: (left, 0),
+                        color,
+                    })
+                });
+            });
+            assert_eq!(at_once, one_by_one, "{words} 从 {left} 开始");
+        }
+    }
+}

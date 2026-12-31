@@ -242,18 +242,26 @@ impl Renderer {
                     turn,
                 }) => {
                     if let Some(sprite) = SpriteInstance::mask(at, turn, clip, color) {
-                        self.place(frame, Sheet::Masks, key, at, coverage, sprite);
+                        if let Some(place) = self.place(frame, Sheet::Masks, key, at, coverage) {
+                            frame.sprite(Pass::Atlas(Sheet::Masks), sprite.at(place));
+                        }
                     }
                 }
                 Some(Primitive::Glyphs { glyphs, color }) => {
+                    let [ink, colored_ink] = [false, true]
+                        .map(|colored| SpriteInstance::ink(colored, color, frame.offset));
                     for glyph in glyphs.iter() {
-                        let at = glyph.frame;
-                        let (sheet, sprite) = match glyph.colored {
-                            true => (Sheet::Colors, SpriteInstance::color_glyph(at, clip)),
-                            false => (Sheet::Masks, SpriteInstance::mask(at, 0.0, clip, color)),
+                        let shown = glyph.frame.intersect(clip);
+                        if shown.is_empty() {
+                            continue;
+                        }
+                        let (sheet, ink) = match glyph.colored {
+                            true => (Sheet::Colors, &colored_ink),
+                            false => (Sheet::Masks, &ink),
                         };
-                        if let Some(sprite) = sprite {
-                            self.place(frame, sheet, glyph.key, at, glyph.pixels, sprite);
+                        let place = self.place(frame, sheet, glyph.key, glyph.frame, glyph.pixels);
+                        if let Some(place) = place {
+                            frame.glyph(Pass::Atlas(sheet), ink, (glyph.frame, shown), place);
                         }
                     }
                 }
@@ -486,8 +494,8 @@ impl Renderer {
         frame.layer(layer.group)
     }
 
-    /// 把 `sprite`（`key` 那块蒙版贴在 `at`）排进去，蒙版在 `sheet` 里没有的这时传。图集满了先把排好的
-    /// 交掉（它们用着图集里现在的内容），再腾地方；比显卡允许的最大纹理还大的放不下，不画。
+    /// `key` 那块蒙版（贴在 `at`）在图集 `sheet` 的哪里，没有的这时传。图集满了先把排好的交掉（它们用着图集里现在的
+    /// 内容），再腾地方；比显卡允许的最大纹理还大的放不下，不画。
     fn place(
         &mut self,
         frame: &mut Frame,
@@ -495,21 +503,22 @@ impl Renderer {
         key: MaskKey,
         at: Rect,
         data: &[u8],
-        sprite: SpriteInstance,
-    ) {
+    ) -> Option<(i32, i32)> {
         let size = (at.width as u32, at.height as u32);
-        if let Some(place) = self.atlases[sheet as usize].place(&self.queue, key, size, data) {
-            return frame.sprite(Pass::Atlas(sheet), sprite.at(place));
+        let place = self.atlases[sheet as usize].place(&self.queue, key, size, data);
+        if place.is_some() {
+            return place;
         }
         self.submit(frame);
         self.flush();
         let max = self.device.limits().max_texture_dimension_2d;
         let atlas = &mut self.atlases[sheet as usize];
         atlas.make_room(&self.device, &self.sprites.texture, max);
-        match atlas.place(&self.queue, key, size, data) {
-            Some(place) => frame.sprite(Pass::Atlas(sheet), sprite.at(place)),
-            None => tracing::warn!(?size, max, "mask is larger than the GPU allows; not drawn"),
+        let place = atlas.place(&self.queue, key, size, data);
+        if place.is_none() {
+            tracing::warn!(?size, max, "mask is larger than the GPU allows; not drawn");
         }
+        place
     }
 
     /// 把排好的写进缓冲区、录成命令；正在排的那一段录完接着排。

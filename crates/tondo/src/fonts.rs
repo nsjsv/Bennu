@@ -4,12 +4,13 @@
 //! 找个有这个字的字体」那一步也不许落到它们上面。
 
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 use cosmic_text::fontconfig_faces::parse_font_list;
 use cosmic_text::{fontdb, Fallback, FontSystem, PlatformFallback};
 use unicode_script::Script;
 
-use crate::fontconfig;
+use crate::{fontconfig, remembered_fonts};
 
 /// 家族名里带这些的是宋体、明体、楷体、仿宋一类（fontconfig 不区分衬线与否，只能按名字认）。
 const NOT_SANS_MARKERS: [&str; 13] = [
@@ -23,7 +24,7 @@ fn system_fonts() -> (String, fontdb::Database, fontconfig::Answers) {
     // 问不到系统语言时和排版库一样按英文。
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned());
     let language = HanRegion::of_locale(&locale).fontconfig_language();
-    let Some(answers) = fontconfig::ask(language) else {
+    let Some(answers) = remembered_or_asked(language) else {
         let (locale, database) = FontSystem::new().into_locale_and_db();
         return (locale, database, fontconfig::Answers::default());
     };
@@ -34,6 +35,32 @@ fn system_fonts() -> (String, fontdb::Database, fontconfig::Answers) {
     // 只有 SVG 里的字会要衬线体。
     database.set_serif_family("DejaVu Serif");
     (locale, database, answers)
+}
+
+/// 上次记住的还能用就用它，不能用才去问；问到的在另一个线程上记下来，第一个窗口不等它写完。
+fn remembered_or_asked(language: &str) -> Option<fontconfig::Answers> {
+    let circumstances = remembered_fonts::circumstances(language);
+    let record = remembered_fonts::record_file();
+    let remembered = record
+        .as_ref()
+        .and_then(|record| remembered_fonts::recall(record, &circumstances));
+    if remembered.is_some() {
+        return remembered;
+    }
+    let asked_at = SystemTime::now();
+    let answers = fontconfig::ask(language)?;
+    if let Some(record) = record {
+        let answers = answers.clone();
+        std::thread::spawn(move || {
+            // 记不下来（磁盘满了、目录不让写）只是下次再问一遍。
+            if let Err(error) =
+                remembered_fonts::remember(&record, &circumstances, &answers, asked_at)
+            {
+                tracing::warn!(%error, ?record, "could not remember the fonts");
+            }
+        });
+    }
+    Some(answers)
 }
 
 /// 应用选的界面字体、等宽字体，见 [`choose_families`]。
@@ -56,7 +83,7 @@ pub struct InterfaceFonts {
 }
 
 /// 整个进程共用的界面字体：按系统和用户选的家族（空串 = 跟随系统；选了但没装也跟随系统）定下界面字体、等宽字体和
-/// 中日韩回退。第一次要读十几毫秒（列字体、问 fontconfig），别在界面线程上头一个调。
+/// 中日韩回退。没记住字体、要问 fontconfig 时得十几毫秒，别在界面线程上头一个调。
 ///
 /// 家族别名（sans-serif、monospace）改在字体库里：排版库把它们写死成一款字体，系统没装时逐字回退，中英文就会落到
 /// 不同字体。

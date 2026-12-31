@@ -23,6 +23,7 @@ mod painting;
 mod paragraph;
 mod primitive;
 mod raster;
+mod remembered_fonts;
 mod scene;
 mod shadow;
 mod spring;

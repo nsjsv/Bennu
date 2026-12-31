@@ -4,15 +4,16 @@
 //! 常驻内存多不到 1 MB（2026-12-29，912 款字体）。
 
 use std::ffi::{CStr, CString};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::Mutex;
 
 use cosmic_text::fontconfig_faces::FONT_LIST_FORMAT;
 use fontconfig_sys::statics::LIB_RESULT;
-use fontconfig_sys::{Fc, FcBool, FcChar8, FcMatchPattern, FcPattern, FcResultMatch};
+use fontconfig_sys::{Fc, FcBool, FcChar8, FcMatchPattern, FcPattern, FcResultMatch, FcStrList};
 
 /// 每条「家族 US 支持的语言 RS」。
-const CANDIDATE_FORMAT: &str = "%{family[0]}\u{1f}%{lang}\u{1e}";
+pub(crate) const CANDIDATE_FORMAT: &str = "%{family[0]}\u{1f}%{lang}\u{1e}";
 
 /// 列字体时要的几样（[`FONT_LIST_FORMAT`] 里用到的）。
 const LISTED: [&CStr; 10] = [
@@ -28,8 +29,10 @@ const LISTED: [&CStr; 10] = [
     c"familylang",
 ];
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Answers {
+    /// 照着哪些设置文件、字体文件夹答的：都没动过时，再问一遍还是这些答案。还没有的文件夹也在里面。
+    pub(crate) sources: Vec<PathBuf>,
     /// 所有字体，按 [`FONT_LIST_FORMAT`] 一款一条。
     pub(crate) faces: String,
     /// 拉丁字母用的无衬线、等宽家族。按英文问：中文环境下 fontconfig 给 sans-serif 的是中文字体（没配置过时常是韩文版
@@ -61,6 +64,7 @@ pub(crate) fn ask(language: &str) -> Option<Answers> {
         // 读好的配置可以几个线程一起查（fontconfig 2.10.91 起）。
         let candidates = scope.spawn(|| fontconfig.candidates(&sorted_by));
         Answers {
+            sources: fontconfig.sources(),
             sans: fontconfig.family(c"sans-serif:lang=en"),
             mono: fontconfig.family(c"monospace:lang=en"),
             faces: fontconfig.faces(),
@@ -72,10 +76,66 @@ pub(crate) fn ask(language: &str) -> Option<Answers> {
     Some(answers)
 }
 
+/// 用户自己的设置一样都没有时，fontconfig 不说它找过哪里；后来建了这些，答案就变了。
+fn personal_settings() -> impl Iterator<Item = PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let settings = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(home.as_ref()?.join(".config")));
+    let in_settings = ["fontconfig", "fontconfig/conf.d", "fontconfig/fonts.conf"];
+    let in_home = [".fonts.conf", ".fonts.conf.d"];
+    let settings = settings.into_iter();
+    let home = home.into_iter();
+    settings
+        .flat_map(move |folder| in_settings.map(|name| folder.join(name)))
+        .chain(home.flat_map(move |folder| in_home.map(|name| folder.join(name))))
+}
+
 /// 读好了配置的 fontconfig。
 struct Fontconfig(&'static Fc);
 
 impl Fontconfig {
+    /// 读过的设置文件和它们所在的文件夹（往里加一份也算动过）、所有字体文件夹（连里面一层层的）。
+    fn sources(&self) -> Vec<PathBuf> {
+        let Self(library) = self;
+        // SAFETY: 配置读好了；名单由 `listed` 放掉。
+        let (settings, fonts) = unsafe {
+            (
+                self.listed((library.FcConfigGetConfigFiles)(ptr::null_mut())),
+                self.listed((library.FcConfigGetFontDirs)(ptr::null_mut())),
+            )
+        };
+        let folders = settings
+            .iter()
+            .filter_map(|file| Some(file.parent()?.to_owned()));
+        let mut sources: Vec<PathBuf> = folders.chain(personal_settings()).collect();
+        sources.extend(settings);
+        sources.extend(fonts);
+        sources.sort_unstable();
+        sources.dedup();
+        sources
+    }
+
+    /// 名单里的路径，读完把名单放掉。
+    ///
+    /// # Safety
+    ///
+    /// `list` 是 fontconfig 刚给的。
+    unsafe fn listed(&self, list: *mut FcStrList) -> Vec<PathBuf> {
+        let Self(library) = self;
+        let mut paths = Vec::new();
+        loop {
+            let path = (library.FcStrListNext)(list);
+            if path.is_null() {
+                break;
+            }
+            let path = CStr::from_ptr(path.cast()).to_string_lossy();
+            paths.push(PathBuf::from(path.into_owned()));
+        }
+        (library.FcStrListDone)(list);
+        paths
+    }
+
     /// 按配置补全 `wanted`（`sans-serif:lang=en` 这种写法），交给 `ask` 问，问完放掉。
     fn with_pattern<T>(&self, wanted: &CStr, ask: impl FnOnce(*mut FcPattern) -> T) -> T {
         let Self(library) = self;

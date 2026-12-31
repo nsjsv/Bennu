@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use smithay_client_toolkit::compositor::SurfaceData;
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay_client_toolkit::reexports::calloop::timer::TimeoutAction;
 use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardData, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers, RepeatInfo,
 };
@@ -66,7 +66,7 @@ impl SeatHandler for Client {
         capability: Capability,
     ) {
         if capability == Capability::Keyboard {
-            self.stop_repeat();
+            self.key_repeat.stop(&self.loop_handle);
             if let Some(keyboard) = self.keyboard.take() {
                 keyboard.release();
             }
@@ -124,7 +124,7 @@ impl Client {
     }
 
     fn keyboard_left(&mut self, surface: &WlSurface) {
-        self.stop_repeat();
+        self.key_repeat.stop(&self.loop_handle);
         let Some((index, popup)) = self.locate(surface) else {
             return;
         };
@@ -185,9 +185,9 @@ impl KeyboardHandler for Client {
         _: u32,
         event: KeyEvent,
     ) {
-        let held = self.repeating.as_ref().map(|(held, _)| held.raw_code);
+        let held = self.key_repeat.event().map(|held| held.raw_code);
         if held == Some(event.raw_code) {
-            self.stop_repeat();
+            self.key_repeat.stop(&self.loop_handle);
         }
     }
 
@@ -308,33 +308,31 @@ impl Client {
     /// 事件循环又拿着它们，收不掉；界面线程退出后 Wayland 连接还开着，合成器等不到关窗口，窗口留在屏幕上不动。
     /// 修饰键这类不重复的按下去不打断正在重复的键（按住退格再按 Ctrl，接着删）。
     fn start_repeat(&mut self, event: &KeyEvent) {
-        let RepeatInfo::Repeat { rate, delay } = self.repeat_info else {
+        let (Some(window), RepeatInfo::Repeat { rate, delay }) =
+            (self.keyboard_window, self.repeat_info)
+        else {
             return;
         };
         if !self.keymap.repeats(keycode(event)) {
             return;
         }
-        self.stop_repeat();
         let gap = Duration::from_micros(1_000_000 / u64::from(rate.get()));
-        let timer = Timer::from_duration(Duration::from_millis(delay.into()));
-        let token = self
-            .loop_handle
-            .insert_source(timer, move |_, _, client| client.repeat_key(gap));
-        self.repeating = token.ok().map(|token| (event.clone(), token));
+        let delay = Duration::from_millis(delay.into());
+        self.key_repeat.start(
+            &self.loop_handle,
+            window,
+            event.clone(),
+            delay,
+            move |client| client.repeat_key(gap),
+        );
     }
 
     fn repeat_key(&mut self, gap: Duration) -> TimeoutAction {
-        let Some((event, _)) = &self.repeating else {
+        let Some(event) = self.key_repeat.event().cloned() else {
             return TimeoutAction::Drop;
         };
-        self.key_pressed(event.clone());
+        self.key_pressed(event);
         TimeoutAction::ToDuration(gap)
-    }
-
-    fn stop_repeat(&mut self) {
-        if let Some((_, token)) = self.repeating.take() {
-            self.loop_handle.remove(token);
-        }
     }
 
     /// 窗口 `index` 的面上的一个指针事件（弹出面上的另算）：外框上的拖着改大小，内容里的交给应用。

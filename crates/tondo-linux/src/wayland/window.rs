@@ -9,10 +9,10 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
 use smithay_client_toolkit::reexports::calloop::ping::make_ping;
-use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle, RegistrationToken};
+use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, RepeatInfo};
+use smithay_client_toolkit::seat::keyboard::RepeatInfo;
 use smithay_client_toolkit::seat::pointer::ThemedPointer;
 use smithay_client_toolkit::seat::SeatState;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
@@ -39,6 +39,7 @@ use super::awake::bind_idle_inhibit;
 use super::export::bind_exporter;
 use super::icon::{bind_icons, Icons};
 use super::input::WaylandKeymap;
+use super::key_repeat::KeyRepeat;
 use super::parent::{bind_dialogs, bind_importer};
 use super::regions::{bind_effects, BackgroundEffects};
 use super::scale::ScaleManagers;
@@ -143,7 +144,7 @@ pub(crate) fn run(
         modifiers: Modifiers::default(),
         keymap: WaylandKeymap::default(),
         repeat_info: RepeatInfo::Disable,
-        repeating: None,
+        key_repeat: KeyRepeat::default(),
         last_press: None,
         press_serial: 0,
         text_input: TextInput::bind(&globals, &queue),
@@ -224,8 +225,8 @@ pub(crate) struct Client {
     /// 键盘的布局表里要查的（快捷键换拉丁字母、按住重不重复）。
     pub(crate) keymap: WaylandKeymap,
     pub(crate) repeat_info: RepeatInfo,
-    /// 按住、正在重复的键和它的定时器。
-    pub(crate) repeating: Option<(KeyEvent, RegistrationToken)>,
+    /// 按住、正在重复的键。
+    pub(crate) key_repeat: KeyRepeat,
     /// 最近一次按下的座位和序号：让窗口管理器拖窗口、改大小时要用。
     pub(crate) last_press: Option<(WlSeat, u32)>,
     /// 最近一次真的按下（指针或键）的序号：弹出面拿它抓输入。键盘进到面上的序号不行（菜单开着时就有一次），
@@ -283,6 +284,7 @@ impl Client {
             }
             self.pointer_window = self.pointer_window.filter(|id| *id != closed.id);
             self.keyboard_window = self.keyboard_window.filter(|id| *id != closed.id);
+            self.key_repeat.window_closed(&self.loop_handle, closed.id);
             drop(closed);
             self.gpu.release_unused();
         }

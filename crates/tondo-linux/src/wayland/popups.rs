@@ -61,6 +61,12 @@ impl Drop for PopupSurface {
 }
 
 impl Popups {
+    /// 都配置好了，画好的也都交出去了。
+    pub(crate) fn all_handed_over(&self) -> bool {
+        let mut open = self.open.iter();
+        open.all(|popup| popup.configured && !popup.output.has_unsent())
+    }
+
     /// 指针、键盘事件落在的表面是哪块弹出面。
     pub(crate) fn id_of(&self, surface: &WlSurface) -> Option<u64> {
         self.open

@@ -28,8 +28,7 @@ use crate::decoration::{Decoration, Edge, Look, Zone, RESIZE_REACH};
 use crate::motion::{self, Motion};
 use crate::wakeup::Armed;
 
-/// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
-/// 变化）时，隔这么久再试：没交东西就等不到合成器的帧回调。
+/// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着）时，隔这么久再试。
 const RETRY_DELAY: Duration = Duration::from_millis(8);
 /// 换过大小以后隔这么久丢掉旧大小的缓冲区。
 const TIDY_DELAY: Duration = Duration::from_secs(1);
@@ -258,6 +257,11 @@ impl Toplevel {
         self.window.wl_surface()
     }
 
+    /// 窗口和弹出面画好的都交出去了，没有欠着的。
+    fn all_handed_over(&self) -> bool {
+        !self.woken && !self.output.has_unsent() && self.popups.all_handed_over()
+    }
+
     /// 交了的那一帧还没回调：这时不画，免得一个显示周期里画好几遍。挂着回调的弹出面收掉了就不等了，它的
     /// 回调不会再来（菜单正淡入时在外面点一下，合成器马上收掉它），再等下去窗口再也不画。
     pub(crate) fn frame_pending(&self) -> bool {
@@ -482,8 +486,15 @@ impl Client {
                 surface.frame(&self.queue, surface.clone());
                 top.frame_on = Some(surface.clone());
             }
-            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好、显卡刚退回 CPU）：等不到帧回调，
-            // 隔一会儿再试。
+            // 动画还在走，这一刻没有看得见的变化：不带新画面，只要一个帧回调，跟着屏幕下次刷新再看。
+            // 定时去看的话，刷新率高的屏幕上慢一拍，低的白醒一次，窗口看不见时还一直醒着。
+            None if top.all_handed_over() && self.app.wants_frame(top.id) => {
+                let surface = top.surface().clone();
+                surface.frame(&self.queue, surface.clone());
+                surface.commit();
+                top.frame_on = Some(surface);
+            }
+            // 有改动却什么都没交出去（缓冲区都被压着、弹出面还没配置好、显卡刚退回 CPU）：隔一会儿再试。
             None if top.woken || self.app.wants_frame(top.id) => self.arm_retry(index),
             None => {}
         }

@@ -7,11 +7,13 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
 
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio::sync::Mutex;
 use tool_confinement::ToolAccess;
 
 use crate::budget::{MemoryBudget, DECODER_PROCESS_BYTES};
@@ -35,18 +37,68 @@ pub enum FfmpegStillError {
 const PROBE_OUTPUT_LIMIT: u64 = 32 * 1024 * 1024;
 const ERROR_DETAIL_LIMIT: usize = 400;
 
-/// ffprobe 看到的要解的那一路：滤镜输入写法和转正后的尺寸。
+/// 拼图的每一小块各有一个解码器，几十个本来就同时在解，每个一个线程：照 ffmpeg 自己定的，每个按处理器核数开满，
+/// 每个线程又各留一份画面。1200 万像素的手机照片实测 172 MB、0.21 秒，这样 95 MB、0.09 秒；2 亿像素的一下
+/// 开出 1 万 3 千个线程。
+const TILE_DECODER_THREADS: &str = "1";
+/// 只有一路的：JPEG XL 单线程慢一半，多过 4 个也不再快，只多占内存。
+const STREAM_DECODER_THREADS: &str = "4";
+
+/// ffprobe 看到的要解的那一路：滤镜输入写法、每个解码器几个线程、转正后的尺寸。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StillPlan {
     input: String,
+    decoder_threads: &'static str,
     pub(crate) width: u32,
     pub(crate) height: u32,
 }
 
-pub(crate) async fn probe(
-    path: &Path,
-    budget: &MemoryBudget,
-) -> Result<StillPlan, FfmpegStillError> {
+/// 磁盘上哪个文件的哪一版。
+#[derive(PartialEq, Eq)]
+struct FileVersion {
+    device: u64,
+    inode: u64,
+    len: u64,
+    modified: (i64, i64),
+}
+
+impl FileVersion {
+    fn of(path: &Path) -> io::Result<Self> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            len: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        })
+    }
+}
+
+/// 最近问过 ffprobe 的那一张。打开一张图时量大小、解码、详细信息各要问一遍，每遍要起一个进程、几十毫秒。
+#[derive(Default)]
+pub(crate) struct LastProbed(Mutex<Option<(FileVersion, StillPlan)>>);
+
+impl LastProbed {
+    /// 问的时候一直占着：同时来问同一张的等第一个问完，不另起进程（ffprobe 本来就因为预算一次只跑一个）。
+    pub(crate) async fn plan(
+        &self,
+        path: &Path,
+        budget: &MemoryBudget,
+    ) -> Result<StillPlan, FfmpegStillError> {
+        let version = FileVersion::of(path)?;
+        let mut last = self.0.lock().await;
+        if let Some((probed, plan)) = &*last {
+            if *probed == version {
+                return Ok(plan.clone());
+            }
+        }
+        let plan = probe(path, budget).await?;
+        *last = Some((version, plan.clone()));
+        Ok(plan)
+    }
+}
+
+async fn probe(path: &Path, budget: &MemoryBudget) -> Result<StillPlan, FfmpegStillError> {
     // ffprobe 读流信息时也解一帧（HEIC、TIFF 实测 54～74 MB），同样算进解码预算。
     let _reservation = budget.reserve(DECODER_PROCESS_BYTES).await;
     let mut child = spawn(
@@ -87,10 +139,11 @@ fn plan_from_probe(output: &str) -> Option<StillPlan> {
         .filter_map(|line| line.split_once('='))
         .map(|(key, value)| (key, value.trim_matches('"')))
         .collect();
+    // ffprobe 的数都是 C 的 int；宽高不超过它，后面算一整张多少字节才不会溢出。
     let number = |key: String| {
         fields
             .get(key.as_str())
-            .and_then(|value| value.parse::<i64>().ok())
+            .and_then(|value| value.parse::<i32>().ok())
     };
 
     let mut best_group: Option<(bool, StillPlan)> = None;
@@ -123,6 +176,7 @@ fn plan_from_probe(output: &str) -> Option<StillPlan> {
         let is_default = number(format!("{prefix}.disposition.default")) == Some(1);
         let plan = StillPlan {
             input: format!("0:g:{index}"),
+            decoder_threads: TILE_DECODER_THREADS,
             width: u32::try_from(width).ok()?,
             height: u32::try_from(height).ok()?,
         };
@@ -175,6 +229,7 @@ fn plan_from_probe(output: &str) -> Option<StillPlan> {
                 area,
                 StillPlan {
                     input: format!("0:{index}"),
+                    decoder_threads: STREAM_DECODER_THREADS,
                     width,
                     height,
                 },
@@ -200,6 +255,8 @@ fn display_matrix_turns_quarter(matrix: &str) -> bool {
 
 /// 和内置解码器同一个内存上限（`image::Limits` 的默认值）：全尺寸解一张巨幅 EXR 不该把内存吃光。
 const MAX_PIXEL_BYTES: u64 = 512 << 20;
+/// ffmpeg 手里整张画面一个像素几个字节：RGB 和 10 位 4:2:0 都是 3，8 位 4:2:0 是 1.5。
+const DECODED_BYTES_PER_PIXEL: u64 = 3;
 /// PAM 头只有几行。
 const MAX_PAM_HEADER_BYTES: u64 = 4096;
 
@@ -225,11 +282,16 @@ pub(crate) async fn decode(
             plan.input, max_width, max_height
         )
     };
-    // ffmpeg 进程和读回来的整张像素都算进共享的解码预算。
-    let _reservation = budget.reserve(DECODER_PROCESS_BYTES + pixel_bytes).await;
+    // ffmpeg 先解出整张再缩，手里压着的这一整张和读回来的像素都算进共享的解码预算。
+    let whole_picture_bytes =
+        u64::from(plan.width) * u64::from(plan.height) * DECODED_BYTES_PER_PIXEL;
+    let _reservation = budget
+        .reserve(DECODER_PROCESS_BYTES + whole_picture_bytes + pixel_bytes)
+        .await;
     let mut child = spawn(
         tool_confinement::command("ffmpeg", &ToolAccess::reading(path))
-            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"])
+            .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+            .args(["-threads", plan.decoder_threads, "-i"])
             .arg(path)
             .args(["-filter_complex", &filter])
             .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "pam", "-"])
@@ -329,6 +391,7 @@ streams.stream.0.height=720
             plan_from_probe(output),
             Some(StillPlan {
                 input: "0:g:0".to_owned(),
+                decoder_threads: TILE_DECODER_THREADS,
                 width: 2560,
                 height: 1440
             })
@@ -347,6 +410,7 @@ stream_groups.stream_group.0.components.component.0.side_data_list.side_data.1.d
             plan_from_probe(output),
             Some(StillPlan {
                 input: "0:g:0".to_owned(),
+                decoder_threads: TILE_DECODER_THREADS,
                 width: 3024,
                 height: 4032
             })
@@ -371,6 +435,7 @@ streams.stream.1.side_data_list.side_data.0.rotation=-90
             plan_from_probe(output),
             Some(StillPlan {
                 input: "0:1".to_owned(),
+                decoder_threads: STREAM_DECODER_THREADS,
                 width: 854,
                 height: 1280
             })
@@ -379,6 +444,33 @@ streams.stream.1.side_data_list.side_data.0.rotation=-90
             plan_from_probe("streams.stream.0.codec_type=\"audio\"\n"),
             None
         );
+    }
+
+    /// 同一个文件接着问不再起 ffprobe（预算占满着也马上有答案）；文件换了就重新问。
+    #[tokio::test]
+    async fn the_same_file_is_probed_once_until_it_changes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("photo.heic");
+        std::fs::write(&path, b"first").expect("write");
+        let plan = StillPlan {
+            input: "0:0".to_owned(),
+            decoder_threads: STREAM_DECODER_THREADS,
+            width: 40,
+            height: 30,
+        };
+        let version = FileVersion::of(&path).expect("version");
+        let last = LastProbed(Mutex::new(Some((version, plan.clone()))));
+        let budget = MemoryBudget::new();
+        let _everything = budget
+            .reserve(crate::protocol::WHOLE_DECODE_BUDGET_BYTES)
+            .await;
+
+        assert_eq!(last.plan(&path, &budget).await.expect("remembered"), plan);
+
+        std::fs::write(&path, b"another picture").expect("write");
+        let asking = last.plan(&path, &budget);
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(50), asking).await;
+        assert!(waited.is_err(), "answered for a file that has changed");
     }
 
     #[test]

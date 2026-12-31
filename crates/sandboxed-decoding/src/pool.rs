@@ -22,6 +22,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::budget::{MemoryBudget, MemoryReservation};
+use crate::ffmpeg_still::{FfmpegStillError, LastProbed, StillPlan};
 use crate::fonts::{answer_font_request, FontFiles};
 use crate::protocol::{ParentMessage, Reply, Request, WorkerMessage, PROTOCOL_VERSION};
 use crate::transport::{
@@ -49,6 +50,7 @@ struct PoolInner {
     program: Result<PathBuf, String>,
     slots: Arc<Semaphore>,
     budget: MemoryBudget,
+    last_probed: LastProbed,
     fonts: OnceLock<Arc<dyn FontFiles>>,
     keeper: Arc<Keeper>,
 }
@@ -66,6 +68,7 @@ impl DecoderPool {
                 program,
                 slots: Arc::new(Semaphore::new(MAX_WORKERS)),
                 budget: MemoryBudget::new(),
+                last_probed: LastProbed::default(),
                 fonts: OnceLock::new(),
                 keeper: Keeper::start(),
             }),
@@ -79,6 +82,11 @@ impl DecoderPool {
 
     pub fn memory_budget(&self) -> &MemoryBudget {
         &self.inner.budget
+    }
+
+    /// 内置解码器不认的图，ffmpeg 该解哪一路、多大。
+    pub(crate) async fn still_plan(&self, path: &Path) -> Result<StillPlan, FfmpegStillError> {
+        self.inner.last_probed.plan(path, &self.inner.budget).await
     }
 
     /// 发一个请求（`fds` 跟着它：源文件在前），等到回复。中途 worker 要内存预算、要字体由这里应答。

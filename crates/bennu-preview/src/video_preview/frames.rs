@@ -31,6 +31,9 @@ const FALLBACK_FRAME_RATE: (u32, u32) = (30, 1);
 /// 显卡解的时候给几个解码线程：卡一帧一帧地解，线程多了取帧反而排队（4K 60 帧跟不上）；万一卡解不了这种编码、退回 CPU，
 /// 四个也还够。
 const CARD_DECODER_THREADS: &str = "4";
+/// 只要一帧时给几个解码线程：默认有几个核开几个，每个都压着几帧没压缩的画面，解一帧 4K 10 位 HEVC 要 772 MB；四个
+/// 是 355 MB，一样快，CPU 少一半。
+const STILL_DECODER_THREADS: &str = "4";
 /// 缩放分给几个线程：默认是有几个核用几个，一帧切得太碎，白花两成 CPU。
 const FILTER_THREADS: &str = "4";
 /// 不知道屏幕多大时（窗口还没显示到屏幕上），按 4K 封顶。
@@ -317,6 +320,7 @@ pub(crate) fn still_command(
     decode: StillDecode,
 ) -> Command {
     let mut command = base_command(&ToolAccess::reading(path));
+    command.args(["-threads", STILL_DECODER_THREADS]);
     match decode {
         StillDecode::KeyframesOnly => {
             command.args([

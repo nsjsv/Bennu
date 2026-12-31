@@ -235,6 +235,24 @@ async fn exact_still_is_the_same_frame_continuous_decoding_shows_there() {
     assert!(still.same_pixels(&continuous));
 }
 
+/// 几个线程写在输入前面才管解码；不写的话有几个核开几个，每个都压着几帧画面。
+#[test]
+fn a_single_frame_is_decoded_with_a_fixed_number_of_threads() {
+    let plan = FramePlan::new(&facts(3840, 2160), FULL_HD_SCREEN);
+    for decode in [
+        StillDecode::KeyframesOnly,
+        StillDecode::FirstAfterSeek,
+        StillDecode::Exact,
+    ] {
+        let command = still_command(Path::new("/videos/clip.mkv"), &plan, Duration::ZERO, decode);
+        let arguments: Vec<_> = command.as_std().get_args().collect();
+        let place = |wanted: &str| arguments.iter().position(|argument| *argument == wanted);
+        let threads = place("-threads").expect("states how many threads");
+        assert_eq!(arguments[threads + 1], STILL_DECODER_THREADS);
+        assert!(threads < place("-i").expect("input"));
+    }
+}
+
 fn decoder_on_the_card(scales: bool) -> HardwareDecoder {
     HardwareDecoder {
         card: VideoCard::Vaapi {

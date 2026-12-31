@@ -27,7 +27,7 @@ impl DecoderPool {
             Reply::NotBuiltin { unsupported } if received.fds.is_empty() => {
                 let budget = self.memory_budget();
                 let decoded = async {
-                    let plan = ffmpeg_still::probe(path, budget).await?;
+                    let plan = self.still_plan(path).await?;
                     ffmpeg_still::decode(path, &plan, DecodeBound::FULL, budget).await
                 };
                 let pixels = decoded

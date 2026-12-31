@@ -303,16 +303,15 @@ impl DecoderPool {
         let source = open(path)?;
         match self.probe_image(&source, kind).await? {
             BuiltinOutcome::Done(probe) => Ok(probe),
-            BuiltinOutcome::NeedsFfmpeg { unsupported } => {
-                ffmpeg_still::probe(path, self.memory_budget())
-                    .await
-                    .map(|plan| ImageProbe {
-                        width: plan.width,
-                        height: plan.height,
-                        animated: false,
-                    })
-                    .map_err(|error| ffmpeg_failure(error, unsupported))
-            }
+            BuiltinOutcome::NeedsFfmpeg { unsupported } => self
+                .still_plan(path)
+                .await
+                .map(|plan| ImageProbe {
+                    width: plan.width,
+                    height: plan.height,
+                    animated: false,
+                })
+                .map_err(|error| ffmpeg_failure(error, unsupported)),
         }
     }
 
@@ -325,12 +324,11 @@ impl DecoderPool {
         let source = open(path)?;
         match self.probe_image(&source, kind).await? {
             BuiltinOutcome::Done(probe) => Ok((probe.width, probe.height)),
-            BuiltinOutcome::NeedsFfmpeg { unsupported } => {
-                ffmpeg_still::probe(path, self.memory_budget())
-                    .await
-                    .map(|plan| (plan.width, plan.height))
-                    .map_err(|error| ffmpeg_failure(error, unsupported))
-            }
+            BuiltinOutcome::NeedsFfmpeg { unsupported } => self
+                .still_plan(path)
+                .await
+                .map(|plan| (plan.width, plan.height))
+                .map_err(|error| ffmpeg_failure(error, unsupported)),
         }
     }
 
@@ -347,7 +345,7 @@ impl DecoderPool {
             BuiltinOutcome::NeedsFfmpeg { unsupported } => {
                 let budget = self.memory_budget();
                 let decoded = async {
-                    let plan = ffmpeg_still::probe(path, budget).await?;
+                    let plan = self.still_plan(path).await?;
                     let pixels = ffmpeg_still::decode(path, &plan, bound, budget).await?;
                     Ok::<_, ffmpeg_still::FfmpegStillError>(DecodedImage {
                         has_alpha: pixels.has_transparent_pixel(),

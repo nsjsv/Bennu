@@ -53,12 +53,15 @@ run_in() {
         software) ;;
         *) echo "unknown gpu condition: $gpu" >&2; exit 2 ;;
     esac
-    # BENCH_BENNU_BUILD 指向本地构建目录（cargo 的 target/<profile>），用它的主程序和索引服务换掉镜像里的
+    # BENCH_BENNU_BUILD 指向本地构建目录（cargo 的 target/<profile>），用它的主程序和三个帮手换掉镜像里的
     # 发布包：开发时验证修复，或者测还没发版的提交。报告里的数用 `cargo build --release`（和发布包同一套
     # 编译设置），报告里写明是哪个提交。
     if [ -n "${BENCH_BENNU_BUILD:-}" ]; then
-        run_args+=(-v "$BENCH_BENNU_BUILD/app-ui:/usr/bin/bennu:ro"
-            -v "$BENCH_BENNU_BUILD/bennu-searchd:/usr/lib/bennu/bennu-searchd:ro")
+        run_args+=(-v "$BENCH_BENNU_BUILD/app-ui:/usr/bin/bennu:ro")
+        local helper
+        for helper in bennu-searchd bennu-decoder bennu-confine; do
+            run_args+=(-v "$BENCH_BENNU_BUILD/$helper:/usr/lib/bennu/$helper:ro")
+        done
     fi
     mkdir -p "$corpus" "$results"
     # 4 个不同的物理核，不给它们的 SMT 兄弟；bwrap（bennu-confine、glycin）要建用户命名空间、挂 proc，

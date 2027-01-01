@@ -173,7 +173,11 @@ fn fails_for_space(completion: FileOperationCompletion) {
     match completion {
         FileOperationCompletion::Failed { error, .. } => {
             eprintln!("{error}");
-            let says_so = ["No space left on device", "is free there"];
+            let says_so = [
+                "the disk is full",
+                "No space left on device",
+                "is free there",
+            ];
             assert!(says_so.iter().any(|words| error.contains(words)), "{error}");
         }
         other => panic!("盘满了应该失败：{other:?}"),

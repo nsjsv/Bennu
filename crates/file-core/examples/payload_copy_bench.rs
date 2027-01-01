@@ -15,8 +15,10 @@ use file_core::ops::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // 停着时等恢复要用；这里不停。
+    let runtime = tokio::runtime::Runtime::new().expect("建运行时");
+    let _entered = runtime.enter();
     let mut arguments = std::env::args().skip(1);
     let source = PathBuf::from(
         arguments
@@ -62,7 +64,6 @@ async fn main() {
         controls: &mut controls,
         progress: None,
     })
-    .await
     .expect("payload 搬运失败");
     let elapsed = start.elapsed();
     let gib_per_second = outcome.bytes as f64 / 1024.0 / 1024.0 / 1024.0 / elapsed.as_secs_f64();

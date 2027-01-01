@@ -1,7 +1,6 @@
 //! 把一项（普通文件、目录、符号链接）放到目标。
 //!
-//! 普通文件先写「.名字.part」，写完、元数据补好再改成正式名；目录直接建，再逐项放子项；
-//! 链接直接建。失败、取消时删掉这次自己建的、没换成正式名的 `.part`（2026-12-19 用户定：盘满失败后
+//! 普通文件先写「.名字.part」，写完、元数据补好再改成正式名，链接直接建（都在 `leaf`）；目录直接建，再逐项放子项。失败、取消时删掉这次自己建的、没换成正式名的 `.part`（2026-12-19 用户定：盘满失败后
 //! 隐藏的 `.part` 占着剩下的空间、用户找不到）；别的已经放好的都留着，不替用户删。程序被杀时来不及删，
 //! 留下的 `.part` 显示隐藏文件时认得出。
 //! 复制与跨盘移动共用这一套：移动把放好的源记下，刷盘以后再删（见 `source_removal`）。
@@ -9,38 +8,38 @@
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::fs;
 
-use crate::ops::transfer_strategy::{
-    copy_regular_file_payload, remove_unfinished_target, RegularFilePayloadCopy,
-    TransferStrategyEngine,
-};
+use crate::ops::transfer_strategy::TransferStrategyEngine;
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
-use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
-use crate::{delete_path_permanently, hidden_sibling_path, EntryNameKind, FileError};
+use crate::transfer_conflict::{
+    first_available_entry_path, first_available_entry_path_blocking,
+    transfer_target_metadata_if_exists,
+};
+use crate::{delete_path_permanently, EntryNameKind, FileError};
 
 use super::super::already_exists_error;
-use super::super::copy_verification::{verify_copied_directory, verify_copied_file};
+use super::super::copy_verification::verify_copied_directory;
 use super::super::metadata_loss::{MetadataKind, MetadataLossSummary};
 use super::super::run_blocking;
-use super::super::transfer_metadata::{apply_transfer_metadata, preserve_transfer_metadata};
+use super::super::transfer_metadata::apply_transfer_metadata;
 use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
+use super::leaf::{part_path, LeafAttempt, LeafPlacement};
 use super::nesting::{ensure_replacement_outlives_the_target, ensure_target_is_another_item};
 use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::swapping::{discard_staged, swap_in};
 use super::{
-    copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
-    StoppedTransfer, TransferConflictStrategy,
+    CopiedTarget, FileOperationControls, ProgressSender, StoppedTransfer, TransferConflictStrategy,
 };
 
 pub(super) struct Placement<'a> {
     pub(super) controls: &'a mut FileOperationControls,
     pub(super) progress: Option<&'a ProgressSender>,
-    pub(super) strategy_engine: Option<&'a TransferStrategyEngine>,
+    pub(super) strategy_engine: Option<&'a Arc<TransferStrategyEngine>>,
     pub(super) source_after: SourceAfterPlacement<'a>,
 }
 
@@ -55,6 +54,32 @@ impl Placement<'_> {
                 SourceAfterPlacement::Keep,
                 SourceAfterPlacement::RemoveLater,
             ),
+        }
+    }
+
+    fn leaf(&self, conflict_strategy: TransferConflictStrategy) -> LeafPlacement {
+        LeafPlacement {
+            controls: self.controls.clone(),
+            progress: self.progress.cloned(),
+            strategy_engine: self.strategy_engine.cloned(),
+            conflict_strategy,
+        }
+    }
+
+    fn leaf_placed(
+        &self,
+        from: &Path,
+        source_object: &TransferSourceObject,
+        target: PathBuf,
+        lost: BTreeSet<MetadataKind>,
+    ) -> CopiedTarget {
+        self.source_after.item_placed(from, &target, source_object);
+        let mut metadata_loss = MetadataLossSummary::default();
+        metadata_loss.record(&target, lost);
+        CopiedTarget {
+            target: Some(target),
+            metadata_loss,
+            leftover_backup: None,
         }
     }
 }
@@ -79,7 +104,7 @@ impl Destination {
 }
 
 /// 冲突策略在这里一次定下落点；`None` 表示这一项不做（跳过、合并时非目录对目录的冲突、源就是目标）。
-pub(super) async fn resolve_destination(
+pub(super) fn resolve_destination(
     from: &Path,
     to: &Path,
     source_metadata: &std::fs::Metadata,
@@ -88,9 +113,8 @@ pub(super) async fn resolve_destination(
     if from == to && conflict_strategy != TransferConflictStrategy::KeepBoth {
         return Ok(None);
     }
-    let Some(target_metadata) = transfer_target_metadata_if_exists(to)
-        .await
-        .map_err(|source| copy_error(from, to, source))?
+    let Some(target_metadata) =
+        transfer_target_metadata_if_exists(to).map_err(|source| copy_error(from, to, source))?
     else {
         return Ok(Some(Destination::Fresh(to.to_path_buf())));
     };
@@ -98,14 +122,12 @@ pub(super) async fn resolve_destination(
         TransferConflictStrategy::Fail => Err(copy_error(from, to, already_exists_error())),
         TransferConflictStrategy::Skip => Ok(None),
         TransferConflictStrategy::KeepBoth => {
-            first_available_entry_path(to, EntryNameKind::of_metadata(source_metadata))
-                .await
+            first_available_entry_path_blocking(to, EntryNameKind::of_metadata(source_metadata))
                 .map(|path| Some(Destination::Fresh(path)))
         }
         TransferConflictStrategy::Replace => {
             ensure_target_is_another_item(to, source_metadata, &target_metadata)?;
-            ensure_replacement_outlives_the_target(from, to, source_metadata, &target_metadata)
-                .await?;
+            ensure_replacement_outlives_the_target(from, to, source_metadata, &target_metadata)?;
             Ok(Some(Destination::Replace(to.to_path_buf())))
         }
         TransferConflictStrategy::Merge => {
@@ -118,7 +140,113 @@ pub(super) async fn resolve_destination(
     }
 }
 
+/// 源是什么、落在哪（`settle`），线程池里一趟看完；`None` 是这一项不做。
+pub(super) async fn look(
+    from: &Path,
+    settle: impl FnOnce(&Path, &TransferSourceObject) -> Result<Option<Destination>, FileError>
+        + Send
+        + 'static,
+) -> Result<Option<(TransferSourceObject, Destination)>, FileError> {
+    let from = from.to_path_buf();
+    run_blocking(move || {
+        let source_object = inspect_transfer_source(&from)?;
+        let destination = settle(&from, &source_object)?;
+        Ok(destination.map(|destination| (source_object, destination)))
+    })
+    .await
+}
+
+enum Looked {
+    Skipped,
+    Placed(CopiedTarget),
+    /// 文件夹，或者要换掉一个文件夹：还没动。
+    NeedsSteps(TransferSourceObject, Destination),
+}
+
+/// 同 [`look`]，文件和链接接着就在那一趟里放完。
+async fn look_and_place_leaf(
+    from: &Path,
+    settle: impl FnOnce(&Path, &TransferSourceObject) -> Result<Option<Destination>, FileError>
+        + Send
+        + 'static,
+    conflict_strategy: TransferConflictStrategy,
+    placement: &Placement<'_>,
+) -> Result<Looked, FileError> {
+    let mut leaf = placement.leaf(conflict_strategy);
+    let source = from.to_path_buf();
+    let attempted = run_blocking(move || {
+        let source_object = inspect_transfer_source(&source)?;
+        let Some(destination) = settle(&source, &source_object)? else {
+            return Ok(None);
+        };
+        let attempt = leaf.attempt(&source, destination, &source_object)?;
+        Ok(Some((source_object, attempt)))
+    })
+    .await?;
+    Ok(match attempted {
+        None => Looked::Skipped,
+        Some((source_object, LeafAttempt::Placed { target, lost })) => {
+            Looked::Placed(placement.leaf_placed(from, &source_object, target, lost))
+        }
+        Some((source_object, LeafAttempt::NeedsSteps(destination))) => {
+            Looked::NeedsSteps(source_object, destination)
+        }
+    })
+}
+
+/// 看一项、放一项；`None` 是这一项不做。
+pub(super) async fn look_and_place(
+    from: &Path,
+    settle: impl FnOnce(&Path, &TransferSourceObject) -> Result<Option<Destination>, FileError>
+        + Send
+        + 'static,
+    conflict_strategy: TransferConflictStrategy,
+    placement: &mut Placement<'_>,
+) -> Result<Option<CopiedTarget>, StoppedTransfer> {
+    match look_and_place_leaf(from, settle, conflict_strategy, placement).await? {
+        Looked::Skipped => Ok(None),
+        Looked::Placed(placed) => Ok(Some(placed)),
+        Looked::NeedsSteps(source_object, destination) => place_by_steps(
+            from,
+            destination,
+            &source_object,
+            conflict_strategy,
+            placement,
+        )
+        .await
+        .map(Some),
+    }
+}
+
+/// 放看好了的一项。
 pub(super) async fn place(
+    from: &Path,
+    destination: Destination,
+    source_object: &TransferSourceObject,
+    conflict_strategy: TransferConflictStrategy,
+    placement: &mut Placement<'_>,
+) -> Result<CopiedTarget, StoppedTransfer> {
+    let mut leaf = placement.leaf(conflict_strategy);
+    let (source, object) = (from.to_path_buf(), source_object.clone());
+    match run_blocking(move || leaf.attempt(&source, destination, &object)).await? {
+        LeafAttempt::Placed { target, lost } => {
+            Ok(placement.leaf_placed(from, source_object, target, lost))
+        }
+        LeafAttempt::NeedsSteps(destination) => {
+            place_by_steps(
+                from,
+                destination,
+                source_object,
+                conflict_strategy,
+                placement,
+            )
+            .await
+        }
+    }
+}
+
+/// 放一个文件夹，或者换掉一个文件夹（见 [`LeafAttempt::NeedsSteps`]）。
+async fn place_by_steps(
     from: &Path,
     destination: Destination,
     source_object: &TransferSourceObject,
@@ -127,7 +255,7 @@ pub(super) async fn place(
 ) -> Result<CopiedTarget, StoppedTransfer> {
     match destination {
         Destination::Fresh(to) => {
-            place_fresh(from, to, source_object, conflict_strategy, placement).await
+            place_new_directory(from, to, source_object, conflict_strategy, placement).await
         }
         Destination::MergeInto(to) => {
             let metadata_loss =
@@ -138,122 +266,69 @@ pub(super) async fn place(
                 leftover_backup: None,
             })
         }
-        Destination::Replace(to) => place_replacing(from, to, source_object, placement).await,
+        Destination::Replace(to) => place_by_swapping(from, to, source_object, placement).await,
     }
 }
 
-async fn place_fresh(
+async fn place_new_directory(
     from: &Path,
     to: PathBuf,
     source_object: &TransferSourceObject,
     conflict_strategy: TransferConflictStrategy,
     placement: &mut Placement<'_>,
 ) -> Result<CopiedTarget, StoppedTransfer> {
-    let kind = EntryNameKind::of_metadata(&source_object.metadata);
-    match &source_object.kind {
-        TransferSourceKind::RegularFile => {
-            let (part, lost) = write_part(from, &to, source_object, placement).await?;
-            let to = discarding_part_on_failure(
-                &part,
-                publish(from, &part, to, kind, conflict_strategy),
-            )
-            .await?;
-            placement.source_after.item_placed(from, &to, source_object);
-            Ok(single_entry(to, lost))
-        }
-        TransferSourceKind::SymbolicLink { .. } => {
-            let mut to = to;
-            let lost = loop {
-                match copy_symbolic_link_to_target(from, &to, source_object).await {
-                    // 定名之后才有人占了这个名字：「保留两者」换下一个可用的。
-                    Err(FileError::Copy { source, .. })
-                        if source.kind() == io::ErrorKind::AlreadyExists
-                            && conflict_strategy == TransferConflictStrategy::KeepBoth =>
-                    {
-                        to = first_available_entry_path(&to, kind).await?;
-                    }
-                    placed => break placed?,
-                }
-            };
-            placement.source_after.item_placed(from, &to, source_object);
-            Ok(single_entry(to, lost))
-        }
-        TransferSourceKind::Directory => {
-            let to = create_directory(from, to, conflict_strategy).await?;
-            let inside = match placement.source_after {
-                SourceAfterPlacement::Keep => None,
-                SourceAfterPlacement::RemoveLater(moved) => Some((moved, moved.staged())),
-            };
-            let placed = place_directory_tree(
-                from,
-                &to,
-                Some(source_object),
-                conflict_strategy,
-                &mut placement.recording_into(inside.as_ref().map(|(_, inside)| inside)),
-            )
-            .await;
-            match (inside, &placed) {
-                (None, _) => {}
-                (Some((moved, inside)), Ok(_)) => moved.tree_placed(from, inside),
-                (Some((moved, inside)), Err(_)) => moved.tree_interrupted(inside),
-            }
-            match placed {
-                Ok(metadata_loss) => Ok(CopiedTarget {
-                    target: Some(to),
-                    metadata_loss,
-                    leftover_backup: None,
-                }),
-                Err(error) => Err(StoppedTransfer {
-                    error,
-                    unfinished: Some(to),
-                }),
-            }
-        }
+    let to = create_directory(from, to, conflict_strategy).await?;
+    let inside = match placement.source_after {
+        SourceAfterPlacement::Keep => None,
+        SourceAfterPlacement::RemoveLater(moved) => Some((moved, moved.staged())),
+    };
+    let placed = place_directory_tree(
+        from,
+        &to,
+        Some(source_object),
+        conflict_strategy,
+        &mut placement.recording_into(inside.as_ref().map(|(_, inside)| inside)),
+    )
+    .await;
+    match (inside, &placed) {
+        (None, _) => {}
+        (Some((moved, inside)), Ok(_)) => moved.tree_placed(from, inside),
+        (Some((moved, inside)), Err(_)) => moved.tree_interrupted(inside),
+    }
+    match placed {
+        Ok(metadata_loss) => Ok(CopiedTarget {
+            target: Some(to),
+            metadata_loss,
+            leftover_backup: None,
+        }),
+        Err(error) => Err(StoppedTransfer {
+            error,
+            unfinished: Some(to),
+        }),
     }
 }
 
-/// 替换：普通文件、链接换普通文件、链接是一次 `rename`（原子地盖掉旧的）；牵涉目录时先把新内容完整放到
-/// 旁边的 `.part`，再把旧的挪成隐藏备份、新的改成正式名、最后删备份。
-async fn place_replacing(
+/// 替换牵涉文件夹：先把新内容完整放到旁边的 `.part`，再把旧的挪成隐藏备份、新的改成正式名、最后删备份。
+async fn place_by_swapping(
     from: &Path,
     to: PathBuf,
     source_object: &TransferSourceObject,
     placement: &mut Placement<'_>,
 ) -> Result<CopiedTarget, StoppedTransfer> {
-    let target_metadata = fs::symlink_metadata(&to)
-        .await
-        .map_err(|source| copy_error(from, &to, source))?;
     let kind = EntryNameKind::of_metadata(&source_object.metadata);
     let part = first_available_entry_path(&part_path(&to), kind).await?;
-    if !source_object.metadata.is_dir() && !target_metadata.is_dir() {
-        let lost = match &source_object.kind {
-            TransferSourceKind::RegularFile => {
-                write_part_at(from, &part, source_object, placement).await
-            }
-            _ => copy_symbolic_link_to_target(from, &part, source_object).await,
-        }
-        .map_err(|error| reported_at_final_name(error, &part, &to))?;
-        discarding_part_on_failure(&part, async {
-            fs::rename(&part, &to)
-                .await
-                .map_err(|source| copy_error(from, &to, source))
-        })
-        .await?;
-        placement.source_after.item_placed(from, &to, source_object);
-        return Ok(single_entry(to, lost));
-    }
     // 换进去之前出错、取消时一个源都不能删，所以先记在另一份里。
     let staged = match placement.source_after {
         SourceAfterPlacement::Keep => None,
         SourceAfterPlacement::RemoveLater(moved) => Some((moved, moved.staged())),
     };
-    let placed = place_fresh(
+    let placed = Box::pin(place(
         from,
-        part.clone(),
+        Destination::Fresh(part.clone()),
         source_object,
         TransferConflictStrategy::Fail,
         &mut placement.recording_into(staged.as_ref().map(|(_, staged)| staged)),
-    )
+    ))
     .await;
     let placed = match placed {
         Ok(placed) => placed,
@@ -365,15 +440,13 @@ enum TreeStep {
 
 /// 子项要放进的目录是这次新建的，还是本来就有（合并进去）。新建的目录里本来什么都没有，子项不用先查
 /// 目标在不在：落名用的都是不覆盖的原语，真有别人同时放了同名的东西也只会报冲突，不会盖掉。
-/// 一个小文件省一趟线程池。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TargetDirectory {
     Created,
     Existing,
 }
 
-/// 一个目录下的子项按目标盘的并行度同时放。一个小文件要在线程池里来回好几趟（打开、建 `.part`、
-/// 校验、补元数据、改名），一个接一个放时，10 万个小文件的文件夹要 17 s（2026-11-28 实测，cp 2.2 s）。
+/// 一个目录下的子项按目标盘的并行度同时放，一个文件一趟线程池。
 /// 子目录在这里建好，它的子项和元数据交回外层的步骤栈，目录元数据照样等所有后代放完才补。
 /// 一项出错就不再开始新的，已经在放的放完，再报第一个错误。
 async fn place_children(
@@ -397,9 +470,7 @@ async fn place_children(
     let mut entries = fs::read_dir(source_directory)
         .await
         .map_err(|source| copy_error(source_directory, target_directory, source))?;
-    let parallelism = placement
-        .strategy_engine
-        .map_or(1, TransferStrategyEngine::parallelism);
+    let engine = placement.strategy_engine;
     let siblings = Siblings {
         into,
         conflict_strategy,
@@ -411,7 +482,10 @@ async fn place_children(
     let mut listing = true;
     let mut first_error = None;
     loop {
-        while listing && first_error.is_none() && running.len() < parallelism {
+        while listing
+            && first_error.is_none()
+            && running.len() < engine.map_or(1, |engine| engine.parallelism())
+        {
             match entries.next_entry().await {
                 Ok(Some(entry)) => running.push(place_child(
                     entry.path(),
@@ -454,7 +528,7 @@ struct Siblings<'a> {
     into: TargetDirectory,
     conflict_strategy: TransferConflictStrategy,
     progress: Option<&'a ProgressSender>,
-    strategy_engine: Option<&'a TransferStrategyEngine>,
+    strategy_engine: Option<&'a Arc<TransferStrategyEngine>>,
     source_after: SourceAfterPlacement<'a>,
 }
 
@@ -474,32 +548,35 @@ async fn place_child(
     } = siblings;
     controls.wait_until_running().await?;
     let source_child = source_child.as_path();
-    let source_object = inspect_transfer_source(source_child).await?;
-    // 合并时子目录接着合并，子文件、链接撞名就留着已有的。
-    let child_strategy = match (&source_object.kind, conflict_strategy) {
-        (TransferSourceKind::Directory, _) => conflict_strategy,
-        (_, TransferConflictStrategy::Merge) => TransferConflictStrategy::Skip,
-        _ => conflict_strategy,
-    };
-    let destination = match into {
-        TargetDirectory::Created => Some(Destination::Fresh(target_child)),
-        TargetDirectory::Existing => {
-            resolve_destination(
-                source_child,
-                &target_child,
-                &source_object.metadata,
-                child_strategy,
-            )
-            .await?
+    let settle = move |from: &Path, source_object: &TransferSourceObject| {
+        match into {
+            TargetDirectory::Created => return Ok(Some(Destination::Fresh(target_child))),
+            TargetDirectory::Existing => {}
         }
+        // 合并时子目录接着合并，子文件、链接撞名就留着已有的。
+        let child_strategy = match (&source_object.kind, conflict_strategy) {
+            (TransferSourceKind::Directory, _) => conflict_strategy,
+            (_, TransferConflictStrategy::Merge) => TransferConflictStrategy::Skip,
+            _ => conflict_strategy,
+        };
+        resolve_destination(from, &target_child, &source_object.metadata, child_strategy)
     };
-    let Some(destination) = destination else {
-        return Ok(PlacedChild::Skipped);
+    let mut placement = Placement {
+        controls: &mut controls,
+        progress,
+        strategy_engine,
+        source_after,
+    };
+    let looked = look_and_place_leaf(source_child, settle, conflict_strategy, &placement).await?;
+    let (source_object, destination) = match looked {
+        Looked::Skipped => return Ok(PlacedChild::Skipped),
+        Looked::Placed(placed) => return Ok(PlacedChild::Leaf(placed.metadata_loss)),
+        Looked::NeedsSteps(source_object, destination) => (source_object, destination),
     };
     let source = source_child.to_path_buf();
-    match (&source_object.kind, destination) {
-        (TransferSourceKind::Directory, Destination::Fresh(target_child)) => {
-            let target = create_directory(source_child, target_child, child_strategy).await?;
+    match destination {
+        Destination::Fresh(target_child) => {
+            let target = create_directory(source_child, target_child, conflict_strategy).await?;
             Ok(PlacedChild::Directory(vec![
                 TreeStep::RemoveSourceDirectory {
                     source: source.clone(),
@@ -516,30 +593,23 @@ async fn place_child(
                 },
             ]))
         }
-        (TransferSourceKind::Directory, Destination::MergeInto(target)) => {
-            Ok(PlacedChild::Directory(vec![
-                TreeStep::RemoveSourceDirectory {
-                    source: source.clone(),
-                },
-                TreeStep::PlaceChildren {
-                    source,
-                    target,
-                    into: TargetDirectory::Existing,
-                },
-            ]))
-        }
-        (_, destination) => {
-            let placed = Box::pin(place(
+        Destination::MergeInto(target) => Ok(PlacedChild::Directory(vec![
+            TreeStep::RemoveSourceDirectory {
+                source: source.clone(),
+            },
+            TreeStep::PlaceChildren {
+                source,
+                target,
+                into: TargetDirectory::Existing,
+            },
+        ])),
+        Destination::Replace(_) => {
+            let placed = Box::pin(place_by_steps(
                 source_child,
                 destination,
                 &source_object,
-                child_strategy,
-                &mut Placement {
-                    controls: &mut controls,
-                    progress,
-                    strategy_engine,
-                    source_after,
-                },
+                conflict_strategy,
+                &mut placement,
             ))
             .await
             .map_err(|stopped| stopped.error)?;
@@ -568,102 +638,6 @@ async fn create_directory(
     }
 }
 
-/// 写到 `.名字.part`（被占用时取下一个可用的 `.part` 名），返回 `.part` 的路径和没能保留的元数据。
-async fn write_part(
-    from: &Path,
-    to: &Path,
-    source_object: &TransferSourceObject,
-    placement: &mut Placement<'_>,
-) -> Result<(PathBuf, BTreeSet<MetadataKind>), FileError> {
-    // 先直接新建「.名字.part」，被占用了才去找下一个空名：先查再建要多走一趟线程池，还挡不住
-    // 查完之后才出现的同名文件。
-    let mut part = part_path(to);
-    loop {
-        match write_part_at(from, &part, source_object, placement).await {
-            Err(FileError::Copy { source, .. })
-                if source.kind() == io::ErrorKind::AlreadyExists =>
-            {
-                part = first_available_entry_path(&part, EntryNameKind::File).await?;
-            }
-            Err(error) => return Err(reported_at_final_name(error, &part, to)),
-            Ok(lost) => return Ok((part, lost)),
-        }
-    }
-}
-
-async fn write_part_at(
-    from: &Path,
-    part: &Path,
-    source_object: &TransferSourceObject,
-    placement: &mut Placement<'_>,
-) -> Result<BTreeSet<MetadataKind>, FileError> {
-    let metadata = &source_object.metadata;
-    let local_engine;
-    let engine = match placement.strategy_engine {
-        Some(engine) => engine,
-        None => {
-            local_engine = TransferStrategyEngine::probe(metadata.dev(), part);
-            &local_engine
-        }
-    };
-    // 没拷完时 `copy_regular_file_payload` 自己删掉它建的 `.part`；拷完以后的每一步失败在这里删。
-    copy_regular_file_payload(RegularFilePayloadCopy {
-        source: from,
-        target: part,
-        source_device: metadata.dev(),
-        bytes_total: metadata.len(),
-        engine,
-        controls: placement.controls,
-        progress: placement.progress,
-    })
-    .await?;
-    discarding_part_on_failure(part, finish_part(from, part, source_object, placement)).await
-}
-
-/// 拷完的 `.part`：校验写好的类型、长度，再补元数据。
-async fn finish_part(
-    from: &Path,
-    part: &Path,
-    source_object: &TransferSourceObject,
-    placement: &mut Placement<'_>,
-) -> Result<BTreeSet<MetadataKind>, FileError> {
-    placement.controls.wait_until_running().await?;
-    // 校验写好的类型、长度，再补元数据：放在线程池的同一趟里，小文件少一次线程往返。
-    let (source, part, source_object) = (
-        from.to_path_buf(),
-        part.to_path_buf(),
-        source_object.clone(),
-    );
-    let lost = run_blocking(move || {
-        verify_copied_file(&source, &part, &source_object.metadata)?;
-        preserve_transfer_metadata(&source, &part, &source_object)
-    })
-    .await?;
-    placement.controls.wait_until_running().await?;
-    Ok(lost)
-}
-
-/// `.part` 改成正式名，绝不覆盖；定名之后有人抢先用了这个名字时，「保留两者」换下一个。
-async fn publish(
-    from: &Path,
-    part: &Path,
-    mut to: PathBuf,
-    kind: EntryNameKind,
-    conflict_strategy: TransferConflictStrategy,
-) -> Result<PathBuf, FileError> {
-    loop {
-        match rename_without_replacing(part, &to).await {
-            Ok(()) => return Ok(to),
-            Err(NoReplaceRenameError::TargetExists)
-                if conflict_strategy == TransferConflictStrategy::KeepBoth =>
-            {
-                to = first_available_entry_path(&to, kind).await?;
-            }
-            Err(error) => return Err(copy_error(from, &to, error.into_io_error())),
-        }
-    }
-}
-
 pub(super) async fn rename_without_replacing(
     from: &Path,
     to: &Path,
@@ -676,38 +650,13 @@ pub(super) async fn rename_without_replacing(
     .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
 }
 
-/// 这次自己建的 `.part` 没换成正式名就失败、取消了：删掉，不留着占盘。返回原来的错：用户要知道的是复制为什么
-/// 没成；删不掉时另记警告。
-async fn discarding_part_on_failure<T>(
-    part: &Path,
-    step: impl std::future::Future<Output = Result<T, FileError>>,
-) -> Result<T, FileError> {
-    let result = step.await;
-    if result.is_err() {
-        remove_unfinished_target(part).await;
-    }
-    result
-}
-
-/// 「.名字.part」：没写完的文件在目标里的样子。点开头平时看不见（进度由界面的占位行显示）；
-/// 显示隐藏文件时仍认得出是哪个文件、没写完。
-fn part_path(to: &Path) -> PathBuf {
-    hidden_sibling_path(to, ".part")
-}
-
-fn single_entry(target: PathBuf, lost: BTreeSet<MetadataKind>) -> CopiedTarget {
-    let mut metadata_loss = MetadataLossSummary::default();
-    metadata_loss.record(&target, lost);
-    CopiedTarget {
-        target: Some(target),
-        metadata_loss,
-        leftover_backup: None,
-    }
-}
-
 /// 临时名（文件的 `.part`、替换目录时整棵新内容所在的 `.part`）只是放的过程：一项放失败时报用户要的
 /// 位置，里面的子项按同样换算。放的过程中带目标路径的错误都在这里列着，其余的不带目标路径。
-fn reported_at_final_name(error: FileError, staged: &Path, final_path: &Path) -> FileError {
+pub(super) fn reported_at_final_name(
+    error: FileError,
+    staged: &Path,
+    final_path: &Path,
+) -> FileError {
     let rebased = |path: PathBuf| super::super::rebased_path(path, staged, final_path);
     match error {
         FileError::Copy { from, to, source } => FileError::Copy {

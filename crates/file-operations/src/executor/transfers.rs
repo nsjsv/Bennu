@@ -90,11 +90,10 @@ pub(super) async fn run_queued_transfers(
         output,
     };
     let engines = strategy_engines(&transfers).await;
-    let parallelism = engines
-        .values()
-        .map(|engine| engine.parallelism())
-        .max()
-        .unwrap_or(1);
+    let parallelism = || {
+        let each = engines.values().map(|engine| engine.parallelism());
+        each.max().unwrap_or(1)
+    };
     let (progress_sender, mut progress_events) = tokio::sync::mpsc::unbounded_channel();
     let mut running = tokio::task::JoinSet::new();
     let mut pending = transfers.iter().cloned().enumerate();
@@ -102,7 +101,7 @@ pub(super) async fn run_queued_transfers(
     let mut stopped: Option<FileError> = None;
     let mut unfinished = UnfinishedMoves::default();
     loop {
-        while stopped.is_none() && running.len() < parallelism {
+        while stopped.is_none() && running.len() < parallelism() {
             let Some((index, transfer)) = pending.next() else {
                 break;
             };

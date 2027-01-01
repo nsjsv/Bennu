@@ -30,6 +30,16 @@ fn controls() -> FileOperationControls {
 }
 
 /// 一个目录：两个文件（1 字节、5000 字节）、一个链接、一个空子目录。
+fn tallied(
+    root: &Path,
+    footprint: Footprint,
+    controls: &FileOperationControls,
+    scanned: &AtomicUsize,
+) -> Result<(TransferTally, u64), TallyError> {
+    let metadata = std::fs::symlink_metadata(root).unwrap();
+    tally_tree(root, &metadata, footprint, controls, scanned)
+}
+
 fn folder(root: &Path) -> PathBuf {
     let folder = root.join("folder");
     std::fs::create_dir_all(folder.join("empty")).unwrap();
@@ -45,8 +55,7 @@ fn a_tree_counts_files_and_links_and_whole_blocks() {
     let folder = folder(directory.path());
     let scanned = AtomicUsize::new(0);
 
-    let Ok((tally, allocated)) = tally_tree(&folder, whole(32 * 1024), &controls(), &scanned)
-    else {
+    let Ok((tally, allocated)) = tallied(&folder, whole(32 * 1024), &controls(), &scanned) else {
         panic!("the folder is readable");
     };
 
@@ -66,7 +75,7 @@ fn a_tree_counts_files_and_links_and_whole_blocks() {
 fn an_empty_folder_still_counts_as_one_item() {
     let directory = tempdir().unwrap();
     let scanned = AtomicUsize::new(0);
-    let Ok((tally, _)) = tally_tree(directory.path(), whole(4096), &controls(), &scanned) else {
+    let Ok((tally, _)) = tallied(directory.path(), whole(4096), &controls(), &scanned) else {
         panic!("readable");
     };
     assert_eq!(tally, TransferTally { files: 1, bytes: 0 });
@@ -82,8 +91,7 @@ fn a_file_with_holes_needs_only_what_was_written_where_holes_stay() {
     file.set_len(1 << 40).unwrap();
     let needed = |target| {
         let footprint = Footprint::between(Some(facts(1, EXT4_SUPER_MAGIC)), Some(target));
-        let Ok((tally, allocated)) =
-            tally_tree(&disk, footprint, &controls(), &AtomicUsize::new(0))
+        let Ok((tally, allocated)) = tallied(&disk, footprint, &controls(), &AtomicUsize::new(0))
         else {
             panic!("readable");
         };
@@ -176,7 +184,7 @@ async fn a_skipped_item_whose_target_exists_needs_no_space_and_unreadable_items_
             bytes: 5001
         })
     );
-    assert!(survey.items[0].demand.is_none());
+    assert!(survey.demands.is_empty());
     assert_eq!(survey.tally(1), None);
     assert_eq!(survey.space_shortage().await, None);
 }

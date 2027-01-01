@@ -1,12 +1,15 @@
 use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::Path;
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::payload_copy::{copy_regular_file_payload, RegularFilePayloadCopy};
+use super::payload_copy::{copy_regular_file_payload, PayloadCopyOutcome, RegularFilePayloadCopy};
 use super::{PayloadCopyStrategy, TransferStrategyEngine};
-use crate::ops::copy::{CopyProgress, FileOperationControls, FileOperationRunState};
+use crate::ops::copy::{
+    CopyProgress, FileOperationControls, FileOperationRunState, ProgressSender,
+};
 use crate::FileError;
 
 fn running_controls() -> FileOperationControls {
@@ -16,7 +19,7 @@ fn running_controls() -> FileOperationControls {
 #[test]
 fn initial_strategy_follows_device_pair() {
     let directory = tempfile::tempdir().unwrap();
-    let engine = TransferStrategyEngine::probe(7, directory.path());
+    let engine = Arc::new(TransferStrategyEngine::probe(7, directory.path()));
     assert_eq!(
         engine.strategy(7, 7),
         PayloadCopyStrategy::KernelClone,
@@ -32,7 +35,7 @@ fn initial_strategy_follows_device_pair() {
 #[test]
 fn ladder_downgrades_monotonically_and_never_upgrades() {
     let directory = tempfile::tempdir().unwrap();
-    let engine = TransferStrategyEngine::probe(7, directory.path());
+    let engine = Arc::new(TransferStrategyEngine::probe(7, directory.path()));
 
     engine.record_kernel_clone_unsupported(7, 7);
     assert_eq!(engine.strategy(7, 7), PayloadCopyStrategy::KernelRange);
@@ -66,8 +69,48 @@ fn parallelism_follows_device_capabilities_table() {
     );
 }
 
+/// 克隆时路数多了只是在抢文件夹的锁；要读内容的照盘的本事开满。
+#[test]
+fn cloning_places_fewer_files_at_once_than_reading_them() {
+    let engine = TransferStrategyEngine {
+        parallelism: 12,
+        ..TransferStrategyEngine::probe(7, Path::new("/"))
+    };
+
+    assert_eq!(engine.parallelism(), 12);
+    engine.record_copied(PayloadCopyStrategy::KernelClone);
+    assert_eq!(engine.parallelism(), 4);
+    engine.record_copied(PayloadCopyStrategy::KernelSend);
+    assert_eq!(engine.parallelism(), 12);
+}
+
 fn parallelism_case(is_fuse: bool, is_rotational: bool, is_nvme: bool, cpus: usize) -> usize {
     super::parallelism_from_capabilities(is_fuse, is_rotational, is_nvme, cpus)
+}
+
+/// 搬一个文件，和真用时一样在阻塞线程里。
+async fn payload_copied(
+    source: &Path,
+    target: &Path,
+    engine: &Arc<TransferStrategyEngine>,
+    mut controls: FileOperationControls,
+    progress: Option<&ProgressSender>,
+) -> Result<PayloadCopyOutcome, FileError> {
+    let (source, target) = (source.to_path_buf(), target.to_path_buf());
+    let (engine, progress) = (Arc::clone(engine), progress.cloned());
+    crate::ops::run_blocking(move || {
+        let metadata = std::fs::symlink_metadata(&source).unwrap();
+        copy_regular_file_payload(RegularFilePayloadCopy {
+            source: &source,
+            target: &target,
+            source_device: metadata.dev(),
+            bytes_total: metadata.len(),
+            engine: &engine,
+            controls: &mut controls,
+            progress: progress.as_ref(),
+        })
+    })
+    .await
 }
 
 async fn write_random_file(path: &std::path::Path, size: usize) -> Vec<u8> {
@@ -86,18 +129,18 @@ async fn payload_copy_preserves_content_on_default_ladder() {
     let target_path = directory.path().join("target.bin");
     let content = write_random_file(&source_path, 3 * 1024 * 1024).await;
     let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-    let engine = TransferStrategyEngine::probe(source_device, directory.path());
-    let mut controls = running_controls();
-
-    let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-        source: &source_path,
-        target: &target_path,
+    let engine = Arc::new(TransferStrategyEngine::probe(
         source_device,
-        bytes_total: content.len() as u64,
-        engine: &engine,
-        controls: &mut controls,
-        progress: None,
-    })
+        directory.path(),
+    ));
+
+    let outcome = payload_copied(
+        &source_path,
+        &target_path,
+        &engine,
+        running_controls(),
+        None,
+    )
     .await
     .unwrap();
 
@@ -118,17 +161,14 @@ async fn forced_user_loop_copies_and_second_file_hits_cached_strategy() {
     engine.force_strategy(source_device, source_device, PayloadCopyStrategy::UserLoop);
 
     for index in 0..2 {
-        let mut controls = running_controls();
         let target_path = directory.path().join(format!("target{index}.bin"));
-        let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-            source: &source_path,
-            target: &target_path,
-            source_device,
-            bytes_total: content.len() as u64,
-            engine: &engine,
-            controls: &mut controls,
-            progress: None,
-        })
+        let outcome = payload_copied(
+            &source_path,
+            &target_path,
+            &engine,
+            running_controls(),
+            None,
+        )
         .await
         .unwrap();
         assert_eq!(outcome.strategy, PayloadCopyStrategy::UserLoop);
@@ -143,21 +183,21 @@ async fn a_file_larger_than_one_chunk_is_copied_whole_by_sendfile() {
     let source_path = directory.path().join("source.bin");
     let content = write_random_file(&source_path, 17 * 1024 * 1024 + 123).await;
     let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-    let engine = TransferStrategyEngine::probe(source_device, directory.path());
+    let engine = Arc::new(TransferStrategyEngine::probe(
+        source_device,
+        directory.path(),
+    ));
     engine.record_kernel_clone_unsupported(source_device, source_device);
     engine.record_kernel_range_unsupported(source_device, source_device);
-    let mut controls = running_controls();
 
     let target_path = directory.path().join("target.bin");
-    let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-        source: &source_path,
-        target: &target_path,
-        source_device,
-        bytes_total: content.len() as u64,
-        engine: &engine,
-        controls: &mut controls,
-        progress: None,
-    })
+    let outcome = payload_copied(
+        &source_path,
+        &target_path,
+        &engine,
+        running_controls(),
+        None,
+    )
     .await
     .unwrap();
 
@@ -172,24 +212,24 @@ async fn unsupported_ladder_falls_back_to_user_loop_and_still_copies() {
     let source_path = directory.path().join("source.bin");
     let content = write_random_file(&source_path, 2 * 1024 * 1024).await;
     let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-    let engine = TransferStrategyEngine::probe(source_device, directory.path());
+    let engine = Arc::new(TransferStrategyEngine::probe(
+        source_device,
+        directory.path(),
+    ));
     // 同时钉死克隆与快拷都"不支持",模拟老文件系统:阶梯必须一路降级到
     // 用户态循环并完成搬运,而不是报错。
     engine.record_kernel_clone_unsupported(source_device, source_device);
     engine.record_kernel_range_unsupported(source_device, source_device);
     engine.record_kernel_send_unsupported(source_device, source_device);
-    let mut controls = running_controls();
 
     let target_path = directory.path().join("target.bin");
-    let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-        source: &source_path,
-        target: &target_path,
-        source_device,
-        bytes_total: content.len() as u64,
-        engine: &engine,
-        controls: &mut controls,
-        progress: None,
-    })
+    let outcome = payload_copied(
+        &source_path,
+        &target_path,
+        &engine,
+        running_controls(),
+        None,
+    )
     .await
     .unwrap();
 
@@ -203,22 +243,22 @@ async fn progress_events_are_monotonic_and_end_at_total() {
     let source_path = directory.path().join("source.bin");
     let content = write_random_file(&source_path, 9 * 1024 * 1024).await;
     let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-    let engine = TransferStrategyEngine::probe(source_device, directory.path());
+    let engine = Arc::new(TransferStrategyEngine::probe(
+        source_device,
+        directory.path(),
+    ));
     // 9 MiB 源 + 4 MiB 缓冲固定产生 3 个进度事件,断言与宿主文件系统无关。
     engine.force_strategy(source_device, source_device, PayloadCopyStrategy::UserLoop);
     let (sender, receiver) = mpsc::unbounded_channel::<CopyProgress>();
-    let mut controls = running_controls();
 
     let target_path = directory.path().join("target.bin");
-    copy_regular_file_payload(RegularFilePayloadCopy {
-        source: &source_path,
-        target: &target_path,
-        source_device,
-        bytes_total: content.len() as u64,
-        engine: &engine,
-        controls: &mut controls,
-        progress: Some(&sender),
-    })
+    payload_copied(
+        &source_path,
+        &target_path,
+        &engine,
+        running_controls(),
+        Some(&sender),
+    )
     .await
     .unwrap();
     drop(sender);
@@ -276,19 +316,20 @@ async fn holes_are_skipped_and_stay_holes() {
             PayloadCopyStrategy::KernelSend,
             PayloadCopyStrategy::UserLoop,
         ] {
-            let engine = TransferStrategyEngine::probe(metadata.dev(), directory.path());
+            let engine = Arc::new(TransferStrategyEngine::probe(
+                metadata.dev(),
+                directory.path(),
+            ));
             engine.force_strategy(metadata.dev(), metadata.dev(), strategy);
             let (sender, mut receiver) = mpsc::unbounded_channel::<CopyProgress>();
             let target_path = directory.path().join(format!("target{index}-{strategy:?}"));
-            let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-                source: &source_path,
-                target: &target_path,
-                source_device: metadata.dev(),
-                bytes_total: metadata.len(),
-                engine: &engine,
-                controls: &mut running_controls(),
-                progress: Some(&sender),
-            })
+            let outcome = payload_copied(
+                &source_path,
+                &target_path,
+                &engine,
+                running_controls(),
+                Some(&sender),
+            )
             .await
             .unwrap();
             drop(sender);
@@ -335,22 +376,22 @@ async fn every_strategy_reports_one_start_and_one_completion_per_file() {
         let source_path = directory.path().join(format!("source-{size}-{strategy:?}"));
         write_random_file(&source_path, size).await;
         let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-        let engine = TransferStrategyEngine::probe(source_device, directory.path());
+        let engine = Arc::new(TransferStrategyEngine::probe(
+            source_device,
+            directory.path(),
+        ));
         if let Some(strategy) = strategy {
             engine.force_strategy(source_device, source_device, strategy);
         }
         let (sender, mut receiver) = mpsc::unbounded_channel::<CopyProgress>();
-        let mut controls = running_controls();
 
-        copy_regular_file_payload(RegularFilePayloadCopy {
-            source: &source_path,
-            target: &directory.path().join(format!("target-{size}-{strategy:?}")),
-            source_device,
-            bytes_total: size as u64,
-            engine: &engine,
-            controls: &mut controls,
-            progress: Some(&sender),
-        })
+        payload_copied(
+            &source_path,
+            &directory.path().join(format!("target-{size}-{strategy:?}")),
+            &engine,
+            running_controls(),
+            Some(&sender),
+        )
         .await
         .unwrap();
         drop(sender);
@@ -373,7 +414,7 @@ async fn every_strategy_reports_one_start_and_one_completion_per_file() {
 async fn cancel_while_paused_in_user_loop_returns_cancelled() {
     let directory = tempfile::tempdir().unwrap();
     let source_path = directory.path().join("source.bin");
-    let content = write_random_file(&source_path, 1024 * 1024).await;
+    write_random_file(&source_path, 1024 * 1024).await;
     let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
     let engine = Arc::new(TransferStrategyEngine::probe(
         source_device,
@@ -390,25 +431,15 @@ async fn cancel_while_paused_in_user_loop_returns_cancelled() {
 
     let target_path = directory.path().join("target.bin");
     let copy_task = tokio::spawn(async move {
-        let mut controls = controls;
-        copy_regular_file_payload(RegularFilePayloadCopy {
-            source: &source_path,
-            target: &target_path,
-            source_device,
-            bytes_total: content.len() as u64,
-            engine: &engine,
-            controls: &mut controls,
-            progress: None,
-        })
-        .await
+        payload_copied(&source_path, &target_path, &engine, controls, None).await
     });
     cancellation.cancel();
     let error = copy_task.await.unwrap().unwrap_err();
     assert!(matches!(error, FileError::Cancelled));
 }
 
-/// 内核搬运每块之间让出线程：同一条线程上的进度接收方在文件拷完之前就收到中途的进度（#5）。
-/// 单线程运行时里，不让的话接收方要等整个文件拷完才轮到。
+/// 内核搬运不占着异步那边的线程：进度接收方在文件拷完之前就收到中途的进度（#5）。单线程运行时里，
+/// 占着的话接收方要等整个文件拷完才轮到。
 #[tokio::test]
 async fn progress_of_a_kernel_copy_is_seen_before_the_file_is_done() {
     let directory = tempfile::tempdir().unwrap();
@@ -417,10 +448,12 @@ async fn progress_of_a_kernel_copy_is_seen_before_the_file_is_done() {
         PayloadCopyStrategy::KernelSend,
     ] {
         let source_path = directory.path().join(format!("source-{strategy:?}"));
-        let content = write_random_file(&source_path, 24 * 1024 * 1024).await;
-        let total = content.len() as u64;
+        write_random_file(&source_path, 24 * 1024 * 1024).await;
         let source_device = std::fs::symlink_metadata(&source_path).unwrap().dev();
-        let engine = TransferStrategyEngine::probe(source_device, directory.path());
+        let engine = Arc::new(TransferStrategyEngine::probe(
+            source_device,
+            directory.path(),
+        ));
         engine.force_strategy(source_device, source_device, strategy);
         let (sender, mut receiver) = mpsc::unbounded_channel::<CopyProgress>();
         let midway = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -432,17 +465,14 @@ async fn progress_of_a_kernel_copy_is_seen_before_the_file_is_done() {
                 }
             }
         });
-        let mut controls = running_controls();
 
-        let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
-            source: &source_path,
-            target: &directory.path().join(format!("target-{strategy:?}")),
-            source_device,
-            bytes_total: total,
-            engine: &engine,
-            controls: &mut controls,
-            progress: Some(&sender),
-        })
+        let outcome = payload_copied(
+            &source_path,
+            &directory.path().join(format!("target-{strategy:?}")),
+            &engine,
+            running_controls(),
+            Some(&sender),
+        )
         .await
         .unwrap();
         let seen_before_done = midway.load(std::sync::atomic::Ordering::SeqCst);

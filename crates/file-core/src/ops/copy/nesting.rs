@@ -7,15 +7,14 @@
 use std::fs::Metadata;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::{FileError, Refusal};
 
-use super::super::run_blocking;
 use super::placement::copy_error;
 
 /// 文件夹不能放进它自己里面：一边放一边在源里长出新东西，会一直递归到路径过长、写满盘。
-pub(super) async fn ensure_directory_is_not_placed_inside_itself(
+pub(super) fn ensure_directory_is_not_placed_inside_itself(
     from: &Path,
     to: &Path,
     source_metadata: &Metadata,
@@ -23,45 +22,41 @@ pub(super) async fn ensure_directory_is_not_placed_inside_itself(
     if !source_metadata.is_dir() {
         return Ok(());
     }
-    let source = Identity::of(source_metadata);
-    let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    run_blocking(move || {
-        if parent_lies_in(&to, source).map_err(|error| copy_error(&from, &to, error))? {
-            return Err(FileError::Refused {
-                path: to,
-                reason: Refusal::DirectoryIntoItself,
-            });
-        }
-        Ok(())
-    })
-    .await
+    if parent_lies_in(to, Identity::of(source_metadata))
+        .map_err(|error| copy_error(from, to, error))?
+    {
+        return Err(FileError::Refused {
+            path: to.to_path_buf(),
+            reason: Refusal::DirectoryIntoItself,
+        });
+    }
+    Ok(())
 }
 
 /// 换上去的东西不能靠被换掉的活着：旧目标里装着源、源是链接而它指着的就在旧目标里（或就是它），替换完
 /// 源和它指着的内容一起没了。在动旧目标之前拒绝。
-pub(super) async fn ensure_replacement_outlives_the_target(
+pub(super) fn ensure_replacement_outlives_the_target(
     from: &Path,
     to: &Path,
     source_metadata: &Metadata,
     target_metadata: &Metadata,
 ) -> Result<(), FileError> {
     let target = Identity::of(target_metadata);
-    let source_is_link = source_metadata.is_symlink();
-    let target_is_directory = target_metadata.is_dir();
-    let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    run_blocking(move || {
-        let refused = |path: PathBuf, reason| Err(FileError::Refused { path, reason });
-        if target_is_directory
-            && parent_lies_in(&from, target).map_err(|error| copy_error(&from, &to, error))?
-        {
-            return refused(to, Refusal::ReplacingItsSource);
-        }
-        if source_is_link && link_leads_into(&from, target) {
-            return refused(to, Refusal::LinkOverWhatItPointsTo);
-        }
-        Ok(())
-    })
-    .await
+    let refused = |reason| {
+        Err(FileError::Refused {
+            path: to.to_path_buf(),
+            reason,
+        })
+    };
+    if target_metadata.is_dir()
+        && parent_lies_in(from, target).map_err(|error| copy_error(from, to, error))?
+    {
+        return refused(Refusal::ReplacingItsSource);
+    }
+    if source_metadata.is_symlink() && link_leads_into(from, target) {
+        return refused(Refusal::LinkOverWhatItPointsTo);
+    }
+    Ok(())
 }
 
 /// 源和目标不能是同一个文件：同一个文件的两个硬链接、经链接目录写成两条路径的同一个。改名盖上去什么也不做却说做成了，

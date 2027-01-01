@@ -11,11 +11,9 @@ use crate::transfer_conflict::first_available_entry_path;
 use crate::{delete_path_permanently, EntryNameKind, FileError};
 
 use super::super::metadata_loss::MetadataLossSummary;
-use super::super::transfer_object::{
-    inspect_transfer_source, TransferSourceKind, TransferSourceObject,
-};
+use super::super::transfer_object::{TransferSourceKind, TransferSourceObject};
 use super::placement::{
-    move_error, place, rename_without_replacing, resolve_destination, Destination, Placement,
+    look, move_error, place, rename_without_replacing, resolve_destination, Destination, Placement,
 };
 use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::swapping::{backup_path, not_swapped, put_back};
@@ -162,19 +160,16 @@ async fn merge_by_moving_children(
     {
         placement.controls.wait_until_running().await?;
         let source_child = entry.path();
-        let source_object = inspect_transfer_source(&source_child).await?;
-        let child_strategy = match source_object.kind {
+        let target_child = to.join(entry.file_name());
+        let strategy_for = move |source_object: &TransferSourceObject| match source_object.kind {
             TransferSourceKind::Directory => conflict_strategy,
             _ => TransferConflictStrategy::Skip,
         };
-        let Some(destination) = resolve_destination(
-            &source_child,
-            &to.join(entry.file_name()),
-            &source_object.metadata,
-            child_strategy,
-        )
-        .await?
-        else {
+        let settle = move |from: &Path, source_object: &TransferSourceObject| {
+            let child_strategy = strategy_for(source_object);
+            resolve_destination(from, &target_child, &source_object.metadata, child_strategy)
+        };
+        let Some((source_object, destination)) = look(&source_child, settle).await? else {
             continue;
         };
         // 一个子项跨设备不代表下一个也跨设备（挂载点在子目录里），各项自己判断。
@@ -182,7 +177,7 @@ async fn merge_by_moving_children(
             &source_child,
             &source_object,
             destination,
-            child_strategy,
+            strategy_for(&source_object),
             moved_sources,
             placement,
         ))

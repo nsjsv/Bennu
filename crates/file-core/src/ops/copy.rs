@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use tokio::fs;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -9,9 +8,10 @@ use crate::FileError;
 
 use super::copy_verification::verify_copied_symbolic_link;
 use super::metadata_loss::{MetadataKind, MetadataLossSummary};
-use super::transfer_metadata::apply_transfer_metadata;
-use super::transfer_object::{inspect_transfer_source, TransferSourceKind, TransferSourceObject};
+use super::transfer_metadata::preserve_transfer_metadata;
+use super::transfer_object::{TransferSourceKind, TransferSourceObject};
 
+mod leaf;
 mod moving;
 mod nesting;
 mod placement;
@@ -19,7 +19,7 @@ mod source_removal;
 mod swapping;
 use moving::move_item;
 use nesting::ensure_directory_is_not_placed_inside_itself;
-use placement::{place, resolve_destination, Placement};
+use placement::{look, look_and_place, resolve_destination, Destination, Placement};
 use source_removal::SourceAfterPlacement;
 pub use source_removal::{MovedSources, WrittenFilesystems};
 
@@ -174,6 +174,11 @@ impl FileOperationControls {
         self.wait_until_running().await
     }
 
+    /// 同 [`Self::wait_until_running`]，给在阻塞线程（`spawn_blocking`）里干活的：停着的时候这个线程睡着等。
+    pub(crate) fn block_until_running(&mut self) -> Result<(), FileError> {
+        tokio::runtime::Handle::current().block_on(self.wait_until_running())
+    }
+
     pub async fn wait_until_running(&mut self) -> Result<(), FileError> {
         loop {
             match *self.run_state.borrow() {
@@ -274,21 +279,7 @@ pub async fn copy_path_with_options(
     to: impl AsRef<Path>,
     transfer_options: FileTransferOptions,
 ) -> Result<CopiedTarget, StoppedTransfer> {
-    let from = from.as_ref().to_path_buf();
-    let to = to.as_ref().to_path_buf();
-    let mut controls = transfer_options.controls.clone();
-    controls.wait_until_running().await?;
-    let source_object = inspect_transfer_source(&from).await?;
-
-    copy_path_with_inspected_source(&from, &to, &source_object, transfer_options).await
-}
-
-async fn copy_path_with_inspected_source(
-    from: &Path,
-    to: &Path,
-    source_object: &TransferSourceObject,
-    transfer_options: FileTransferOptions,
-) -> Result<CopiedTarget, StoppedTransfer> {
+    let (from, to) = (from.as_ref(), to.as_ref());
     let FileTransferOptions {
         mut controls,
         progress,
@@ -296,25 +287,32 @@ async fn copy_path_with_inspected_source(
         strategy_engine,
     } = transfer_options;
     controls.wait_until_running().await?;
-    ensure_directory_is_not_placed_inside_itself(from, to, &source_object.metadata).await?;
-    let Some(destination) =
-        resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
-    else {
-        return Ok(CopiedTarget::skipped());
-    };
-    place(
+    let placed = look_and_place(
         from,
-        destination,
-        source_object,
+        settling_top_level(to, conflict_strategy),
         conflict_strategy,
         &mut Placement {
             controls: &mut controls,
             progress: progress.as_ref(),
-            strategy_engine: strategy_engine.as_deref(),
+            strategy_engine: strategy_engine.as_ref(),
             source_after: SourceAfterPlacement::Keep,
         },
     )
-    .await
+    .await?;
+    Ok(placed.unwrap_or_else(CopiedTarget::skipped))
+}
+
+/// 一次复制、移动的顶层那一项落在哪；里面的子项不用再看套没套住。
+fn settling_top_level(
+    to: &Path,
+    conflict_strategy: TransferConflictStrategy,
+) -> impl FnOnce(&Path, &TransferSourceObject) -> Result<Option<Destination>, FileError> + Send + 'static
+{
+    let to = to.to_path_buf();
+    move |from, source_object| {
+        ensure_directory_is_not_placed_inside_itself(from, &to, &source_object.metadata)?;
+        resolve_destination(from, &to, &source_object.metadata, conflict_strategy)
+    }
 }
 
 /// 移动一项。同一个文件系统上是不覆盖的改名；跨文件系统时按复制的规则放到目标，放好的源记进 `moved`，
@@ -333,10 +331,8 @@ pub async fn move_path_with_options(
         strategy_engine,
     } = transfer_options;
     controls.wait_until_running().await?;
-    let source_object = inspect_transfer_source(from).await?;
-    ensure_directory_is_not_placed_inside_itself(from, to, &source_object.metadata).await?;
-    let Some(destination) =
-        resolve_destination(from, to, &source_object.metadata, conflict_strategy).await?
+    let Some((source_object, destination)) =
+        look(from, settling_top_level(to, conflict_strategy)).await?
     else {
         return Ok(CopiedTarget::skipped());
     };
@@ -349,7 +345,7 @@ pub async fn move_path_with_options(
         &mut Placement {
             controls: &mut controls,
             progress: progress.as_ref(),
-            strategy_engine: strategy_engine.as_deref(),
+            strategy_engine: strategy_engine.as_ref(),
             source_after: SourceAfterPlacement::Keep,
         },
     )
@@ -359,7 +355,7 @@ pub async fn move_path_with_options(
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
 /// 串行复制和可恢复传输的并行暂存都走这里，保真结果不因路径不同而不同。中间不看取消：链接一建就在正式名上了，
 /// 停在这里就是留下一个没人认的。
-pub(super) async fn copy_symbolic_link_to_target(
+pub(super) fn copy_symbolic_link_to_target(
     from: &Path,
     to: &Path,
     source_object: &TransferSourceObject,
@@ -370,17 +366,15 @@ pub(super) async fn copy_symbolic_link_to_target(
     else {
         unreachable!();
     };
-    fs::symlink(link_target, to)
-        .await
-        .map_err(|source| FileError::Copy {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            source,
-        })?;
+    std::os::unix::fs::symlink(link_target, to).map_err(|source| FileError::Copy {
+        from: from.to_path_buf(),
+        to: to.to_path_buf(),
+        source,
+    })?;
 
     // 建好的链接出了问题也留着：失败时不删用户看得见的东西。
-    verify_copied_symbolic_link(from, to, link_target).await?;
-    apply_transfer_metadata(from, to, source_object).await
+    verify_copied_symbolic_link(from, to, link_target)?;
+    preserve_transfer_metadata(from, to, source_object)
 }
 
 #[cfg(test)]

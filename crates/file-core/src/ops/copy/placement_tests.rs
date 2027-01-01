@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
+use super::super::leaf::publish;
 use super::super::swapping::{backup_path, not_swapped, put_back};
 use super::*;
 use crate::ops::copy::{
@@ -38,6 +39,27 @@ async fn move_whole(
     placed
 }
 
+/// 只写 `.part`、不改名，返回它在哪。
+async fn write_part_of(
+    source: &Path,
+    target: &Path,
+    cancel: CancellationToken,
+) -> Result<PathBuf, FileError> {
+    let (source, target) = (source.to_path_buf(), target.to_path_buf());
+    run_blocking(move || {
+        let mut leaf = LeafPlacement {
+            controls: FileOperationControls::running(cancel),
+            progress: None,
+            strategy_engine: None,
+            conflict_strategy: TransferConflictStrategy::Fail,
+        };
+        let source_object = inspect_transfer_source(&source)?;
+        let (part, _) = leaf.write_part(&source, &target, &source_object)?;
+        Ok(part)
+    })
+    .await
+}
+
 fn names(directory: &Path) -> Vec<String> {
     let mut names = std::fs::read_dir(directory)
         .unwrap()
@@ -68,8 +90,8 @@ async fn a_copied_tree_leaves_no_part_files() {
 
 /// 写好的 `.part` 改名时正式名被别人占了：报冲突（说的是源和正式名），别人的留着。`publish` 自己不删
 /// `.part`，放这一项的地方失败时才删。
-#[tokio::test]
-async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
+#[test]
+fn a_part_file_whose_name_was_taken_meanwhile_stays() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("source.txt");
     let part = directory.path().join(".file.txt.part");
@@ -81,10 +103,8 @@ async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
         &source,
         &part,
         taken.clone(),
-        EntryNameKind::File,
         TransferConflictStrategy::Fail,
     )
-    .await
     .unwrap_err();
 
     assert!(matches!(
@@ -101,10 +121,8 @@ async fn a_part_file_whose_name_was_taken_meanwhile_stays() {
         &source,
         &part,
         taken.clone(),
-        EntryNameKind::File,
         TransferConflictStrategy::KeepBoth,
     )
-    .await
     .unwrap();
     assert_eq!(kept_both, directory.path().join("file 2.txt"));
     assert_eq!(std::fs::read(kept_both).unwrap(), b"new");
@@ -119,22 +137,10 @@ async fn a_failed_write_names_the_target_not_its_part_file() {
     // 目标所在的“文件夹”其实是个文件：`.part` 建不出来（root 也一样）。
     std::fs::write(directory.path().join("blocker"), b"").unwrap();
     let target = directory.path().join("blocker/report.txt");
-    let source_object = inspect_transfer_source(&source).await.unwrap();
-    let mut controls = FileOperationControls::running(CancellationToken::new());
 
-    let error = write_part(
-        &source,
-        &target,
-        &source_object,
-        &mut Placement {
-            controls: &mut controls,
-            progress: None,
-            strategy_engine: None,
-            source_after: SourceAfterPlacement::Keep,
-        },
-    )
-    .await
-    .unwrap_err();
+    let error = write_part_of(&source, &target, CancellationToken::new())
+        .await
+        .unwrap_err();
 
     assert!(
         matches!(error, FileError::Copy { ref from, ref to, .. } if *from == source && *to == target),
@@ -200,21 +206,8 @@ async fn a_canceled_copy_removes_its_part_file() {
     let target = directory.path().join("copy.bin");
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let source_object = inspect_transfer_source(&source).await.unwrap();
-    let mut controls = FileOperationControls::running(cancel);
 
-    let written = write_part(
-        &source,
-        &target,
-        &source_object,
-        &mut Placement {
-            controls: &mut controls,
-            progress: None,
-            strategy_engine: None,
-            source_after: SourceAfterPlacement::Keep,
-        },
-    )
-    .await;
+    let written = write_part_of(&source, &target, cancel).await;
 
     assert!(matches!(written, Err(FileError::Cancelled)), "{written:?}");
     assert_eq!(names(directory.path()), ["big.bin"]);
@@ -363,7 +356,7 @@ async fn a_source_changed_while_moving_is_kept() {
     let directory = tempdir().unwrap();
     let source = directory.path().join("source");
     std::fs::write(&source, b"before").unwrap();
-    let source_object = inspect_transfer_source(&source).await.unwrap();
+    let source_object = inspect_transfer_source(&source).unwrap();
     let moved = MovedSources::new(Arc::default());
     SourceAfterPlacement::RemoveLater(&moved).item_placed(
         &source,
@@ -452,7 +445,7 @@ async fn a_file_that_appears_while_its_folder_is_moved_stays_where_it_was_put() 
     std::fs::create_dir(&source).unwrap();
     let old = source.join("old");
     std::fs::write(&old, b"old").unwrap();
-    let old_object = inspect_transfer_source(&old).await.unwrap();
+    let old_object = inspect_transfer_source(&old).unwrap();
     let moved = MovedSources::new(Default::default());
     let inside = moved.staged();
     let placed = SourceAfterPlacement::RemoveLater(&inside);

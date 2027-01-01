@@ -4,12 +4,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use tokio::fs;
+use futures_util::future::join_all;
 
 use crate::entry_naming::{entry_name_candidates, EntryNameKind};
 use crate::ops::run_blocking;
 use crate::{FileError, TransferConflictStrategy, TransferRequest};
 
+/// 分几段同时看：本地盘上一段就够快，网络盘上每问一次都要等，得几路一起问。
 const TRANSFER_CONFLICT_METADATA_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,52 +51,42 @@ impl TransferConflictItem {
 pub async fn check_transfer_conflicts(
     transfers: Vec<TransferConflictCheck>,
 ) -> Result<Vec<TransferConflictItem>, FileError> {
-    let mut transfers = transfers.into_iter();
+    let stretch = transfers
+        .len()
+        .div_ceil(TRANSFER_CONFLICT_METADATA_CONCURRENCY)
+        .max(1);
+    // 每段一个线程从头看到尾：一项一趟线程池的话，1 万个文件光来回换线程就要一百多毫秒。
+    let checked = join_all(transfers.chunks(stretch).map(|stretch| {
+        let stretch = stretch.to_vec();
+        run_blocking(move || {
+            stretch
+                .into_iter()
+                .filter_map(|transfer| transfer_conflict(transfer).transpose())
+                .collect::<Result<Vec<_>, _>>()
+        })
+    }))
+    .await;
     let mut conflicts = Vec::new();
-
-    loop {
-        let handles: Vec<_> = transfers
-            .by_ref()
-            .take(TRANSFER_CONFLICT_METADATA_CONCURRENCY)
-            .map(|transfer| {
-                (
-                    transfer.source.clone(),
-                    tokio::spawn(transfer_conflict(transfer)),
-                )
-            })
-            .collect();
-
-        if handles.is_empty() {
-            break;
-        }
-
-        // 同一批按 spawn 顺序等待，结果自然保持输入顺序。
-        for (source, handle) in handles {
-            let conflict = handle.await.map_err(|join_error| FileError::Metadata {
-                path: source,
-                source: io::Error::other(join_error),
-            })??;
-            if let Some(conflict) = conflict {
-                conflicts.push(conflict);
-            }
-        }
+    for stretch in checked {
+        conflicts.extend(stretch?);
     }
-
     Ok(conflicts)
 }
 
 pub async fn is_transfer_target_available(path: impl AsRef<Path>) -> Result<bool, FileError> {
     let path = path.as_ref().to_path_buf();
-    transfer_target_metadata_if_exists(&path)
-        .await
-        .map(|metadata| metadata.is_none())
-        .map_err(|source| FileError::Metadata { path, source })
+    run_blocking(move || {
+        transfer_target_metadata_if_exists(&path)
+            .map(|metadata| metadata.is_none())
+            .map_err(|source| FileError::Metadata { path, source })
+    })
+    .await
 }
 
-pub(crate) async fn transfer_target_metadata_if_exists(
+pub(crate) fn transfer_target_metadata_if_exists(
     path: &Path,
 ) -> io::Result<Option<std::fs::Metadata>> {
-    match fs::symlink_metadata(path).await {
+    match std::fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -133,18 +124,19 @@ pub(crate) fn first_available_entry_path_blocking(
 }
 
 /// 目标不存在就没有冲突。源不存在也没有冲突要问：传输执行时会报源不存在。
-async fn transfer_conflict(
+fn transfer_conflict(
     transfer: TransferConflictCheck,
 ) -> Result<Option<TransferConflictItem>, FileError> {
-    let metadata_if_exists = |path: PathBuf| async move {
-        transfer_target_metadata_if_exists(&path)
-            .await
-            .map_err(|source| FileError::Metadata { path, source })
+    let metadata_if_exists = |path: &Path| {
+        transfer_target_metadata_if_exists(path).map_err(|source| FileError::Metadata {
+            path: path.to_path_buf(),
+            source,
+        })
     };
-    let Some(source_metadata) = metadata_if_exists(transfer.source.clone()).await? else {
+    let Some(source_metadata) = metadata_if_exists(&transfer.source)? else {
         return Ok(None);
     };
-    let Some(target_metadata) = metadata_if_exists(transfer.target.clone()).await? else {
+    let Some(target_metadata) = metadata_if_exists(&transfer.target)? else {
         return Ok(None);
     };
 
@@ -282,6 +274,44 @@ mod tests {
             claimed,
             ["a 2.txt", "a 3.txt", "b.txt", "b 2.txt", "photos.2024 2"]
                 .map(|name| target.join(name))
+        );
+    }
+
+    /// 分几段同时看，答案照样按原来的先后；几段里都有读不了的，报排在最前面的那个。
+    #[tokio::test]
+    async fn conflicts_and_errors_come_in_the_order_they_were_given() {
+        let directory = tempfile::tempdir().unwrap();
+        let (source, target) = (directory.path().join("from"), directory.path().join("to"));
+        std::fs::create_dir(&source).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let check = |name: &str| TransferConflictCheck::new(source.join(name), target.join(name));
+        let names: Vec<_> = (0..100).map(|number| format!("{number}")).collect();
+        for (number, name) in names.iter().enumerate() {
+            std::fs::write(source.join(name), b"new").unwrap();
+            if number % 3 == 0 {
+                std::fs::write(target.join(name), b"old").unwrap();
+            }
+        }
+        let mut checks: Vec<_> = names.iter().map(|name| check(name)).collect();
+
+        let conflicts = check_transfer_conflicts(checks.clone()).await.unwrap();
+        let found: Vec<_> = conflicts.into_iter().map(|item| item.source).collect();
+        let taken: Vec<_> = names
+            .iter()
+            .step_by(3)
+            .map(|name| source.join(name))
+            .collect();
+        assert_eq!(found, taken);
+
+        // 把文件当文件夹走进去：读不了，不是「没有」。
+        for number in [90, 40, 70] {
+            checks[number].target = source.join("0").join(&names[number]);
+        }
+        let error = check_transfer_conflicts(checks).await.unwrap_err();
+        let first = source.join("0").join("40");
+        assert!(
+            matches!(error, FileError::Metadata { ref path, .. } if *path == first),
+            "{error:?}"
         );
     }
 

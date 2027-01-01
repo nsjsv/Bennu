@@ -93,15 +93,10 @@ impl FilesystemFacts {
 /// 数过的各项。`space_shortage` 每次调用都重读目标盘的剩余空间（用户腾出空间后点重试）。
 #[derive(Debug, Clone)]
 pub struct TransferSurvey {
-    items: Vec<SurveyedTransfer>,
-}
-
-#[derive(Debug, Clone)]
-struct SurveyedTransfer {
-    /// 数不出来（源读不了）时为 `None`：进度显示未知，真正的错误在做这一项时报。
-    tally: Option<TransferTally>,
-    /// 这一项要在哪个目标目录（所在盘）占多少新空间。
-    demand: Option<(PathBuf, u64)>,
+    /// 数不出来（源读不了）的那项为 `None`：进度显示未知，真正的错误在做这一项时报。
+    tallies: Vec<Option<TransferTally>>,
+    /// 各个目标目录（所在盘）里一共要占多少新空间。
+    demands: HashMap<PathBuf, u64>,
 }
 
 impl TransferSurvey {
@@ -117,37 +112,47 @@ impl TransferSurvey {
         let scanned_items = std::sync::Arc::new(AtomicUsize::new(0));
         let counter = scanned_items.clone();
         let survey = tokio::task::spawn_blocking(move || {
-            let mut facts: HashMap<PathBuf, Option<FilesystemFacts>> = HashMap::new();
-            let mut items = Vec::with_capacity(requests.len());
+            // 盘的情况每块盘、每个目标目录只问一次：上万个文件一起复制时，一个个问比数还慢。
+            let mut source_disks: HashMap<u64, Option<FilesystemFacts>> = HashMap::new();
+            let mut target_disks: HashMap<&Path, Option<FilesystemFacts>> = HashMap::new();
+            let mut tallies = Vec::with_capacity(requests.len());
+            let mut demands: HashMap<PathBuf, u64> = HashMap::new();
             for request in &requests {
                 let target_directory = request.target.parent().unwrap_or(Path::new("/"));
-                let source_facts = *facts
-                    .entry(request.source.clone())
-                    .or_insert_with_key(|path| FilesystemFacts::read(path).ok());
-                let target_facts = *facts
-                    .entry(target_directory.to_path_buf())
-                    .or_insert_with_key(|path| FilesystemFacts::read(path).ok());
+                let target_facts = *target_disks
+                    .entry(target_directory)
+                    .or_insert_with(|| FilesystemFacts::read(target_directory).ok());
+                let root = std::fs::symlink_metadata(&request.source).ok();
+                // 链接不占地方，也不能顺着它去问：它指着的可能在别的盘上，可能不在了。
+                let source_facts = match &root {
+                    Some(root) if !root.is_symlink() => *source_disks
+                        .entry(root.dev())
+                        .or_insert_with(|| FilesystemFacts::read(&request.source).ok()),
+                    _ => None,
+                };
                 let footprint = Footprint::between(source_facts, target_facts);
-                let tally = match tally_tree(&request.source, footprint, &controls, &counter) {
+                let tallied = root.ok_or(TallyError::Unreadable).and_then(|root| {
+                    tally_tree(&request.source, &root, footprint, &controls, &counter)
+                });
+                let tally = match tallied {
                     Ok(tally) => Some(tally),
                     Err(TallyError::Stopped(error)) => return Err(error),
                     Err(TallyError::Unreadable) => None,
                 };
                 let skipped = request.conflict_strategy == TransferConflictStrategy::Skip
                     && std::fs::symlink_metadata(&request.target).is_ok();
-                let demand = match (tally, source_facts, target_facts) {
-                    (Some((_, allocated)), Some(source), Some(target)) if !skipped => Some((
-                        target_directory.to_path_buf(),
-                        required_bytes(allocated, request.operation, source, target),
-                    )),
-                    _ => None,
-                };
-                items.push(SurveyedTransfer {
-                    tally: tally.map(|(tally, _)| tally),
-                    demand,
-                });
+                if let (Some((_, allocated)), Some(source), Some(target)) =
+                    (tally, source_facts, target_facts)
+                {
+                    if !skipped {
+                        let required = required_bytes(allocated, request.operation, source, target);
+                        let demand = demands.entry(target_directory.to_path_buf()).or_default();
+                        *demand = demand.saturating_add(required);
+                    }
+                }
+                tallies.push(tally.map(|(tally, _)| tally));
             }
-            Ok(Self { items })
+            Ok(Self { tallies, demands })
         });
         // 数的线程每数一项加一；这里只是把它转给调用方的计数（调用方定时读它报“已扫描 N 项”）。
         let mut survey = std::pin::pin!(survey);
@@ -168,16 +173,12 @@ impl TransferSurvey {
     }
 
     pub fn tally(&self, index: usize) -> Option<TransferTally> {
-        self.items.get(index).and_then(|item| item.tally)
+        self.tallies.get(index).copied().flatten()
     }
 
     /// 按目标盘合计要占的新空间，与此刻的剩余空间比。放得下（或查不了）时为 `None`。
     pub async fn space_shortage(&self) -> Option<SpaceShortage> {
-        let demands = self
-            .items
-            .iter()
-            .filter_map(|item| item.demand.clone())
-            .collect::<Vec<_>>();
+        let demands = self.demands.clone();
         tokio::task::spawn_blocking(move || {
             let mut by_device: HashMap<u64, (PathBuf, u64, FilesystemFacts)> = HashMap::new();
             for (target_directory, bytes) in demands {
@@ -246,6 +247,7 @@ impl Footprint {
 /// 数一棵树：返回工作量和在目标盘上要占的空间（普通文件取整、每个目录一块、链接不占）。
 fn tally_tree(
     root: &Path,
+    root_metadata: &Metadata,
     footprint: Footprint,
     controls: &FileOperationControls,
     scanned: &AtomicUsize,
@@ -253,11 +255,10 @@ fn tally_tree(
     let mut tally = TransferTally::default();
     let mut allocated = 0_u64;
     let mut pending = vec![root.to_path_buf()];
-    let root_metadata = std::fs::symlink_metadata(root).map_err(|_| TallyError::Unreadable)?;
     if !root_metadata.is_dir() {
         if root_metadata.is_file() {
             tally.bytes = root_metadata.len();
-            allocated = footprint.of_file(&root_metadata);
+            allocated = footprint.of_file(root_metadata);
         }
         tally.files = 1;
         scanned.fetch_add(1, Ordering::Relaxed);

@@ -116,7 +116,7 @@ async fn source_file() -> SourceFile {
     let path = dir.path().join("source.txt");
     let target = dir.path().join("target.txt");
     std::fs::write(&path, b"payload").unwrap();
-    let object = inspect_transfer_source(&path).await.unwrap();
+    let object = inspect_transfer_source(&path).unwrap();
     SourceFile {
         _dir: dir,
         path,
@@ -156,7 +156,7 @@ async fn symbolic_link_time_restore_failure_is_reported() {
     let dir = tempdir().unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink("missing", &link).unwrap();
-    let object = inspect_transfer_source(&link).await.unwrap();
+    let object = inspect_transfer_source(&link).unwrap();
     let mut system = FakeMetadataSystem {
         times_errno: Some(libc::EPERM),
         ..Default::default()
@@ -286,7 +286,7 @@ async fn vanished_source_reports_unreadable_kinds_and_keeps_content() {
     let target = directory.path().join("target.txt");
     std::fs::write(&source, b"payload").unwrap();
     std::fs::write(&target, b"payload").unwrap();
-    let source_object = inspect_transfer_source(&source).await.unwrap();
+    let source_object = inspect_transfer_source(&source).unwrap();
     std::fs::remove_file(&source).unwrap();
 
     let lost = apply_transfer_metadata(&source, &target, &source_object)

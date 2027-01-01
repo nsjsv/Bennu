@@ -964,7 +964,11 @@ impl FileBrowser {
             Message::CreateEmptyFile(directory) => self.create_empty_file_in(directory),
             Message::TrashSelected => self.trash_selected(),
             Message::RestoreSelected => self.restore_selected(),
-            Message::EmptyTrashRequested => self.empty_trash_requested(),
+            Message::EmptyTrashRequested => crate::commands::check_trash_for_emptying_command(),
+            Message::TrashCheckedForEmptying(has_entries) => {
+                self.ask_to_empty_trash(has_entries);
+                Task::none()
+            }
             Message::CopySelected => self.copy_selected(),
             Message::DuplicateSelected => self.duplicate_selected(),
             Message::NewFolderFromSelection => self.new_folder_from_selection(),

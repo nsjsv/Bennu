@@ -258,6 +258,14 @@ pub(crate) fn load_trash_command(
     })
 }
 
+pub(crate) fn check_trash_for_emptying_command() -> Task<Message> {
+    Task::perform(file_core::trash_has_entries(), |has_entries| {
+        Message::TrashCheckedForEmptying(
+            has_entries.map_err(|error| file_operations::file_error_text(&error)),
+        )
+    })
+}
+
 pub(crate) fn path_suggestions_command(request: AddressSuggestionRequest) -> Task<Message> {
     let issued_request = request.clone();
     Task::perform(

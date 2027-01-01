@@ -21,7 +21,9 @@ use crate::app::tags::{TagMessage, TagSurface};
 use crate::app::transfer::{device_icon, TransferMessage};
 use crate::app::{FileBrowser, SidebarArrangement};
 use crate::model::search::TagsView;
-use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot};
+use crate::model::{
+    BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot, TrashMenuItem,
+};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::location_icon_symbol;
 use bennu_sidebar::{
@@ -477,8 +479,8 @@ fn device_failure(failures: &[desktop_linux::StorageDeviceProviderFailure]) -> O
 }
 
 /// 在一项上按右键：收藏的能拿掉，设备能挂载、卸载、推出，存下的网络连接能连、断开、改、删（这两样照设置里摆的），
-/// 智能文件夹能拿掉，连着没存的能断开、存下来，LocalSend 的设备能藏起来、从 LocalSend 那里放回来，标签见
-/// [`tags::tag_menu`]。别的没有菜单。
+/// 智能文件夹能拿掉，连着没存的能断开、存下来，LocalSend 的设备能藏起来、从 LocalSend 那里放回来，回收站能清空（设置里
+/// 从回收站的菜单拿掉了，这里也没有），标签见 [`tags::tag_menu`]。别的没有菜单。
 fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
     let menus = &browser.user_config().context_menus;
@@ -595,6 +597,18 @@ fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
             Message::Transfer(TransferMessage::SidebarDeviceToggled(fingerprint.clone())),
         )],
         Some(Place::Tag { filter, .. }) => tags::tag_menu(shell, filter, TagSurface::Sidebar),
+        Some(Place::Trash)
+            if menus
+                .trash_items(false)
+                .contains(&TrashMenuItem::EmptyTrash) =>
+        {
+            let empty = TrashMenuItem::EmptyTrash;
+            vec![item(
+                empty.label(),
+                empty.icon(),
+                Message::EmptyTrashRequested,
+            )]
+        }
         Some(Place::Folder(_) | Place::Trash | Place::AllTags | Place::Neighborhood) | None => {
             Vec::new()
         }
@@ -669,136 +683,5 @@ fn here(browser: &FileBrowser) -> Option<Place> {
 }
 
 #[cfg(test)]
-mod tests {
-    use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size};
-    use tondo_ui::{Runtime, MAIN_WINDOW};
-
-    use super::*;
-    use crate::tondo_main::preview_window::tests::shell;
-
-    /// 收起时一台都不列；藏起来的那台只在 LocalSend 的右键菜单里，从那里放回来。
-    #[test]
-    fn devices_under_local_send_fold_away_and_come_back_after_being_hidden() {
-        let mut shell = shell();
-        let mut config = crate::config::default_user_config();
-        let favorite = |name: &str| crate::config::FavoriteTransferDevice {
-            fingerprint: name.to_owned(),
-            alias: name.to_owned(),
-            custom_alias: false,
-            address: None,
-            device_type: None,
-            added_at: String::new(),
-            hidden_in_sidebar: false,
-        };
-        config.transfer_favorite_devices = vec![favorite("PHONE"), favorite("TABLET")];
-        shell.browser = FileBrowser::new(config).0;
-        let below = |shell: &MainShell| local_send(shell).len() - 1;
-        let fold = || Message::Transfer(TransferMessage::SidebarDevicesFoldToggled);
-        let toggle = || Message::Transfer(TransferMessage::SidebarDeviceToggled("PHONE".into()));
-        assert_eq!(below(&shell), 2);
-        for (message, listed) in [(fold(), 0), (fold(), 2), (toggle(), 1), (toggle(), 2)] {
-            shell.dispatch(message);
-            assert_eq!(below(&shell), listed);
-            // 头一行是「在侧栏显示」。
-            assert_eq!(local_send_menu(&shell).len(), 1 + 2);
-        }
-    }
-
-    /// 在主窗口里把第二个智能文件夹拖到第一个上面：存下的先后跟着换。中间有没画的组（标签），也不会认错是哪一组。
-    #[test]
-    fn dragging_a_smart_folder_up_changes_the_saved_order() {
-        let mut shell = shell();
-        let mut config = crate::config::default_user_config();
-        config.smart_folders = vec!["甲".to_owned(), "乙".to_owned()];
-        shell.browser = FileBrowser::new(config).0;
-        let mut runtime = Runtime::new(shell);
-        let size = Size {
-            width: 1000,
-            height: 1400,
-        };
-        runtime.configure(MAIN_WINDOW, size, 1.0);
-        let mut canvas = Canvas::new(size.width, size.height);
-        let mut now = std::time::Instant::now();
-        let mut frame = |runtime: &mut Runtime<MainShell>| {
-            let context = FrameContext {
-                now,
-                previous_frame: std::time::Duration::ZERO,
-            };
-            runtime.paint(MAIN_WINDOW, context, &mut canvas, &mut Damage::default());
-            now += std::time::Duration::from_millis(16);
-        };
-        frame(&mut runtime);
-        // 收藏空着，不画。
-        let places = runtime.app().browser.sidebar_locations.len() as f64 + 2.0;
-        let side = runtime.bounds_of::<Nav<MainShell, Option<Place>>>(MAIN_WINDOW)[0];
-        use tondo_ui::nav_sizes::{CAPTION_HEIGHT, GROUP_GAP, ROW_GAP, ROW_HEIGHT, TOP};
-        let step = f64::from(ROW_HEIGHT + ROW_GAP);
-        let first = TOP + GROUP_GAP + CAPTION_HEIGHT + ROW_HEIGHT / 2.0;
-        let first = f64::from(side.y) + places * step + f64::from(first);
-        let (x, second) = (f64::from(side.x) + 60.0, first + step);
-        let mut send = |runtime: &mut Runtime<MainShell>, event| {
-            runtime.input(MAIN_WINDOW, event, &mut Default::default());
-            frame(runtime);
-        };
-        let button = PointerButton::Primary;
-        send(&mut runtime, InputEvent::PointerMoved { x, y: second });
-        send(
-            &mut runtime,
-            InputEvent::PointerPressed {
-                x,
-                y: second,
-                button,
-            },
-        );
-        for y in [second - 20.0, first - 5.0] {
-            send(&mut runtime, InputEvent::PointerMoved { x, y });
-        }
-        let y = first - 5.0;
-        send(&mut runtime, InputEvent::PointerReleased { x, y, button });
-        let saved = &runtime.app().browser.user_config().smart_folders;
-        assert_eq!(*saved, ["乙", "甲"]);
-    }
-
-    /// 收藏的文件夹选了主题里的图标：侧栏画它，这时才去读系统的图标主题。
-    #[test]
-    fn a_favorite_with_its_own_icon_is_drawn_from_the_icon_theme() {
-        let mut shell = shell();
-        let games = PathBuf::from("/files/games");
-        shell.browser.sidebar_locations = vec![bennu_sidebar::SidebarLocation {
-            label: "games".to_owned(),
-            path: games.clone(),
-            kind: bennu_sidebar::SidebarLocationKind::Bookmark,
-        }];
-        let mut runtime = Runtime::new(shell);
-        let size = Size {
-            width: 1000,
-            height: 900,
-        };
-        runtime.configure(MAIN_WINDOW, size, 1.0);
-        let mut canvas = Canvas::new(size.width, size.height);
-        let mut draw = |runtime: &mut Runtime<MainShell>| {
-            let context = FrameContext {
-                now: std::time::Instant::now(),
-                previous_frame: std::time::Duration::ZERO,
-            };
-            runtime.paint(MAIN_WINDOW, context, &mut canvas, &mut Damage::default());
-            runtime.woken();
-        };
-        draw(&mut runtime);
-        assert!(runtime.app().browser.icon_theme_in_use().is_none());
-
-        let style = file_core::FolderStyle {
-            icon: Some(file_core::ChosenIcon::Themed("folder-games".into())),
-            ..file_core::FolderStyle::default()
-        };
-        let handle = runtime.app().handle.clone().expect("窗口开着就有句柄");
-        handle.update(move |shell: &mut MainShell| {
-            shell.dispatch(Message::FolderStylesRead(vec![(games, style)]));
-            let theme = desktop_linux::IconTheme::load(None);
-            shell.dispatch(Message::SystemIconThemeChanged(theme.into()));
-        });
-        runtime.woken();
-        draw(&mut runtime);
-        assert!(runtime.app().browser.icon_theme_in_use().is_some());
-    }
-}
+#[path = "sidebar_tests.rs"]
+mod tests;

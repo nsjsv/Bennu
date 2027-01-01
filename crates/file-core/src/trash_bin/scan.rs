@@ -12,7 +12,7 @@ use crate::scan::is_hidden_name;
 use crate::{compare_entries, FileError, ScanOptions, ScanWarning};
 
 use super::catalog::{discover_trash_locations, trash_object_identity, TrashLocationCatalog};
-use super::model::{TrashEntry, TrashEntryIdentity, TrashScan};
+use super::model::{TrashEntry, TrashEntryIdentity, TrashLocationGuard, TrashScan};
 use super::trash_info::read_trash_info;
 
 pub async fn scan_trash(options: ScanOptions) -> Result<TrashScan, FileError> {
@@ -40,6 +40,26 @@ pub async fn scan_trash_with_cancellation(
         return Err(FileError::Cancelled);
     }
     outcome
+}
+
+/// 回收站里有没有东西可清：看到头一个就答，几万个也一样快。有读不了的地方也算有，清空时会说是哪里、为什么。
+pub async fn trash_has_entries() -> Result<bool, FileError> {
+    tokio::task::spawn_blocking(|| {
+        discover_trash_locations(&CancellationToken::new()).map(|catalog| has_entries(&catalog))
+    })
+    .await
+    .expect("只读文件夹，不会崩，也没人取消它")
+}
+
+fn has_entries(catalog: &TrashLocationCatalog) -> bool {
+    let holds_an_item = |location: &TrashLocationGuard| {
+        fs::read_dir(&location.info.path).map_or(true, |mut entries| {
+            entries.any(|entry| {
+                entry.map_or(true, |entry| trash_item_name(&entry.file_name()).is_some())
+            })
+        })
+    };
+    !catalog.warnings.is_empty() || catalog.locations.iter().any(holds_an_item)
 }
 
 pub(super) fn scan_trash_with_catalog(
@@ -279,6 +299,31 @@ mod tests {
             .map(|entry| entry.trash_path.clone())
             .collect::<Vec<_>>();
         assert_eq!(item_names, [home_root.join("files/kept")]);
+    }
+
+    #[test]
+    fn only_something_to_empty_or_a_place_that_cannot_be_read_counts_as_not_empty() {
+        let fixture = tempdir().unwrap();
+        let data_home = fixture.path().join("data");
+        let info = data_home.join("Trash/info");
+        let not_empty = || {
+            has_entries(
+                &discover_trash_locations_from_mountinfo(&data_home, effective_user_id(), b"")
+                    .unwrap(),
+            )
+        };
+        assert!(!not_empty(), "从没删过东西");
+        create_location(&data_home.join("Trash"));
+        assert!(!not_empty());
+        // 名字是 `.`、`..` 的不是条目，清空时不碰。
+        fs::write(info.join("..trashinfo"), b"").unwrap();
+        assert!(!not_empty());
+        fs::write(info.join("kept.trashinfo"), b"").unwrap();
+        assert!(not_empty());
+
+        fs::remove_dir_all(&info).unwrap();
+        fs::write(&info, b"").unwrap();
+        assert!(not_empty(), "读不了的要问，清空时才说得出为什么");
     }
 
     #[test]

@@ -14,4 +14,4 @@ pub use model::{TrashEntry, TrashRestoreEntry, TrashScan};
 pub use operations::{
     delete_trash_entry, empty_trash, empty_trash_with_cancellation, restore_trash_entry,
 };
-pub use scan::{scan_trash, scan_trash_with_cancellation};
+pub use scan::{scan_trash, scan_trash_with_cancellation, trash_has_entries};

@@ -755,6 +755,8 @@ pub(crate) enum Message {
     TrashSelected,
     RestoreSelected,
     EmptyTrashRequested,
+    /// 清空之前看了一眼：里面有没有东西。
+    TrashCheckedForEmptying(Result<bool, String>),
     CopySelected,
     DuplicateSelected,
     NewFolderFromSelection,

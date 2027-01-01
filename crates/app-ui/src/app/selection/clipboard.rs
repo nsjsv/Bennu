@@ -99,12 +99,14 @@ impl FileBrowser {
             .or_else(|| Some(current_directory.to_path_buf()))
     }
 
-    pub(in crate::app) fn empty_trash_requested(&mut self) -> Task<Message> {
-        if self.tab().location != BrowserLocation::Trash || self.tab().entries.is_empty() {
-            return Task::none();
+    /// 清空回收站，在哪按的都一样：有东西才问，空着就说一声。
+    pub(in crate::app) fn ask_to_empty_trash(&mut self, has_entries: Result<bool, String>) {
+        match has_entries {
+            Ok(true) => self
+                .request_destructive_action_confirmation(DestructiveActionConfirmation::EmptyTrash),
+            Ok(false) => self.show_global_error(tr!("Trash is empty")),
+            Err(error) => self.show_global_error(error),
         }
-        self.request_destructive_action_confirmation(DestructiveActionConfirmation::EmptyTrash);
-        Task::none()
     }
 
     pub(in crate::app) fn confirm_destructive_action(&mut self) -> Task<Message> {

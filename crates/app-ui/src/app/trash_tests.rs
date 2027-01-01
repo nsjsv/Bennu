@@ -407,3 +407,23 @@ fn the_trash_address_bar_cannot_be_edited() {
 
     assert!(browser.address_editing.is_none());
 }
+
+/// 清空之前先看一眼：有东西才问，空着、看不了都只说一声；没点确认什么都不删。
+#[test]
+fn emptying_asks_only_when_there_is_something_and_says_why_otherwise() {
+    let unreadable = "denied".to_owned();
+    for (found, asks, says) in [
+        (Ok(true), true, None),
+        (Ok(false), false, Some(tr!("Trash is empty"))),
+        (Err(unreadable.clone()), false, Some(unreadable)),
+    ] {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        drop(browser.update(Message::TrashCheckedForEmptying(found)));
+        assert_eq!(browser.modal().is_some(), asks);
+        assert_eq!(browser.current_error(), says.as_deref());
+        assert!(browser.operation_queue.tasks().is_empty());
+
+        drop(browser.update(Message::DestructiveActionConfirmed));
+        assert_eq!(browser.operation_queue.tasks().len(), usize::from(asks));
+    }
+}

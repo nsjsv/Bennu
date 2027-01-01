@@ -2,22 +2,24 @@
 
 [简体中文](benchmark.zh-CN.md)
 
-Bennu, Dolphin, Nautilus, Thunar and Nemo measured on the same computer with the same files. The scripts are in [`bench/`](../bench/README.md), so you can run them yourself; the raw numbers are in [`benchmark/results.csv`](benchmark/results.csv).
+Bennu, Dolphin, Nautilus, Thunar and Nemo measured on the same computer with the same files. The scripts are in [`bench/`](../bench/README.md), so you can run them yourself; the raw numbers are in [`benchmark/results.csv`](benchmark/results.csv), the earlier ones in [`benchmark/results-532f9db7.csv`](benchmark/results-532f9db7.csv).
 
-Measured on 29 and 30 December 2026 with Bennu 0.7.0-rc.7 (the released package), Dolphin 26.12.0, Nautilus 51.2, Thunar 4.20.11 and Nemo 6.8.7. In every chart shorter is better, and each table follows the order of its chart.
+Measured on 31 December 2026 with Bennu as of commit [`ef6854c0`](https://github.com/nsjsv/Bennu/commit/ef6854c00d58f2751dbc116c2a5894a9aa1af214), Dolphin 26.12.0, Nautilus 51.2, Thunar 4.20.11 and Nemo 6.8.7. In every chart shorter is better, and each table follows the order of its chart.
+
+What was not measured again keeps the numbers of 29 and 30 December 2026, with Bennu as of commit [`532f9db7`](https://github.com/nsjsv/Bennu/commit/532f9db7) and the same versions of the others. Those tables say "earlier run". The two runs were not made under the same conditions (see [Method](#method)), so compare within a table, not between them.
 
 ## Where Bennu does not win
 
-- **Copying 10,000 small files**: as fast as Nautilus and Nemo, not faster, though with much less CPU time.
 - **Memory while looking through photos**: Nemo uses less. It has no preview and skips thumbnails for large pictures; among the programs that do preview, Bennu uses the least.
 - **Making thumbnails**: Nemo finishes sooner, for the same reason. Dolphin and Nautilus take longer partly because they also make thumbnails for files that are off screen, see the "Thumbnails made" column.
-- **Searching**: as fast as Dolphin.
+- **Searching**: 0.17 s against 0.23 s for Dolphin is too close to call, since the scripts only look every 0.05 s.
+- **Frames while scrolling**: Dolphin showed every frame. Bennu missed about 1 in 100 in the list and 1 in 200 in the icon view.
 - **Threads**: Dolphin keeps 19 open, Bennu 40 including its search service; when idle, none of Bennu's wake up.
-- **Entering and leaving folders**: Bennu animates the change, so it takes longer until the picture stops moving. Only with animations off does the time show how fast a folder is read and drawn. Both are listed.
+- **Entering and leaving folders**: Bennu animates the change, so it takes longer until the picture stops moving: 220 ms, against 91 ms in Dolphin. Only with animations off does the time show how fast a folder is read and drawn. Both are listed.
 
 ## Start-up
 
-Opening an almost empty folder. "Window" is the first time the window shows anything, "done" is when neither the program nor its services use the CPU any more. Before a cold start the program's files are dropped from the memory cache, which is close to the first start after booting.
+Opening an almost empty folder. "Window" is the first time the window shows anything, "done" is when neither the program nor its services use the CPU any more.
 
 <!-- bench:startup -->
 <picture>
@@ -25,14 +27,24 @@ Opening an almost empty folder. "Window" is the first time the window shows anyt
   <img alt="Time until the first window appears, warm start, AMD GPU" src="benchmark/startup-light.svg">
 </picture>
 
-| | Warm: window | Warm: done | Cold: window | Cold: done | CPU | Memory | Warm: window, NVIDIA |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Bennu** | 55 ms | 61 ms | 101 ms | 126 ms | 42 ms | 58 MB | 54 ms |
-| Dolphin | 138 ms | 322 ms | 266 ms | 516 ms | 154 ms | 86 MB | 141 ms |
-| Nautilus | 198 ms | 292 ms | 296 ms | 408 ms | 402 ms | 141 MB | 402 ms |
-| Thunar | 200 ms | 202 ms | 255 ms | 327 ms | 221 ms | 95 MB | 200 ms |
-| Nemo | 287 ms | 374 ms | 385 ms | 469 ms | 342 ms | 71 MB | 288 ms |
+| | Warm: window | Warm: done | CPU | Memory |
+|---|---:|---:|---:|---:|
+| **Bennu** | 57 ms | 73 ms | 40 ms | 57 MB |
+| Dolphin | 155 ms | 359 ms | 185 ms | 86 MB |
+| Nautilus | 232 ms | 332 ms | 467 ms | 143 MB |
+| Thunar | 253 ms | 253 ms | 266 ms | 96 MB |
+| Nemo | 369 ms | 488 ms | 436 ms | 72 MB |
 <!-- /bench:startup -->
+
+Cold starts and NVIDIA, earlier run. Before a cold start the program's files are dropped from the memory cache, which is close to the first start after booting.
+
+| | Cold: window | Cold: done | Cold, 100,000 files: done | Warm: window, NVIDIA |
+|---|---:|---:|---:|---:|
+| **Bennu** | 101 ms | 126 ms | 236 ms | 54 ms |
+| Thunar | 255 ms | 327 ms | 8,094 ms | 200 ms |
+| Dolphin | 266 ms | 516 ms | 976 ms | 141 ms |
+| Nautilus | 296 ms | 408 ms | 2,346 ms | 402 ms |
+| Nemo | 385 ms | 469 ms | 11,289 ms | 288 ms |
 
 ## Opening a folder of 100,000 files
 
@@ -44,18 +56,18 @@ List view.
   <img alt="Time until a folder of 100,000 files is open and the program is idle, AMD GPU" src="benchmark/open-100k-light.svg">
 </picture>
 
-| | Window | Done | Cold: done | CPU | Memory |
-|---|---:|---:|---:|---:|---:|
-| **Bennu** | 50 ms | 209 ms | 236 ms | 320 ms | 100 MB |
-| Dolphin | 126 ms | 876 ms | 976 ms | 1,039 ms | 198 MB |
-| Nautilus | 192 ms | 2,153 ms | 2,346 ms | 2,727 ms | 318 MB |
-| Thunar | 211 ms | 7,802 ms | 8,094 ms | 8,597 ms | 454 MB |
-| Nemo | 287 ms | 11,355 ms | 11,289 ms | 14,072 ms | 227 MB |
+| | Window | Done | CPU | Memory |
+|---|---:|---:|---:|---:|
+| **Bennu** | 49 ms | 250 ms | 362 ms | 99 MB |
+| Dolphin | 184 ms | 983 ms | 1,165 ms | 200 MB |
+| Nautilus | 236 ms | 2,525 ms | 3,155 ms | 317 MB |
+| Thunar | 261 ms | 9,102 ms | 10,007 ms | 454 MB |
+| Nemo | 360 ms | 13,293 ms | 16,243 ms | 225 MB |
 <!-- /bench:open-100k -->
 
 ## Memory
 
-Open the folder, wait, scroll, preview 25 files in a row, wait again. The first number in each cell is after opening, once things are quiet; the second is the highest during the whole run, in MB. It counts the program and all of its own services: thumbnails, previews, indexing, network locations. Bennu's search service is included. Shared libraries are divided among the programs using them (PSS).
+Earlier run. Open the folder, wait, scroll, preview 25 files in a row, wait again. The first number in each cell is after opening, once things are quiet; the second is the highest during the whole run, in MB. It counts the program and all of its own services: thumbnails, previews, indexing, network locations. Bennu's search service is included. Shared libraries are divided among the programs using them (PSS). Graphics memory is not counted. Since this run Bennu has started to draw with the graphics chip while scrolling, which takes about 40 MB of graphics memory until 10 seconds after it stops.
 
 <!-- bench:memory -->
 <picture>
@@ -76,7 +88,7 @@ The mixed files are photos (up to 12000×9000), videos, PDFs, archives, source c
 
 ## Scrolling
 
-Scrolling down at a steady speed for 5 seconds and back up for 5 seconds on a 60 Hz screen. The same touchpad movement scrolls up to ten times as far in one program as in another, so the input is divided by each program's factor and the content moves at about 3,000 pixels per second everywhere. Each cell is the number of frames per second that really reached the screen, and the CPU time per displayed frame. The icon view holds 3,000 mixed files and is scrolled once the program is idle. Where no thumbnails exist yet, all five draw the type icon; Nautilus and Thunar also make thumbnails in the background while scrolling, which is most of their CPU use. NVIDIA is left out here: the test desktop itself only refreshed about 56 times per second on it, so the frame counts cannot be compared.
+Scrolling down at a steady speed for 5 seconds and back up for 5 seconds on a 60 Hz screen. The same touchpad movement scrolls up to ten times as far in one program as in another, so the input is divided by each program's factor and the content moves at about 3,000 pixels per second everywhere. Each cell is the number of frames per second that really reached the screen, and the CPU time per displayed frame; work done by the graphics chip is not in it, and Bennu and Nautilus draw with that while scrolling. The icon view holds 3,000 mixed files and is scrolled once the program is idle. Where no thumbnails exist yet, all five draw the type icon; Nautilus and Thunar also make thumbnails in the background while scrolling, which is most of their CPU use. NVIDIA is left out here: the test desktop itself only refreshed about 56 times per second on it, so the frame counts cannot be compared.
 
 <!-- bench:scroll -->
 <picture>
@@ -86,11 +98,11 @@ Scrolling down at a steady speed for 5 seconds and back up for 5 seconds on a 60
 
 | | List, AMD | Icons, AMD |
 |---|---:|---:|
-| **Bennu** | 60.0 / 2.7 ms | 60.0 / 2.8 ms |
-| Nemo | 60.0 / 7.6 ms | 60.0 / 5.0 ms |
-| Dolphin | 60.0 / 4.3 ms | 60.0 / 11.9 ms |
-| Nautilus | 59.8 / 5.2 ms | 55.5 / 35.5 ms |
-| Thunar | 59.1 / 8.6 ms | 59.1 / 63.8 ms |
+| **Bennu** | 59.2 / 2.2 ms | 59.8 / 2.6 ms |
+| Nemo | 58.8 / 9.3 ms | 58.9 / 6.3 ms |
+| Dolphin | 60.0 / 6.1 ms | 60.0 / 14.7 ms |
+| Nautilus | 58.5 / 6.1 ms | 54.1 / 36.4 ms |
+| Thunar | 57.5 / 10.4 ms | 58.1 / 63.8 ms |
 <!-- /bench:scroll -->
 
 ## Thumbnails
@@ -105,16 +117,16 @@ Opening 3,000 mixed files in the icon view with no thumbnails made before, until
 
 | | Time | CPU | Thumbnails made |
 |---|---:|---:|---:|
-| Nemo | 1.76 s | 2,705 ms | 35 |
-| **Bennu** | 2.17 s | 5,288 ms | 31 |
-| Thunar | 14.79 s | 23,408 ms | 72 |
-| Dolphin | 15.46 s | 55,536 ms | 248 |
-| Nautilus | 29.30 s | 58,135 ms | 354 |
+| Nemo | 1.91 s | 3,050 ms | 35 |
+| **Bennu** | 2.27 s | 5,517 ms | 31 |
+| Thunar | 16.70 s | 26,672 ms | 72 |
+| Dolphin | 18.23 s | 65,469 ms | 248 |
+| Nautilus | 34.28 s | 67,224 ms | 354 |
 <!-- /bench:thumbnails -->
 
 ## Idle
 
-300 mixed files open in the icon view, left alone for 60 seconds.
+Earlier run. 300 mixed files open in the icon view, left alone for 60 seconds.
 
 <!-- bench:idle -->
 <picture>
@@ -133,7 +145,7 @@ Opening 3,000 mixed files in the icon view with no thumbnails made before, until
 
 ## Entering and leaving folders
 
-From the keyboard in the list view: into a subfolder of 1,000 files and back, 20 times each, median. "First response" is from the key press to the first change on screen, "done" is until nothing changes any more, transitions included.
+From the keyboard in the list view, with animations turned off in the system: into a subfolder of 1,000 files and back, from the key press until nothing on screen changes any more.
 
 <!-- bench:switch -->
 <picture>
@@ -141,14 +153,24 @@ From the keyboard in the list view: into a subfolder of 1,000 files and back, 20
   <img alt="Time from the key press until a 1,000-file folder is drawn, animations off, AMD GPU" src="benchmark/switch-light.svg">
 </picture>
 
-| | Enter, animations off | Back, animations off | Enter: first response | Enter: done | Back: done | Enter: done, NVIDIA |
-|---|---:|---:|---:|---:|---:|---:|
-| **Bennu** | 21 ms | 22 ms | 2.7 ms | 220 ms | 395 ms | 227 ms |
-| Dolphin | 92 ms | 472 ms | 6.5 ms | 91 ms | 474 ms | 98 ms |
-| Nautilus | 146 ms | 312 ms | 19.3 ms | 147 ms | 313 ms | 136 ms |
-| Thunar | 192 ms | 173 ms | 7.9 ms | 203 ms | 173 ms | 191 ms |
-| Nemo | 468 ms | 420 ms | 4.8 ms | 469 ms | 420 ms | 465 ms |
+| | Enter, animations off | Back, animations off |
+|---|---:|---:|
+| **Bennu** | 22 ms | 22 ms |
+| Dolphin | 96 ms | 487 ms |
+| Nautilus | 168 ms | 327 ms |
+| Thunar | 195 ms | 174 ms |
+| Nemo | 472 ms | 421 ms |
 <!-- /bench:switch -->
+
+With animations on, earlier run. "First response" is from the key press to the first change on screen; "done" includes the transitions.
+
+| | Enter: first response | Enter: done | Back: done | Enter: done, NVIDIA |
+|---|---:|---:|---:|---:|
+| Dolphin | 6.5 ms | 91 ms | 474 ms | 98 ms |
+| Nautilus | 19.3 ms | 147 ms | 313 ms | 136 ms |
+| Thunar | 7.9 ms | 203 ms | 173 ms | 191 ms |
+| **Bennu** | 2.7 ms | 220 ms | 395 ms | 227 ms |
+| Nemo | 4.8 ms | 469 ms | 420 ms | 465 ms |
 
 ## Copying 10,000 small files
 
@@ -162,11 +184,11 @@ From the keyboard in the list view: into a subfolder of 1,000 files and back, 20
 
 | | Time | CPU |
 |---|---:|---:|
-| **Bennu** | 0.74 s | 1,792 ms |
-| Nautilus | 0.74 s | 9,775 ms |
-| Nemo | 0.75 s | 10,811 ms |
-| Dolphin | 2.60 s | 4,101 ms |
-| Thunar | 39.79 s | 62,479 ms |
+| **Bennu** | 0.55 s | 1,324 ms |
+| Nemo | 0.91 s | 12,687 ms |
+| Nautilus | 1.02 s | 11,555 ms |
+| Dolphin | 3.02 s | 4,519 ms |
+| Thunar | 47.37 s | 81,190 ms |
 <!-- /bench:copy -->
 
 ## Searching 100,000 files by name
@@ -181,16 +203,16 @@ Folders four levels deep, with the searched word in exactly 100 file names. Nobo
 
 | | Time | CPU |
 |---|---:|---:|
-| **Bennu** | 0.17 s | 178 ms |
-| Dolphin | 0.17 s | 696 ms |
-| Thunar | 0.43 s | 646 ms |
-| Nemo | 1.23 s | 1,272 ms |
-| Nautilus | 1.63 s | 698 ms |
+| **Bennu** | 0.17 s | 169 ms |
+| Dolphin | 0.23 s | 748 ms |
+| Thunar | 0.47 s | 688 ms |
+| Nautilus | 1.12 s | 745 ms |
+| Nemo | 1.23 s | 1,359 ms |
 <!-- /bench:search -->
 
 ## Installed size
 
-Installed on an Arch Linux that has only the base system: the program and every package that has to come with it, counted by the space they take once installed.
+Installed on an Arch Linux that has only the base system: the program and every package that has to come with it, counted by the space they take once installed. For Bennu this is the package built from commit `532f9db7`; there is no package of the newer one.
 
 | | On its own | Packages | With everything | Packages |
 |---|---:|---:|---:|---:|
@@ -206,9 +228,12 @@ Installed on an Arch Linux that has only the base system: the program and every 
 
 ## Method
 
-- Computer: a Ryzen 9 7940H laptop, plugged in, performance mode. The tests had 4 cores to themselves; everything else was moved to other cores. AMD is the integrated Radeon 780M, NVIDIA is an RTX 4060. Arch Linux with kernel 6.18.
+- Computer: a Ryzen 9 7940H laptop, plugged in, performance mode. AMD is the integrated Radeon 780M, NVIDIA is an RTX 4060. Arch Linux with kernel 6.18.
 - Every measurement starts a new container, so settings, caches and services are new each time. The container runs a sway desktop at 1920×1080 and 60 Hz without a real screen.
-- All programs get the same files and the same keyboard and scroll input and take turns. Each number is the median of 3 to 10 runs; the memory table is one run per case.
+- In the earlier run the tests had 4 cores to themselves and everything else was moved to other cores. In the run of 31 December the desktop kept using those cores too, which made most numbers of the other four 10 to 30% higher.
+- All programs get the same files and the same keyboard and scroll input and take turns. Each number is a median: 31 December 5 starts, 3 openings of the 100,000 files, 8 times in and out of a folder, 3 copies, 3 searches, 2 rounds of scrolling and thumbnails; earlier run 3 to 10 each, and one per case in the memory table.
+- On 31 December Bennu's first round of opening the 100,000 files and of entering folders was unsteady (272 ms and 36 ms), so it was measured again, 16 and 32 more times, without repeating the others. The tables show the median of all three rounds.
+- Bennu as of `ef6854c0` is a local release build of that commit, not a published package.
 - Everything is on default settings, except for the view and each program's own preview panel, which is switched on. The interface language is English; in Chinese, Thunar needs over a second longer to open the 100,000 files.
 - Services such as thumbnailers, indexers and network locations count only when the program itself started them. CPU time comes from kernel cgroups, so processes that exit in between are not missed.
 - These are numbers from one computer. Other hardware and other files will give other results.

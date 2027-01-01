@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="588" height="138" viewBox="0 0 588 138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
 <text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#0b0b0b" font-weight="600">Bennu</text>
-<path d="M112.0,9.0h68.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-68.8z" fill="#2a78d6"/>
-<text x="190.8" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">55 ms</text>
+<path d="M112.0,9.0h54.7a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-54.7z" fill="#2a78d6"/>
+<text x="176.7" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">57 ms</text>
 <text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#52514e">Dolphin</text>
-<path d="M112.0,35.0h178.7a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-178.7z" fill="#a9a7a0"/>
-<text x="300.7" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">138 ms</text>
+<path d="M112.0,35.0h155.6a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-155.6z" fill="#a9a7a0"/>
+<text x="277.6" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">155 ms</text>
 <text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#52514e">Nautilus</text>
-<path d="M112.0,61.0h258.2a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-258.2z" fill="#a9a7a0"/>
-<text x="380.2" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">198 ms</text>
+<path d="M112.0,61.0h234.9a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-234.9z" fill="#a9a7a0"/>
+<text x="356.9" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">232 ms</text>
 <text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">Thunar</text>
-<path d="M112.0,87.0h261.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-261.5z" fill="#a9a7a0"/>
-<text x="383.5" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">200 ms</text>
+<path d="M112.0,87.0h256.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-256.5z" fill="#a9a7a0"/>
+<text x="378.5" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">253 ms</text>
 <text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">Nemo</text>
 <path d="M112.0,113.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#a9a7a0"/>
-<text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">287 ms</text>
+<text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">369 ms</text>
 <line x1="112" y1="2" x2="112" y2="136" stroke="#c3c2b7" stroke-width="1"/>
 </svg>

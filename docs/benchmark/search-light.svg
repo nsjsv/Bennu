@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="588" height="138" viewBox="0 0 588 138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
 <text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#0b0b0b" font-weight="600">Bennu</text>
-<path d="M112.0,9.0h36.7a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-36.7z" fill="#2a78d6"/>
-<text x="158.7" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">0.17 s</text>
+<path d="M112.0,9.0h50.2a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-50.2z" fill="#2a78d6"/>
+<text x="172.2" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">0.17 s</text>
 <text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#52514e">Dolphin</text>
-<path d="M112.0,35.0h36.7a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-36.7z" fill="#a9a7a0"/>
-<text x="158.7" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">0.17 s</text>
+<path d="M112.0,35.0h65.9a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-65.9z" fill="#a9a7a0"/>
+<text x="187.9" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">0.23 s</text>
 <text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#52514e">Thunar</text>
-<path d="M112.0,61.0h95.1a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-95.1z" fill="#a9a7a0"/>
-<text x="217.1" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">0.43 s</text>
-<text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">Nemo</text>
-<path d="M112.0,87.0h281.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-281.8z" fill="#a9a7a0"/>
-<text x="403.8" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">1.23 s</text>
-<text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">Nautilus</text>
+<path d="M112.0,61.0h142.7a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-142.7z" fill="#a9a7a0"/>
+<text x="264.7" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">0.47 s</text>
+<text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">Nautilus</text>
+<path d="M112.0,87.0h343.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-343.8z" fill="#a9a7a0"/>
+<text x="465.8" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">1.12 s</text>
+<text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">Nemo</text>
 <path d="M112.0,113.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#a9a7a0"/>
-<text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">1.63 s</text>
+<text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">1.23 s</text>
 <line x1="112" y1="2" x2="112" y2="136" stroke="#c3c2b7" stroke-width="1"/>
 </svg>

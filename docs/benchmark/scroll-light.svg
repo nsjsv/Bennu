@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="588" height="138" viewBox="0 0 588 138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
 <text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#0b0b0b" font-weight="600">Bennu</text>
-<path d="M112.0,9.0h12.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-12.8z" fill="#2a78d6"/>
-<text x="134.8" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">2.8 ms</text>
+<path d="M112.0,9.0h11.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-11.5z" fill="#2a78d6"/>
+<text x="133.5" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">2.6 ms</text>
 <text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#52514e">Nemo</text>
-<path d="M112.0,35.0h25.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-25.8z" fill="#a9a7a0"/>
-<text x="147.8" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">5.0 ms</text>
+<path d="M112.0,35.0h33.6a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-33.6z" fill="#a9a7a0"/>
+<text x="155.6" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">6.3 ms</text>
 <text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#52514e">Dolphin</text>
-<path d="M112.0,61.0h66.9a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-66.9z" fill="#a9a7a0"/>
-<text x="188.9" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">11.9 ms</text>
+<path d="M112.0,61.0h83.6a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-83.6z" fill="#a9a7a0"/>
+<text x="205.6" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">14.7 ms</text>
 <text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">Nautilus</text>
-<path d="M112.0,87.0h207.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-207.5z" fill="#a9a7a0"/>
-<text x="329.5" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">35.5 ms</text>
+<path d="M112.0,87.0h212.9a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-212.9z" fill="#a9a7a0"/>
+<text x="334.9" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">36.4 ms</text>
 <text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">Thunar</text>
 <path d="M112.0,113.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#a9a7a0"/>
 <text x="498.0" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">63.8 ms</text>

@@ -5,8 +5,8 @@
 
 RESULTS is what bench/matrix.sh wrote (RESULTS/<condition>/<scenario>/<program>/<label>/). DOCS is the
 docs/ directory: the charts and results.csv go to DOCS/benchmark/, and in benchmark.md and benchmark.zh-CN.md
-everything between <!-- bench:NAME --> and <!-- /bench:NAME --> is replaced. The prose around the markers is
-written by hand.
+everything between <!-- bench:NAME --> and <!-- /bench:NAME --> is replaced, except for sections RESULTS has
+nothing for: those keep the numbers they had. The prose around the markers is written by hand.
 
 Every number is the median over the repeats of a measurement. A measurement that did not run (the program
 cannot do it, or it failed) is left out of the chart and shown as "—" in the table, with the reason in the
@@ -467,7 +467,8 @@ def main():
     for language, document in (("en", "benchmark.md"), ("zh", "benchmark.zh-CN.md")):
         if Path(docs, document).exists():
             fill_markers(Path(docs, document), {
-                section["marker"]: section_block(collected, section, language, docs) for section in SECTIONS})
+                section["marker"]: section_block(collected, section, language, docs) for section in SECTIONS
+                if any(name == section["chart"][0] for name, _, _ in collected)})
 
 
 main()

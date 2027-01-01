@@ -536,6 +536,10 @@ impl App for MainShell {
         self.browser.interface_scale()
     }
 
+    fn animations(&self) -> bool {
+        self.browser.user_config().animations
+    }
+
     fn labels(&self) -> Labels {
         Labels {
             cut: tr!("Cut"),

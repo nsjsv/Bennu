@@ -355,6 +355,8 @@ pub(crate) struct UserConfig {
     pub(crate) color_scheme: ColorSchemePreset,
     /// 可点的控件上显示手形指针；关掉时只有真链接显示手形。
     pub(crate) hand_pointer_on_controls: bool,
+    /// 关掉时所有窗口的动画直接到位；系统要少动画时，开着也直接到位。
+    pub(crate) animations: bool,
     /// 窗口什么时候用显卡画。放视频的窗口不管选的哪个都用。
     pub(crate) gpu_use: bennu_tondo::GpuUse,
     pub(crate) updates: UpdatePreferences,
@@ -513,6 +515,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
+        animations: true,
         gpu_use: bennu_tondo::GpuUse::default(),
         updates: UpdatePreferences::default(),
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,
@@ -593,6 +596,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
+        animations: true,
         gpu_use: bennu_tondo::GpuUse::default(),
         updates: UpdatePreferences::default(),
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,

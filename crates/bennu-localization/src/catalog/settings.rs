@@ -90,6 +90,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("%1 columns", "%1 栏"),
     ("Hand Pointer Over Clickable Items", "可点的地方显示手形指针"),
     ("When off, only links show the hand", "关掉时只有链接显示手形"),
+    ("Animations", "动画"),
+    (
+        "Always off when the system turns animations off",
+        "系统里关了动画时，这里开着也没有",
+    ),
     ("Graphics", "显卡"),
     ("GPU acceleration", "显卡加速"),
     ("Smart", "智能"),

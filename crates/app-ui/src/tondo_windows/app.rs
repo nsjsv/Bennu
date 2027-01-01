@@ -463,6 +463,10 @@ impl App for WindowsApp {
         self.snapshot.zoom
     }
 
+    fn animations(&self) -> bool {
+        self.snapshot.animations
+    }
+
     fn window_state(&mut self, window: WindowId, state: WindowState) {
         let Some(window) = SideWindow::of(window) else {
             return;

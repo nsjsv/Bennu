@@ -768,6 +768,7 @@ impl FileBrowser {
             }
             Message::GpuUseSelected(gpu_use) => self.select_gpu_use(gpu_use),
             Message::HandPointerOnControlsToggled => self.toggle_hand_pointer_on_controls(),
+            Message::AnimationsToggled => self.toggle_animations(),
             Message::SearchContentIndexingToggled => self.toggle_search_content_indexing(),
             Message::PreviewSizeLimitInputChanged(kind_index, value) => {
                 self.update_preview_size_limit_input(kind_index, value)

@@ -26,6 +26,7 @@ pub(crate) struct WindowsSnapshot {
     pub(super) icon_theme: Option<Arc<IconTheme>>,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
+    pub(super) animations: bool,
     /// 窗口图标（没装的程序、X11 上用），跟着界面深浅换，和主窗口一样。
     pub(super) icon: Option<tondo::Image>,
     /// 主窗口导出的句柄：窗口都挂在它下面，合成器把它们当对话框浮在主窗口上，不和它并排平铺。主窗口还没导出
@@ -75,6 +76,7 @@ impl WindowsSnapshot {
             theme: crate::tondo_theme::of(browser),
             icon_theme: browser.icon_theme_in_use().cloned(),
             zoom: browser.interface_scale(),
+            animations: browser.user_config().animations,
             icon: browser.window_icon(),
             parent: browser.main_window_export.clone(),
             close_side: browser

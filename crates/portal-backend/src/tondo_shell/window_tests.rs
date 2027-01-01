@@ -146,7 +146,7 @@ impl Picker {
         }
     }
 
-    /// 等后台的文件夹读好。
+    /// 等后台的做完、收下（文件夹读好，交来的都改上）。
     fn wait(&mut self) {
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(5));
@@ -521,4 +521,17 @@ fn one_operation_fits_in_a_frame() {
             );
         }
     }
+}
+
+/// 主程序里关了「动画」，选择窗也不动。
+#[test]
+fn the_chooser_stands_still_when_animations_are_switched_off() {
+    let mut picker = Picker::showing(MANY, PickerViewMode::List, &[]);
+    assert!(!tondo::reduced_motion());
+    let handle = picker.runtime.app().handle.clone();
+    handle
+        .expect("窗口开着就有句柄")
+        .update(|shell| shell.daemon.look.animations = false);
+    picker.wait();
+    assert!(tondo::reduced_motion());
 }

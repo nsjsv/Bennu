@@ -32,10 +32,11 @@ pub(crate) struct StoredAppearance {
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) hand_pointer_on_controls: bool,
+    pub(crate) animations: bool,
 }
 
 /// 选择窗、预览窗画出来的样子：一次读设置得到的配色、侧栏样式、窗口按钮（放哪边、
-/// 藏哪个）、可点控件的指针形状和文件图标（彩色还是单色），和主程序的窗口一样。
+/// 藏哪个）、可点控件的指针形状、文件图标（彩色还是单色）和要不要动画，和主程序的窗口一样。
 pub(crate) struct PickerLook {
     pub(crate) theme: UiColorRoles,
     /// 选的哪套配色：Tondo 外壳照它把配色铺成 Tondo 的明暗层次。
@@ -47,6 +48,7 @@ pub(crate) struct PickerLook {
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) clickable_pointer: PointerShape,
+    pub(crate) animations: bool,
 }
 
 pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
@@ -68,6 +70,7 @@ pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
             window_controls: appearance.window_controls,
             file_icon_style: appearance.file_icon_style,
             clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
+            animations: appearance.animations,
         },
         None => PickerLook {
             theme,
@@ -79,6 +82,7 @@ pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             clickable_pointer: clickable_pointer(false),
+            animations: true,
         },
     }
 }
@@ -124,6 +128,9 @@ struct AppearanceSettings {
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
     #[serde(default)]
     hand_pointer_on_controls: Option<bool>,
+    /// 同上：没改过、旧数据都是开。
+    #[serde(default)]
+    animations: Option<bool>,
     /// 主程序存的也是 `Option<String>`：没改过是 null，旧数据没有这个键。
     #[serde(default)]
     file_icon_style: Option<String>,
@@ -149,6 +156,7 @@ impl Default for AppearanceSettings {
             gpu_use: None,
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
+            animations: None,
             file_icon_style: None,
         }
     }
@@ -239,6 +247,7 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
             .and_then(FileIconStyle::from_config_value)
             .unwrap_or_default(),
         hand_pointer_on_controls: stored.hand_pointer_on_controls.unwrap_or_default(),
+        animations: stored.animations.unwrap_or(true),
         gpu_use: GpuUse::from_stored(stored.gpu_use.as_deref(), stored.gpu_acceleration)
             .unwrap_or_default(),
     })
@@ -371,6 +380,7 @@ mod tests {
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             hand_pointer_on_controls: false,
+            animations: true,
         }
     }
 
@@ -512,6 +522,31 @@ mod tests {
             icons_for(r#"{"file_icon_style":"neon"}"#),
             FileIconStyle::Colored
         );
+    }
+
+    #[test]
+    fn the_chooser_moves_unless_the_user_switched_animations_off() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database = directory.path().join("state.sqlite");
+        UserSettingsStore::new(&database).expect("create store");
+        let animations_for = |payload: &str| {
+            rusqlite::Connection::open(&database)
+                .unwrap()
+                .execute(
+                    "INSERT OR REPLACE INTO user_preferences (preference_key, payload_json, updated_at_ms)
+                     VALUES (?1, ?2, 1)",
+                    [bennu_state::USER_PREFERENCES_KEY, payload],
+                )
+                .unwrap();
+            read_stored_appearance(&database)
+                .expect("stored appearance")
+                .animations
+        };
+
+        assert!(!animations_for(r#"{"animations":false}"#));
+        // 没改过（null）、旧数据（没有这个键）都照常动。
+        assert!(animations_for(r#"{"animations":null}"#));
+        assert!(animations_for(r#"{"theme_mode":"dark"}"#));
     }
 
     #[test]

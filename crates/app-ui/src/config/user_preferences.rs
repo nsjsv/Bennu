@@ -100,6 +100,7 @@ pub(crate) struct UserPreferences {
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) hand_pointer_on_controls: bool,
+    pub(crate) animations: bool,
     pub(crate) gpu_use: GpuUse,
     pub(crate) updates: super::UpdatePreferences,
     pub(crate) file_icon_style: FileIconStyle,
@@ -178,6 +179,7 @@ impl UserPreferences {
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
             hand_pointer_on_controls: config.hand_pointer_on_controls,
+            animations: config.animations,
             gpu_use: config.gpu_use,
             updates: config.updates.clone(),
             file_icon_style: config.file_icon_style,
@@ -255,6 +257,7 @@ impl UserPreferences {
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
         config.hand_pointer_on_controls = self.hand_pointer_on_controls;
+        config.animations = self.animations;
         config.gpu_use = self.gpu_use;
         config.updates = self.updates.clone();
         config.file_icon_style = self.file_icon_style;
@@ -376,6 +379,7 @@ impl UserPreferences {
         stored.theme_mode = self.theme_mode.config_value().to_owned();
         stored.color_scheme = self.color_scheme.config_value().to_owned();
         stored.hand_pointer_on_controls = Some(self.hand_pointer_on_controls);
+        stored.animations = Some(self.animations);
         stored.gpu_use = Some(self.gpu_use.config_value().to_owned());
         stored.updates = self.updates.clone();
         stored.file_icon_style = Some(self.file_icon_style.config_value().to_owned());
@@ -650,6 +654,7 @@ impl UserPreferences {
             hand_pointer_on_controls: stored
                 .hand_pointer_on_controls
                 .unwrap_or(default_preferences.hand_pointer_on_controls),
+            animations: stored.animations.unwrap_or(default_preferences.animations),
             gpu_use: unrecognized.value_or_default(
                 "gpu_use",
                 GpuUse::from_stored(stored.gpu_use.as_deref(), stored.gpu_acceleration),

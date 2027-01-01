@@ -537,6 +537,10 @@ impl App for PortalShell {
         self.zoom
     }
 
+    fn animations(&self) -> bool {
+        self.daemon.look.animations
+    }
+
     fn labels(&self) -> Labels {
         Labels {
             cut: tr!("Cut"),

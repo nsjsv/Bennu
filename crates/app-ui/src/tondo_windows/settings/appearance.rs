@@ -1,4 +1,4 @@
-//! 「外观」：深浅、配色、透明度、文件图标、字体、窗口按钮、工具栏、侧栏、指针。
+//! 「外观」：深浅、配色、透明度、文件图标、字体、窗口按钮、工具栏、侧栏、指针、动画。
 
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
@@ -47,6 +47,7 @@ pub(crate) struct AppearancePage {
     title_bar: TitleBar,
     sidebar: Choices<SidebarStyle>,
     hand_pointer: bool,
+    animations: bool,
 }
 
 /// 一套配色：缩略图是这套配色换上后真正的颜色画的迷你窗口（SVG 原文，设置窗口那边解析一次存着）。
@@ -224,6 +225,7 @@ impl AppearancePage {
                 &config.sidebar_style,
             ),
             hand_pointer: config.hand_pointer_on_controls,
+            animations: config.animations,
         }
     }
 
@@ -349,6 +351,15 @@ impl AppearancePage {
                                 |app: &mut WindowsApp, _| {
                                     app.send(Message::HandPointerOnControlsToggled);
                                 },
+                            ),
+                        ),
+                        setting(
+                            tr!("Animations"),
+                            Some(Note::Hint(tr!(
+                                "Always off when the system turns animations off"
+                            ))),
+                            switch(String::new(), self.animations).on_toggle(
+                                |app: &mut WindowsApp, _| app.send(Message::AnimationsToggled),
                             ),
                         ),
                     ],

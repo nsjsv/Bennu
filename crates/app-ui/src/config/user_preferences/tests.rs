@@ -361,6 +361,22 @@ fn hand_pointer_on_controls_is_off_for_old_settings_and_survives_a_round_trip_wh
 }
 
 #[test]
+fn animations_stay_on_for_old_settings_and_survive_a_round_trip_when_off() {
+    let default = default_user_config();
+    let untouched = UserPreferences::from_stored(StoredUserPreferences::default(), &default);
+    assert!(untouched.preferences.animations);
+
+    let mut config = default.clone();
+    config.animations = false;
+    let stored = UserPreferences::from_user_config(&config).to_stored();
+    let mut reloaded = default.clone();
+    UserPreferences::from_stored(stored, &default)
+        .preferences
+        .apply_to_user_config(&mut reloaded);
+    assert!(!reloaded.animations);
+}
+
+#[test]
 fn transfer_receive_switch_and_port_roundtrip() {
     let mut config = default_user_config();
     config.transfer_receive_enabled = false;

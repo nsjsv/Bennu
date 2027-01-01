@@ -28,6 +28,11 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
+    pub(super) fn toggle_animations(&mut self) -> Task<Message> {
+        self.user_config.animations = !self.user_config.animations;
+        self.persist_user_preferences_command()
+    }
+
     pub(super) fn select_theme_mode(
         &mut self,
         theme_mode: bennu_theme::ThemeMode,

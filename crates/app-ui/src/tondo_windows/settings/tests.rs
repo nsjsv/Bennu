@@ -4,6 +4,7 @@ use tondo::accesskit::Role;
 use tondo::{Application, InputEvent, Key, Modifiers, WindowState};
 
 mod about;
+mod animations;
 mod context_menus;
 mod tags;
 

@@ -653,6 +653,7 @@ pub(crate) enum Message {
     ListDirectorySizeDisplayModeToggled,
     GpuUseSelected(bennu_tondo::GpuUse),
     HandPointerOnControlsToggled,
+    AnimationsToggled,
     VisibleColumnCountSelected(usize),
     ColumnWidthAdjustModeSelected(crate::config::ColumnWidthAdjustMode),
     BlankDoubleClickSelected(crate::config::BlankDoubleClick),

@@ -315,6 +315,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),
             file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
             clickable_pointer: tondo_ui::PointerShape::Default,
+            animations: true,
         },
         system_look: bennu_theme::SystemLook::UNKNOWN,
         system_icon_theme: None,

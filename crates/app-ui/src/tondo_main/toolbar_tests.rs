@@ -8,6 +8,7 @@ use bennu_tondo::window_controls::APART;
 
 use super::*;
 use crate::model::BrowserViewMode;
+use crate::shortcuts::ShortcutAction;
 use crate::tondo_main::preview_window::tests::{shell, shell_with};
 use crate::tondo_main::test_window::Window;
 
@@ -180,5 +181,21 @@ fn the_window_buttons_stand_apart_from_the_buttons_beside_them() {
             outside >= inside + APART as i32,
             "里面 {inside}，外面 {outside}"
         );
+    }
+}
+
+/// 「动画」关掉以后收侧栏一帧就到位；开着时要走好几帧。
+#[test]
+fn with_animations_switched_off_the_sidebar_folds_in_one_frame() {
+    for animations in [true, false] {
+        let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+        window.change(move |shell| {
+            if !animations {
+                drop(shell.browser.update(Message::AnimationsToggled));
+            }
+        });
+        window.begin(|shell| drop(shell.browser.invoke_shortcut(ShortcutAction::ToggleSidebar)));
+        window.frame();
+        assert_eq!(window.runtime.wants_frame(MAIN_WINDOW), animations);
     }
 }

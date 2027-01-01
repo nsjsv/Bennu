@@ -300,6 +300,35 @@ fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
     assert_eq!(turns(|app| app.tab = 0), -1, "左边的标签");
 }
 
+/// 少动画时换上的头一帧就是最后的样子，旧的不在旁边露一下：换标签、进出文件夹都是（原来头一帧画的是起点，新旧错开
+/// 叠着闪一下）。
+#[test]
+fn with_reduced_motion_the_first_frame_already_shows_only_the_new_content() {
+    let start = Folders {
+        tab: 1,
+        path: vec!["a", "b"],
+    };
+    let mut harness = Harness::new(start, 300, 60);
+    harness.runtime.system_settings(tondo::SystemSettings {
+        reduced_motion: true,
+        ..tondo::SystemSettings::default()
+    });
+    harness.settle();
+    let changes: [fn(&mut Folders); 4] = [
+        |app| app.path = vec!["a", "b", "c"],
+        |app| app.path = vec!["a"],
+        |app| app.tab = 2,
+        |app| app.tab = 0,
+    ];
+    for change in changes {
+        harness.change(change);
+        harness.frame();
+        let shown = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
+        assert!(matches!(shown[..], [only] if only.x == 0), "{shown:?}");
+    }
+    tondo::set_reduced_motion(false);
+}
+
 /// 几栏一样的列表里现在看的是哪一栏，每一栏有几项；选中时照着这一栏的项数查。
 struct Columns {
     shown: usize,

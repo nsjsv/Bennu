@@ -3,7 +3,7 @@
 //! 控件被它包着。每一帧照样核对按区域画的和整窗重画的一样（见 [`super::harness`]），悬停底走过、滚动区挪
 //! 像素时都不留残影。
 
-use tondo::{Axis, InputEvent, Rect, ScrollDelta};
+use tondo::{Application, Axis, InputEvent, Rect, ScrollDelta};
 
 use super::harness::Harness;
 use crate::{
@@ -267,6 +267,33 @@ fn a_far_row_splits_off_the_sidebar_block_and_it_slides_back() {
         "从半路滑回去：{back:?}"
     );
     assert_eq!(back.last(), Some(&[Some(home), None]));
+}
+
+/// 少动画时去远处、回来都不在半路露面：要么在原处，要么已经到了。
+#[test]
+fn with_reduced_motion_it_is_never_seen_on_the_way() {
+    let mut harness = desk(true);
+    harness.runtime.system_settings(tondo::SystemSettings {
+        reduced_motion: true,
+        ..tondo::SystemSettings::default()
+    });
+    harness.click(100.0, center(side_item(2)).1);
+    frames_until_still(&mut harness);
+    let home = Some(side_item(2));
+    let pointer = (420.0, 330.0);
+    let target = Some(row_spot(&harness, pointer));
+    harness.point_at(None, pointer.0, pointer.1);
+    let out = frames_until_still(&mut harness);
+    assert!(out.iter().all(|seen| *seen == [home, target]), "{out:?}");
+    // 走了以后先停在原处等一会儿，再一下子合上。
+    harness.point_at(None, 420.0, 1000.0);
+    let back = frames_until_still(&mut harness);
+    assert!(
+        (back.iter()).all(|seen| *seen == [home, target] || *seen == [home, None]),
+        "{back:?}"
+    );
+    assert_eq!(back.last(), Some(&[home, None]));
+    tondo::set_reduced_motion(false);
 }
 
 #[test]

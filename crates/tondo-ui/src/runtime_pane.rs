@@ -16,6 +16,9 @@ use crate::{App, Theme};
 /// 键盘打开的菜单没有对着的一项时，离控件左上角这么远（逻辑像素）。
 const MENU_INSET: f32 = 48.0;
 
+/// 一个动作最多分几段接着走：悬停底先伸出一截、滑过去、回来合上。
+const LANDING_STAGES: usize = 3;
+
 impl<A: App> Pane<A> {
     pub(super) fn new(window: &Window, theme: &Theme) -> Self {
         Self {
@@ -435,6 +438,30 @@ impl<A: App> Pane<A> {
         }
     }
 
+    /// 排版（要的话），该露出来的滚出来，悬停底跟到排完的样子上。
+    fn settle_places(&mut self, common: &mut Common<A>, now: Instant) {
+        if self.tree.needs_layout() {
+            self.arrange(common, now);
+        }
+        self.reveal_shown_focus();
+        self.reveal_caret();
+        self.reveal_asked();
+        self.place_glow(common);
+    }
+
+    /// 少动画：画之前把动作走完。弹簧推一步就到位，可是换内容、悬停底是这一帧排版时才起步的，等下一帧再推的话，
+    /// 这一帧就把起点画了出来，新旧错开叠着闪一下。这一帧推过了，再推时间几乎不往前走：等着的（悬停底离开后停的那一会儿）、
+    /// 一直转的圈推了也不变，不会停，所以只推够最多的几段。
+    fn land(&mut self, common: &mut Common<A>, now: Instant) {
+        for _ in 0..LANDING_STAGES {
+            if !self.tree.is_animating() && !self.glow.is_running() {
+                return;
+            }
+            self.animate(now);
+            self.settle_places(common, now);
+        }
+    }
+
     /// 排版（要的话），再按变化区域画窗口。弹出面由平台另外逐个画。
     pub(super) fn paint(
         &mut self,
@@ -443,13 +470,10 @@ impl<A: App> Pane<A> {
         canvas: &mut dyn PaintTarget,
         damage: &mut Damage,
     ) {
-        if self.tree.needs_layout() {
-            self.arrange(common, now);
+        self.settle_places(common, now);
+        if tondo::reduced_motion() {
+            self.land(common, now);
         }
-        self.reveal_shown_focus();
-        self.reveal_caret();
-        self.reveal_asked();
-        self.place_glow(common);
         // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
         let fresh: Vec<NodeId> = self
             .tree

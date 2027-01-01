@@ -23,7 +23,12 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
 fi
 echo $$ > "$cgroup/cgroup.procs"
 export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1
-sway_args=(-c /bench/src/sway.conf)
+{
+    echo "set \$mode ${BENCH_MODE:-1920x1080}@${BENCH_HZ:-60}Hz"
+    echo "set \$scale ${BENCH_SCALE:-1}"
+    cat /bench/src/sway.conf
+} > /tmp/sway.conf
+sway_args=(-c /tmp/sway.conf)
 case $BENCH_GPU in
     amd) export WLR_RENDERER=gles2 ;;
     nvidia) export WLR_RENDERER=gles2; sway_args+=(--unsupported-gpu) ;;

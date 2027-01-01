@@ -44,10 +44,16 @@ for slice in system.slice user.slice init.scope; do sudo systemctl set-property 
 
 Programs pick their own rendering path on what they are given; no rendering variables are set for them.
 
+The screen is 1920×1080 at 60 Hz. `BENCH_MODE=3840x2160 BENCH_SCALE=2` changes its size and `BENCH_HZ=240` its
+refresh rate. Keep the logical size at 1920×1080 (1.333333 for 2560×1440, 2.666667 for 5120×2880, 4 for 7680×4320):
+the pointer positions assume it, and then every size shows the same content with more pixels. The headless output
+times frames in whole milliseconds, so only 60, 120, 165, 200 and 240 Hz come out close to what was asked; 144 runs
+at 167.
+
 ## What is measured
 
 See the "Method" section of the report. In short: start-up (`scenarios/startup.sh`), opening 100 000 files,
-memory over a browse–scroll–preview session (`memory.sh`), scrolling (`scroll.sh`), thumbnails
+memory over a browse–scroll–preview session (`memory.sh`), scrolling (`scroll.sh`, which also reads graphics memory and time, `lib/graphics.py`), thumbnails
 (`thumbnails.sh`), idle (`idle.sh`), entering and leaving folders (`switch.sh`), copying small files
 (`copy.sh`) and searching by name (`search.sh`). `switch-still.sh` is
 `switch.sh` with animations turned off in the desktop settings. `apps/<program>.sh` holds what differs between programs:

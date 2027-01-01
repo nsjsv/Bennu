@@ -5,6 +5,9 @@
 #   bench/run.sh amd|nvidia|software COMMAND...   （COMMAND 在容器里执行，脚本目录挂在 /bench/src）
 # 一次测量：bench/run.sh amd bash /bench/src/measure.sh 场景 程序 第几次 [场景参数…]
 # 主目录、/tmp 都是 tmpfs：设置、缓存、复制目标都不写主机硬盘。
+# BENCH_MODE=3840x2160 BENCH_SCALE=2 换屏幕大小和缩放（默认 1920x1080、1）。点的位置按 1920×1080 的逻辑大小写死，
+# 两个要一起换：内容大小不变，只是像素变多。BENCH_HZ 换刷新率（默认 60）：headless 输出按整毫秒计时，只有 60、120、
+# 165、200、240 跑出来和写的差不多，144 实际是 167。
 # 测试文件放在 BENCH_CORPUS（默认 ~/.cache/bennu-bench/corpus），结果写到 BENCH_RESULTS。
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
@@ -20,6 +23,15 @@ render_node() {
     done
     echo "no render node from vendor $vendor" >&2
     exit 1
+}
+
+# 没给的卡在 sysfs 里的 drm 目录，每块一行；/sys/class/drm 下它的各项都链到这里。不盖住的话，容器里还看得到它接着的
+# 屏幕：照「画桌面的是哪块卡」挑显卡的程序会挑中它，打不开，退回 CPU 画。盖住以后看起来就是只有一块卡的电脑。
+other_cards() {
+    local node
+    for node in /sys/class/drm/renderD*; do
+        [ "$(cat "$node/device/vendor")" = "$1" ] || dirname "$(readlink -f "$node")"
+    done
 }
 
 build() {
@@ -42,13 +54,17 @@ run_in() {
     local gpu=$1; shift
     # 测试文件只读：被测程序哪一步按错了键（比如没跳到目标目录就粘贴）也改不了它们。只有生成它们时可写。
     local corpus_mode=${corpus_mode:-ro}
-    local run_args=() tag=base
+    local run_args=() tag=base node hidden
     case $gpu in
-        amd) run_args=(--device "$(render_node 0x1002)") ;;
+        amd)
+            run_args=(--device "$(render_node 0x1002)")
+            for hidden in $(other_cards 0x1002); do run_args+=(--mount "type=tmpfs,destination=$hidden"); done
+            ;;
         nvidia)
             tag=nvidia
             run_args=(--device "$(render_node 0x10de)")
             for node in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm; do run_args+=(--device "$node"); done
+            for hidden in $(other_cards 0x10de); do run_args+=(--mount "type=tmpfs,destination=$hidden"); done
             ;;
         software) ;;
         *) echo "unknown gpu condition: $gpu" >&2; exit 2 ;;
@@ -73,12 +89,12 @@ run_in() {
     local name="bennu-bench-$gpu"
     trap 'docker kill "$name" > /dev/null 2>&1' TERM INT
     docker run --rm -i --name "$name" --user root --cgroup-parent=bench.slice \
-        --cpuset-cpus="${BENCH_CPUS:-4-7}" --memory=8g --cap-add SYS_NICE --cap-add SYS_ADMIN \
+        --cpuset-cpus="${BENCH_CPUS:-4-7}" --memory=8g --shm-size=1g --cap-add SYS_NICE --cap-add SYS_ADMIN \
         --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
         --tmpfs /tmp:exec,size=4g --tmpfs /run/user/1000:mode=0700,uid=1000,gid=1000 \
         --tmpfs /home/bench:exec,size=2g,uid=1000,gid=1000 \
         -v "$src":/bench/src:ro -v "$corpus":/corpus:"$corpus_mode" -v "$results":/results \
-        -e BENCH_GPU="$gpu" "${run_args[@]}" \
+        -e BENCH_GPU="$gpu" -e BENCH_MODE -e BENCH_SCALE -e BENCH_HZ "${run_args[@]}" \
         "$image:$tag" bash /bench/src/session.sh "$@" &
     wait $!
 }

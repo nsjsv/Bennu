@@ -8,6 +8,8 @@ Measured on 31 December 2026 with Bennu as of commit [`ef6854c0`](https://github
 
 What was not measured again keeps the numbers of 29 and 30 December 2026, with Bennu as of commit [`532f9db7`](https://github.com/nsjsv/Bennu/commit/532f9db7) and the same versions of the others. Those tables say "earlier run". The two runs were not made under the same conditions (see [Method](#method)), so compare within a table, not between them.
 
+The library that draws Bennu's windows is compared with other UI libraries in a part of its own: [UI library](#ui-library).
+
 ## Where Bennu does not win
 
 - **Memory while looking through photos**: Nemo uses less. It has no preview and skips thumbnails for large pictures; among the programs that do preview, Bennu uses the least.
@@ -226,14 +228,143 @@ Installed on an Arch Linux that has only the base system: the program and every 
 - "With everything" adds the optional packages for picture, video and PDF thumbnails, archives, network shares and phones. Previewing Office files in Bennu also needs LibreOffice, which is not counted.
 - On a computer that already runs KDE or GNOME most of these packages are there anyway, so much less is added.
 
+## UI library
+
+Bennu draws its windows with its own UI library, Tondo. Here it is beside MyGo, GPUI, nsh, zgui and Rune, all drawing the same three pictures in a window that fills the screen: a list of 100,000 rows that keeps scrolling, a long text that is wrapped to a new width in every frame, and 600 cells whose numbers and colours all change in every frame.
+
+Measured on 1 January 2027 with Tondo as of commit [`ef6854c0`](https://github.com/nsjsv/Bennu/commit/ef6854c00d58f2751dbc116c2a5894a9aa1af214), MyGo [`a51cbd6`](https://github.com/egoist/mygo/tree/a51cbd6aed231f19409c385d1d0102918cc614ce/benchmarks), GPUI 0.2.2, nsh 0.8.0, zgui 0.1.0 and Rune 0.0.1. The raw numbers, with every combination of screen, refresh rate and graphics, are in [`benchmark/ui-results.csv`](benchmark/ui-results.csv).
+
+Keep in mind:
+
+- The programs of the other five come from MyGo's repository, not from each library's own authors, so they may not use the fastest way. Tondo's test program is not published.
+- To run here, nsh was switched to its Linux backend, and on discrete graphics MyGo runs with `GDK_DISABLE=offload`.
+
+Where Tondo does not win:
+
+- **Memory on discrete graphics**: nsh uses less in 35 of 36 cases, because it needs far less graphics memory.
+- **Opening a window**: Rune is a little faster, though both vary by more than the difference.
+- **CPU on discrete graphics, list at 4K**: about the same as zgui.
+- **Main memory alone**: GPUI uses slightly less with the list and the text, and far more graphics memory.
+
+### Scrolling a list at 4K and 240 Hz
+
+Integrated graphics. 100% is one CPU core kept busy. The CPU numbers in this part include what the desktop spends on putting the picture on the screen.
+
+<!-- bench:ui-list -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmark/ui-list-dark.svg">
+  <img alt="CPU use scrolling a list at 4K and 240 Hz, integrated graphics" src="benchmark/ui-list-light.svg">
+</picture>
+
+| | CPU | Frames per second | Graphics chip, per frame | Memory | Graphics memory |
+|---|---:|---:|---:|---:|---:|
+| **Tondo** | 14% | 243 | 0.38 ms | 43 MB | 82 MB |
+| Rune | 20% | 240 | 2.1 ms | 67 MB | 146 MB |
+| MyGo | 21% | 240 | 0.80 ms | 69 MB | 248 MB |
+| zgui | 22% | 240 | 2.0 ms | 59 MB | 243 MB |
+| GPUI | 31% | 242 | 0.86 ms | 42 MB | 313 MB |
+| nsh | 32% | 242 | 1.1 ms | 89 MB | 107 MB |
+<!-- /bench:ui-list -->
+
+CPU use at other refresh rates, also at 4K:
+
+<!-- bench:ui-rates -->
+| | 60 Hz | 120 Hz | 165 Hz | 240 Hz |
+|---|---:|---:|---:|---:|
+| **Tondo** | 6% | 10% | 13% | 14% |
+| Rune | 7% | 13% | 17% | 20% |
+| MyGo | 10% | 16% | 18% | 21% |
+| zgui | 7% | 11% | 13% | 22% |
+| GPUI | 10% | 20% | 25% | 31% |
+| nsh | 11% | 18% | 23% | 32% |
+<!-- /bench:ui-rates -->
+
+### Other screen sizes
+
+Scrolling the list at 240 Hz on integrated graphics: CPU use, and memory plus graphics memory. The chart shows the memory at 4K. 1440p is scaled by 1.5 and 4K by 2.
+
+<!-- bench:ui-screens -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmark/ui-screens-dark.svg">
+  <img alt="Memory plus graphics memory scrolling a list at 4K, integrated graphics" src="benchmark/ui-screens-light.svg">
+</picture>
+
+| | 1080p | 1440p | 4K |
+|---|---:|---:|---:|
+| **Tondo** | 13% / 78 MB | 14% / 88 MB | 14% / 125 MB |
+| nsh | 30% / 148 MB | 27% / 160 MB | 32% / 196 MB |
+| Rune | 24% / 117 MB | 20% / 137 MB | 20% / 213 MB |
+| zgui | 18% / 166 MB | 19% / 254 MB | 22% / 302 MB |
+| MyGo | 21% / 151 MB | 21% / 188 MB | 21% / 317 MB |
+| GPUI | 35% / 168 MB | 30% / 243 MB | 31% / 355 MB |
+<!-- /bench:ui-screens -->
+
+### Other pictures
+
+At 4K and 240 Hz on integrated graphics: frames per second, and CPU time per frame.
+
+<!-- bench:ui-pictures -->
+| | List | Long text | 600 cells |
+|---|---:|---:|---:|
+| **Tondo** | 243 / 0.58 ms | 242 / 0.98 ms | 243 / 1.6 ms |
+| MyGo | 240 / 0.88 ms | 179 / 1.5 ms | 238 / 2.3 ms |
+| Rune | 240 / 0.83 ms | 240 / 2.4 ms | 142 / 7.1 ms |
+| GPUI | 242 / 1.3 ms | 173 / 2.9 ms | 71 / 14.1 ms |
+| nsh | 242 / 1.3 ms | 137 / 3.1 ms | 60 / 15.9 ms |
+| zgui | 240 / 0.91 ms | 240 / 2.0 ms | 47 / 34.4 ms |
+<!-- /bench:ui-pictures -->
+
+### Without a graphics chip
+
+Everything drawn by the CPU, 4K and 240 Hz. Several cores share the work, so a frame can take more CPU time than it lasts. GPUI, zgui and Rune cannot do this.
+
+<!-- bench:ui-none -->
+| | List | Long text | 600 cells | Memory, list |
+|---|---:|---:|---:|---:|
+| **Tondo** | 227 / 4.4 ms | 241 / 4.3 ms | 242 / 5.1 ms | 27 MB |
+| nsh | 127 / 8.1 ms | 151 / 7.3 ms | 69 / 24.6 ms | 56 MB |
+| MyGo | 50 / 46.1 ms | 74 / 38.4 ms | 60 / 43.0 ms | 185 MB |
+<!-- /bench:ui-none -->
+
+### Discrete graphics
+
+The programs draw with the RTX 4060 while the desktop stays on the integrated graphics, as on most laptops. 4K and 240 Hz.
+
+<!-- bench:ui-discrete -->
+| | List | Long text | 600 cells | Memory, list | Graphics memory, list |
+|---|---:|---:|---:|---:|---:|
+| nsh | 241 / 1.5 ms | 126 / 3.2 ms | 59 / 15.4 ms | 102 MB | 43 MB |
+| Rune | 240 / 0.99 ms | 240 / 2.3 ms | 146 / 6.9 ms | 128 MB | 118 MB |
+| **Tondo** | 241 / 0.71 ms | 240 / 1.2 ms | 241 / 1.8 ms | 86 MB | 177 MB |
+| zgui | 242 / 0.79 ms | 248 / 2.1 ms | 49 / 33.5 ms | 122 MB | 218 MB |
+| MyGo | 242 / 1.7 ms | 177 / 2.2 ms | 237 / 3.0 ms | 149 MB | 239 MB |
+| GPUI | 242 / 1.4 ms | 172 / 3.1 ms | 71 / 14.2 ms | 176 MB | 334 MB |
+<!-- /bench:ui-discrete -->
+
+### Opening a window
+
+A window with one number and a few buttons, at 1440p on integrated graphics. "Window" is when the window appears; it may not be completely drawn yet.
+
+<!-- bench:ui-opening -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmark/ui-opening-dark.svg">
+  <img alt="Time until the window appears, integrated graphics" src="benchmark/ui-opening-light.svg">
+</picture>
+
+| | Window | CPU | Memory | Graphics memory |
+|---|---:|---:|---:|---:|
+| Rune | 32 ms | 55 ms | 50 MB | 71 MB |
+| **Tondo** | 42 ms | 44 ms | 45 MB | 10 MB |
+| zgui | 77 ms | 67 ms | 52 MB | 97 MB |
+| GPUI | 88 ms | 80 ms | 37 MB | 170 MB |
+| MyGo | 120 ms | 112 ms | 64 MB | 90 MB |
+| nsh | 156 ms | 136 ms | 82 MB | 68 MB |
+<!-- /bench:ui-opening -->
+
 ## Method
 
-- Computer: a Ryzen 9 7940H laptop, plugged in, performance mode. AMD is the integrated Radeon 780M, NVIDIA is an RTX 4060. Arch Linux with kernel 6.18.
-- Every measurement starts a new container, so settings, caches and services are new each time. The container runs a sway desktop at 1920×1080 and 60 Hz without a real screen.
-- In the earlier run the tests had 4 cores to themselves and everything else was moved to other cores. In the run of 31 December the desktop kept using those cores too, which made most numbers of the other four 10 to 30% higher.
-- All programs get the same files and the same keyboard and scroll input and take turns. Each number is a median: 31 December 5 starts, 3 openings of the 100,000 files, 8 times in and out of a folder, 3 copies, 3 searches, 2 rounds of scrolling and thumbnails; earlier run 3 to 10 each, and one per case in the memory table.
-- On 31 December Bennu's first round of opening the 100,000 files and of entering folders was unsteady (272 ms and 36 ms), so it was measured again, 16 and 32 more times, without repeating the others. The tables show the median of all three rounds.
-- Bennu as of `ef6854c0` is a local release build of that commit, not a published package.
-- Everything is on default settings, except for the view and each program's own preview panel, which is switched on. The interface language is English; in Chinese, Thunar needs over a second longer to open the 100,000 files.
-- Services such as thumbnailers, indexers and network locations count only when the program itself started them. CPU time comes from kernel cgroups, so processes that exit in between are not missed.
-- These are numbers from one computer. Other hardware and other files will give other results.
+- Computer: a Ryzen 9 7940H laptop with 32 GB of memory, integrated Radeon 780M and discrete RTX 4060, plugged in, performance mode. Arch Linux, kernel 6.18.
+- Everything runs in a container that is new each time, on a virtual 1920×1080 screen at 60 Hz.
+- Same files, same input, default settings, taking turns; each number is a median. Bennu got a few extra rounds of opening the 100,000 files and of entering folders.
+- For the earlier run everything else was moved out of the way, so its numbers are a little lower.
+- These are results from one computer.

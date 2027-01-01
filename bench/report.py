@@ -219,8 +219,8 @@ def bar_path(x, y, width, height, radius=4):
             f"v{height - 2 * radius:.1f}a{radius},{radius} 0 0 1 {-radius},{radius}h{radius - width:.1f}z")
 
 
-def chart(rows, theme, unit_format):
-    """rows: [(program, value)] best first."""
+def chart(rows, theme, unit_format, names=PROGRAMS, accented="bennu"):
+    """rows: [(program, value)] best first. The UI library part of the report draws its charts with this too."""
     colors = THEMES[theme]
     width = NAME_WIDTH + BAR_WIDTH + VALUE_WIDTH
     height = ROW * len(rows) + 8
@@ -231,10 +231,10 @@ def chart(rows, theme, unit_format):
     for index, (program, value) in enumerate(rows):
         top = 4 + index * ROW
         middle = top + ROW / 2
-        ours = program == "bennu"
+        ours = program == accented
         weight = ' font-weight="600"' if ours else ""
         parts.append(f'<text x="{NAME_WIDTH - 10}" y="{middle:.1f}" dy="0.35em" text-anchor="end" '
-                     f'fill="{colors["ink" if ours else "label"]}"{weight}>{PROGRAMS[program]}</text>')
+                     f'fill="{colors["ink" if ours else "label"]}"{weight}>{names[program]}</text>')
         bar_width = max(value * scale, 2)
         parts.append(f'<path d="{bar_path(NAME_WIDTH, middle - BAR / 2, bar_width, BAR)}" '
                      f'fill="{colors["accent" if ours else "other"]}"/>')
@@ -471,4 +471,5 @@ def main():
                 if any(name == section["chart"][0] for name, _, _ in collected)})
 
 
-main()
+if __name__ == "__main__":
+    main()

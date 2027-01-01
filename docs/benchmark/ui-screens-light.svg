@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="588" height="164" viewBox="0 0 588 164" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<text x="102" y="17.0" dy="0.35em" text-anchor="end" fill="#0b0b0b" font-weight="600">Tondo</text>
+<path d="M112.0,9.0h130.3a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-130.3z" fill="#2a78d6"/>
+<text x="252.3" y="17.0" dy="0.35em" fill="#0b0b0b" font-weight="600" style="font-variant-numeric: tabular-nums">125 MB</text>
+<text x="102" y="43.0" dy="0.35em" text-anchor="end" fill="#52514e">nsh</text>
+<path d="M112.0,35.0h206.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-206.0z" fill="#a9a7a0"/>
+<text x="328.0" y="43.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">196 MB</text>
+<text x="102" y="69.0" dy="0.35em" text-anchor="end" fill="#52514e">Rune</text>
+<path d="M112.0,61.0h223.8a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-223.8z" fill="#a9a7a0"/>
+<text x="345.8" y="69.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">213 MB</text>
+<text x="102" y="95.0" dy="0.35em" text-anchor="end" fill="#52514e">zgui</text>
+<path d="M112.0,87.0h319.5a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-319.5z" fill="#a9a7a0"/>
+<text x="441.5" y="95.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">302 MB</text>
+<text x="102" y="121.0" dy="0.35em" text-anchor="end" fill="#52514e">MyGo</text>
+<path d="M112.0,113.0h335.3a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-335.3z" fill="#a9a7a0"/>
+<text x="457.3" y="121.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">317 MB</text>
+<text x="102" y="147.0" dy="0.35em" text-anchor="end" fill="#52514e">GPUI</text>
+<path d="M112.0,139.0h376.0a4,4 0 0 1 4,4v8.0a4,4 0 0 1 -4,4h-376.0z" fill="#a9a7a0"/>
+<text x="498.0" y="147.0" dy="0.35em" fill="#52514e" style="font-variant-numeric: tabular-nums">355 MB</text>
+<line x1="112" y1="2" x2="112" y2="162" stroke="#c3c2b7" stroke-width="1"/>
+</svg>

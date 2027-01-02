@@ -1,7 +1,7 @@
 //! 只有键盘入口的命令。鼠标入口（工具栏、侧栏、右键菜单）各自已有函数，这里只补上
 //! “作用在哪个文件夹 / 哪个选中项”的键盘语义。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use file_core::FileKind;
 use crate::task::{Task, UiTask};
@@ -38,7 +38,7 @@ impl FileBrowser {
 
     /// Ctrl+Enter：选中的文件夹在新标签页打开；选中的是文件就不做事。
     pub(super) fn open_selected_in_new_tab(&mut self) -> Task<Message> {
-        let Some(path) = self.tab().selected.clone() else {
+        let Some(path) = self.lead_path().map(Path::to_path_buf) else {
             return Task::none();
         };
         if !self.entry_acts_as_directory(&path) {
@@ -91,7 +91,7 @@ impl FileBrowser {
 
     /// Shift+Enter：选中的文件夹在新窗口打开；选中的是文件就不做事。
     pub(super) fn open_selected_in_new_window(&mut self) -> Task<Message> {
-        match self.tab().selected.clone() {
+        match self.lead_path().map(Path::to_path_buf) {
             Some(path) if self.entry_acts_as_directory(&path) => open_new_window_command(path),
             _ => Task::none(),
         }

@@ -87,9 +87,9 @@ struct SaveBar {
 impl EditorPage {
     pub(super) fn of(browser: &FileBrowser, editor: &ActionEditor) -> Self {
         let draft = &editor.draft;
-        // 预览用主窗口当前标签页的焦点项。
-        let focused = browser.tab().selected.as_ref().map(|path| TemplateItem {
-            path: path.clone(),
+        // 预览用主窗口当前标签页选中的那一项。
+        let focused = browser.lead_path().map(|path| TemplateItem {
+            path: path.to_path_buf(),
             kind: match browser.entry_acts_as_directory(path) {
                 true => EntryNameKind::Directory,
                 false => EntryNameKind::File,

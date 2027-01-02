@@ -64,7 +64,7 @@ impl FileBrowser {
         }
         // 没开预览窗口时不用比，不为它每条消息都抄一份路径。
         let selected_before =
-            (self.preview_engine.preview_window).and_then(|_| self.tab().selected.clone());
+            (self.preview_engine.preview_window).and_then(|_| Some(self.lead_path()?.to_path_buf()));
         let command = self.dispatch(message);
         // 要在面板对齐之前：窗口关了，内容才归主窗口。
         let left_behind_command = self.close_preview_left_behind(selected_before);

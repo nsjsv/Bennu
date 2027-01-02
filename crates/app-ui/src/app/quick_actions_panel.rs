@@ -65,14 +65,14 @@ impl FileBrowser {
         self.quick_actions.computed_for = Some(inputs);
     }
 
-    /// 有选中时是条目菜单（以焦点项为准，跟按菜单键打开的一样），没有时是当前文件夹的空白菜单。
+    /// 有选中时是条目菜单（跟按菜单键打开的一样），没有时是当前文件夹的空白菜单。
     fn quick_actions_menu(&self) -> Option<FileContextMenuState> {
         let tab = self.tab();
         if tab.location == BrowserLocation::Trash {
             return None;
         }
-        match tab.selected.clone() {
-            Some(path) => Some(self.entry_menu_state(path)),
+        match self.lead_path() {
+            Some(path) => Some(self.entry_menu_state(path.to_path_buf())),
             None => tab
                 .current_directory()
                 .map(|directory| self.blank_menu_state(directory.to_path_buf())),

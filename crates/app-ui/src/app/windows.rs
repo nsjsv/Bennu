@@ -406,7 +406,7 @@ impl FileBrowser {
         &mut self,
         selected_before: Option<PathBuf>,
     ) -> Task<Message> {
-        let selected = self.tab().selected.as_deref();
+        let selected = self.lead_path();
         let auto_close = self.user_config.preview_auto_close;
         if selected != selected_before.as_deref()
             && self

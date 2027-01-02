@@ -24,7 +24,7 @@ impl FileBrowser {
         if !self.file_browser_content_shortcuts_enabled() {
             return Task::none();
         }
-        let Some(path) = self.tab().selected.clone() else {
+        let Some(path) = self.lead_path().map(Path::to_path_buf) else {
             return Task::none();
         };
         self.activate_path(path)
@@ -34,7 +34,7 @@ impl FileBrowser {
         // 空格 toggle 的对象是键盘选中项;悬停不作门控——纯键盘操作没有
         // hovered_entry,若沿用“悬停才开”会让键盘用户永远开不了预览。
         if self.standalone_preview_session_active()
-            && self.preview_engine.preview_shown_path.as_deref() == self.tab().selected.as_deref()
+            && self.preview_engine.preview_shown_path.as_deref() == self.lead_path()
         {
             return self.close_preview_window();
         }
@@ -224,7 +224,7 @@ impl FileBrowser {
         // 包内成员按空格完全无动作:虚拟路径读不了文件,加载必然失败
         // 并弹「could not read image」全局错误;按只读浏览语义静默忽略。
         // 归档文件本身是 BrowsingRoot 但仍是真实文件,归档预览照常发起。
-        if self.tab().selected.as_deref().is_some_and(|path| {
+        if self.lead_path().is_some_and(|path| {
             file_core::archive_path_identity(path) == file_core::ArchivePathIdentity::InsideArchive
         }) {
             return Task::none();
@@ -240,7 +240,7 @@ impl FileBrowser {
         let close_window_command = self.close_preview_window();
 
         // 悬停在条目上但没有选中项：无操作。
-        let Some(path) = self.tab().selected.clone() else {
+        let Some(path) = self.lead_path().map(Path::to_path_buf) else {
             return Task::none();
         };
         close_window_command.chain(self.present_preview_target(path, pinned))

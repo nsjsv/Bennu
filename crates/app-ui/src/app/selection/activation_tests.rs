@@ -9,7 +9,7 @@ use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryLoadRequest,
-    ExpandedDirectoryStatus,
+    ExpandedDirectoryStatus, ListSelection, Message,
 };
 use crate::shortcuts::{MoveStep, SelectionMove};
 
@@ -150,8 +150,9 @@ fn column_select_all_uses_hovered_column_directory() {
         browser.tab().selected_paths,
         HashSet::from([first_child.clone(), second_child])
     );
-    assert_eq!(browser.tab().selected, Some(first_child));
-    assert_eq!(browser.tab().deepest_open_column_directory, Some(project));
+    assert_eq!(browser.lead_path(), Some(first_child.as_path()));
+    assert_eq!(browser.tab().deepest_open_column_directory, Some(project.clone()));
+    assert_eq!(browser.focused_column_directory, Some(project), "方向键接着在这一栏里走");
 }
 
 #[test]
@@ -211,5 +212,22 @@ fn trash_select_all_ignores_hovered_entry_real_parent() {
         browser.tab().selected_paths,
         HashSet::from([first.clone(), second])
     );
-    assert_eq!(browser.tab().selected, Some(first));
+    assert_eq!(browser.lead_path(), Some(first.as_path()));
+}
+
+/// 拉框选的没有焦点：改名、打开、空格预览对着选中的头一个，不是按了没反应。
+#[test]
+fn what_acts_on_one_item_takes_the_first_chosen_when_none_has_the_focus() {
+    let [first, second] = ["a.txt", "b.txt"].map(|name| PathBuf::from("/workspace").join(name));
+    let mut browser = browser_with_entries(&[first, second.clone()]);
+    let framed = ListSelection {
+        ranges: std::iter::once(1..2).collect(),
+        anchor: None,
+        cursor: None,
+    };
+    let pane = browser.active_pane_id();
+    drop(browser.update(Message::ListSelectionChosen(pane, framed)));
+    assert_eq!(browser.tab().selected, None);
+    drop(browser.begin_rename_selected());
+    assert_eq!(browser.renaming, Some(second));
 }

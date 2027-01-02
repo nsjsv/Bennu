@@ -1,8 +1,6 @@
 //! 全选与反选：都作用在同一个“选择范围”上（回收站、图标展开树的当前目录、多栏的当前栏、
 //! 列表的全部可见行）。
 
-use std::path::{Path, PathBuf};
-
 use crate::task::Task;
 
 use super::super::FileBrowser;
@@ -14,11 +12,8 @@ impl FileBrowser {
         if !self.file_browser_content_shortcuts_enabled() {
             return Task::none();
         }
-        let scope = self.selection_scope().map(|scope| {
-            let first = scope.path(0).map(Path::to_path_buf);
-            (scope.index_batches(0..scope.len()), first)
-        });
-        self.select_scope(scope)
+        let scope = self.selection_scope();
+        self.select_batches(scope.map(|scope| scope.index_batches(0..scope.len())))
     }
 
     /// 在全选的同一个范围里取反：选中的变成没选中，没选中的变成选中。
@@ -27,41 +22,36 @@ impl FileBrowser {
             return Task::none();
         }
         let selected = &self.tab().selected_paths;
-        let scope = self.selection_scope().map(|scope| {
-            let unselected = (0..scope.len())
-                .filter(|position| {
-                    scope
-                        .entry(*position)
-                        .is_some_and(|(entries, index)| !selected.contains_entry(entries, index))
-                })
-                .collect::<Vec<_>>();
-            let first = unselected
-                .first()
-                .and_then(|position| scope.path(*position))
-                .map(Path::to_path_buf);
-            (scope.index_batches(unselected), first)
+        let unselected = self.selection_scope().map(|scope| {
+            scope.index_batches((0..scope.len()).filter(|position| {
+                scope
+                    .entry(*position)
+                    .is_some_and(|(entries, index)| !selected.contains_entry(entries, index))
+            }))
         });
-        self.select_scope(scope)
+        self.select_batches(unselected)
     }
 
-    /// 选中换成这几批（按条目下标），锚点和焦点在 `first`。
-    fn select_scope(
+    /// 选中换成这几批。焦点、连选起点还在里面的留在原处，不在了就没有，和拉框一样：把焦点挪到头一个，列表会滚回
+    /// 最上面去露出它。
+    fn select_batches(
         &mut self,
-        scope: Option<(Vec<(DirectoryEntrySnapshot, Vec<usize>)>, Option<PathBuf>)>,
+        batches: Option<Vec<(DirectoryEntrySnapshot, Vec<usize>)>>,
     ) -> Task<Message> {
-        let (batches, first) = scope.unwrap_or_default();
+        if self.tab().view_mode() == BrowserViewMode::Columns {
+            // 没有焦点时，接着按的方向键也还在选的这一栏里走。
+            self.focused_column_directory = self.column_select_all_directory();
+        }
         let tab = self.tab_mut();
         tab.selected_paths.clear();
-        for (entries, indices) in batches {
+        for (entries, indices) in batches.unwrap_or_default() {
             tab.selected_paths.select_indices(&entries, indices);
         }
-        tab.selection_anchor = first.clone();
-        if let Some(path) = first {
-            self.focus_path(path);
-        } else {
-            self.tab_mut().focus_on(None);
+        let chosen = &tab.selected_paths;
+        tab.selection_anchor.take_if(|anchor| !chosen.contains(anchor));
+        if tab.selected.as_ref().is_some_and(|focus| !chosen.contains(focus)) {
+            tab.focus_on(None);
         }
-        self.clear_main_window_preview();
         self.schedule_selected_metadata_for_all_panes()
     }
 

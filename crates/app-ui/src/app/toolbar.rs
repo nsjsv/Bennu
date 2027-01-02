@@ -322,7 +322,7 @@ impl FileBrowser {
             A::NavigateForward => !self.tab().forward_stack.is_empty(),
             A::NavigateUp => self.up_destination().is_some(),
             A::OpenSelected | A::RenameSelected | A::OpenInNewTab | A::OpenInNewWindow => {
-                self.tab().selected.is_some()
+                self.lead_path().is_some()
             }
             A::Copy | A::Cut | A::DuplicateSelected | A::CreateSymlink => {
                 !in_trash && self.has_active_file_selection()

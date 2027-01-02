@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use tondo::accesskit::Role;
-use tondo::{Application, Axis, InputEvent, Modifiers, PointerButton, ScrollDelta};
+use tondo::{Application, Axis, InputEvent, Key, Modifiers, PointerButton, ScrollDelta};
 use tondo_ui::{List, MAIN_WINDOW};
 
-use super::test_window::Window;
+use super::test_window::{Window, EVERY_VIEW};
 use super::MainShell;
 use crate::app::FileBrowser;
 use crate::model::{BrowserViewMode, Message};
@@ -123,6 +123,30 @@ fn going_back_and_forward_stops_where_each_folder_was_scrolled_to() {
         assert_eq!(shown(&mut window), top, "{view_mode:?}：前进");
         go(&mut window, &here);
         assert_eq!(shown(&mut window), top, "{view_mode:?}：又新去一次，从头看");
+    }
+}
+
+/// 全选、反选不动画面，不管有没有焦点、焦点是不是滚在外面：以前挪到头一个上，滚到底一按就跳回最上面。
+#[test]
+fn choosing_everything_or_the_rest_leaves_the_view_where_it_is() {
+    for view_mode in EVERY_VIEW {
+        for focused in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut window, here, _) = window(view_mode, root.path());
+            let top = shown(&mut window);
+            if focused {
+                window.key(Key::Home);
+                window.settle();
+            }
+            scroll(&mut window, 12.0);
+            let seen = shown(&mut window);
+            assert_ne!(seen, top, "{view_mode:?}：滚了");
+            for choice in [ShortcutAction::InvertSelection, ShortcutAction::SelectAll] {
+                press(&mut window, choice, &here);
+                assert_eq!(shown(&mut window), seen, "{view_mode:?} {focused} {choice:?}");
+            }
+            assert_eq!(window.browser().tab().selected_paths.len(), FILES + 1);
+        }
     }
 }
 

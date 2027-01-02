@@ -50,10 +50,7 @@ impl FileBrowser {
     /// 在列表上按右键时的菜单。菜单开着时选中的就是菜单对着的（见 `menu_target`）；没有选中的是 `blank` 这个文件夹本身的菜单（分栏里是按在空白处的那一栏）。
     pub(crate) fn list_menu_rows(&self, blank: Option<&Path>) -> Vec<MenuRow> {
         let tab = self.tab();
-        let target = tab
-            .selected
-            .clone()
-            .or_else(|| tab.selected_paths.iter().next().map(Path::to_path_buf));
+        let target = self.lead_path().map(Path::to_path_buf);
         let (menu, place) = match (&tab.location, target, blank) {
             // 回收站的菜单是另一套，接到回收站那一块时再画。
             (BrowserLocation::Trash, _, _) => return Vec::new(),

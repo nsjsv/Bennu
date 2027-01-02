@@ -172,6 +172,13 @@ impl FileBrowser {
         self.selection_traits.known.replace(Some(computed));
     }
 
+    /// 一次只管一个的（打开、空格预览、改名、条目菜单）管哪一个：焦点那一个；拉框选、全选的没有焦点，是选中的头一个。
+    pub(crate) fn lead_path(&self) -> Option<&Path> {
+        let tab = self.tab();
+        let first_chosen = || tab.selected_paths.iter().next();
+        tab.selected.as_deref().or_else(first_chosen)
+    }
+
     /// 作用在哪几个上：看得见的选中项，按显示的先后；一个都没有时是焦点那一个。焦点不在列表里的（别处留下来的）不算：
     /// 看不见的东西不能让一下删除键删掉。
     pub(crate) fn operation_targets(&self) -> OperationTargets {

@@ -518,7 +518,7 @@ impl FileBrowser {
         if self.batch_rename_available_for_selection() {
             return self.handle_batch_rename_message(BatchRenameMessage::OpenSelected);
         }
-        let Some(path) = self.tab().selected.clone() else {
+        let Some(path) = self.lead_path().map(Path::to_path_buf) else {
             return Task::none();
         };
         self.begin_rename(path)

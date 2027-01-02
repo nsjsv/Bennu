@@ -25,7 +25,7 @@ impl FileBrowser {
         kind: PreviewPathKind,
     ) -> Task<Message> {
         // 这个放完前用户已经选了别的：不替他换。
-        if self.tab().selected.as_deref() != Some(finished.as_path()) {
+        if self.lead_path() != Some(finished.as_path()) {
             return Task::none();
         }
         let rules = &self.user_config.preview_extension_rules;

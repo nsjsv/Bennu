@@ -6,6 +6,8 @@ use tondo::Rect;
 use super::{Node, NodeId, Surface, Tree, Vacated};
 use crate::element::{Element, Key};
 use crate::units::Extent;
+#[cfg(debug_assertions)]
+use crate::widget::Change;
 use crate::widget::{Children, Layer, Slot};
 
 impl<S: 'static> Tree<S> {
@@ -49,9 +51,43 @@ impl<S: 'static> Tree<S> {
             Children::New(children) => self.reconcile_children(id, children, &[], app),
             Children::Lingering { now, gone } => self.reconcile_children(id, now, &gone, app),
             // `lazy` 的依赖没变也是原样留着，那时控件不要求重新排版。
-            Children::Keep => self.awaits_swap |= change.relayouts(),
+            Children::Keep => {
+                self.awaits_swap |= change.relayouts();
+                #[cfg(debug_assertions)]
+                if let Some(again) = self.widget(id).describe_again(app) {
+                    self.check_kept(self.children(id)[0], again, app);
+                }
+            }
         }
         id
+    }
+
+    /// 原样留着的 `id` 照 `again`（同一块现描述的）一个个对：哪个控件不一样，就是那一块看了没算进依赖的东西。
+    #[cfg(debug_assertions)]
+    fn check_kept(&mut self, id: NodeId, again: Element<S>, app: &S) {
+        let (kept, described) = (self.widget(id).kind(), again.widget.kind());
+        let missed = "留着的一块变了：描述它时看了没算进依赖的东西";
+        assert_eq!(kept, described, "{missed}");
+        assert_eq!(self.node(id).key, again.key, "{missed}（{kept}）");
+        let mut widget = self.take_widget(id);
+        let change = widget.merge(again.widget);
+        let children = widget.children(app);
+        self.put_widget(id, widget);
+        assert_eq!(change, Change::NONE, "{missed}（{kept}）");
+        let children = match children {
+            Children::Given => again.children,
+            Children::New(children) | Children::Lingering { now: children, .. } => children,
+            Children::Keep => return,
+        };
+        // 动画已经走了一步、还没重排的，里面的停在上一帧，等排版时才跟上：现在比的是两个时刻。
+        if self.node(id).needs_layout {
+            return;
+        }
+        let kept_children = self.children(id).to_vec();
+        assert!(children.len() <= kept_children.len(), "{missed}（{kept}）");
+        for (child, again) in kept_children.into_iter().zip(children) {
+            self.check_kept(child, again, app);
+        }
     }
 
     fn create(&mut self, element: Element<S>, parent: Option<NodeId>, app: &S) -> NodeId {

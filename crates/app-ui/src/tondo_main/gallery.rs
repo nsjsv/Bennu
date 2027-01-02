@@ -19,13 +19,13 @@ use super::entry_items::{of_entries, pane_shown};
 use super::entry_line::{facts, with_marks};
 use super::files::{opening, peeking_icon, placeholder_icon, renamable, status_line, tag_dots};
 use super::menu::with_picture_menu;
+use super::shown_item::{shown_item, ShownItem};
 use super::{entry_marks, MainShell};
 use crate::app::gallery::{CAPTION_HEIGHT, FILM_ICON, FILM_PADDING, LARGE_ICON, PICTURE_PADDING};
 use crate::app::FileBrowser;
 use crate::list_cell_text::whole_time;
 use crate::model::{BrowserPaneId, ListColumnKind, Message, PreviewState};
 use crate::thumbnail_cache::{LIST_THUMBNAIL_EDGE, PREVIEW_THUMBNAIL_MAX_EDGE};
-use crate::transfer_placeholder_view::ListTransferRow;
 
 /// 新的一项还没读好时，原来那张再留多久才换成新的图标；读得更久的（大文档要先转一遍）多久以后转圈。
 const OLD_PICTURE_STAYS: Duration = Duration::from_millis(200);
@@ -45,16 +45,9 @@ pub(super) fn film(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell
         (side, side),
         move |shell: &MainShell, item| {
             let row = built.row(pane_shown(shell, pane), built.item_row(item));
-            match row.expect("项都在行流里") {
-                ListTransferRow::Entry { visible } => film_cell(shell, pane, visible.entry),
-                ListTransferRow::Placeholder { placeholder, .. } => {
-                    let icon = placeholder_icon(shell, placeholder, FILM_ICON);
-                    let target = &placeholder.target;
-                    centered(entry_part(pane, target, EntryPart::Icon, icon))
-                }
-                ListTransferRow::DirectoryStatusRow { status, .. } => centered(status_line(status)),
-                ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
-            }
+            let row = row.expect("项都在行流里");
+            let shown = ShownItem::of_row(shell, pane, &row, (FILM_ICON, LIST_THUMBNAIL_EDGE));
+            shown_item(pane, shown, (), film_cell)
         },
     )
     .on_shown_runs(
@@ -65,11 +58,25 @@ pub(super) fn film(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell
     of_entries(film, browser, pane, &items)
 }
 
-fn film_cell(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Element<MainShell> {
-    let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-    let icon = peeking_icon(shell, entry, thumbnail, FILM_ICON);
-    let icon = with_marks(shell, pane, entry, icon, FILM_ICON);
-    entry_marks::faded_entry(shell, entry, centered(icon))
+fn film_cell(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    item: &ShownItem,
+    _: &(),
+) -> Element<MainShell> {
+    match item {
+        ShownItem::Entry(shown) => {
+            let entry = shown.entry();
+            let icon = peeking_icon(shell, entry, shown.thumbnail.clone(), FILM_ICON);
+            let icon = with_marks(shell, pane, entry, icon, FILM_ICON);
+            entry_marks::faded_entry(shell, entry, centered(icon))
+        }
+        ShownItem::Incoming { member, .. } => {
+            let icon = placeholder_icon(shell, member, FILM_ICON);
+            centered(entry_part(pane, &member.target, EntryPart::Icon, icon))
+        }
+        ShownItem::Status(status, _) => centered(status_line(*status)),
+    }
 }
 
 /// 大的那张、它的名字，和底下那条 `film`。一项都没有时只有一条空的。

@@ -416,8 +416,8 @@ pub enum Slot<S: 'static> {
 pub trait AsAny: Any {
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     fn as_any(&self) -> &dyn Any;
-    /// 是哪种控件：测试核对出错时说得出是谁。
-    #[cfg(test)]
+    /// 是哪种控件：核对出错时说得出是谁。
+    #[cfg(any(test, debug_assertions))]
     fn kind(&self) -> &'static str;
 }
 
@@ -430,7 +430,7 @@ impl<T: Any> AsAny for T {
         self
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     fn kind(&self) -> &'static str {
         std::any::type_name::<T>()
     }
@@ -464,6 +464,12 @@ pub trait Widget<S: 'static>: AsAny {
     /// 子控件从哪来；大多数控件用描述里给的。
     fn children(&mut self, _app: &S) -> Children<S> {
         Children::Given
+    }
+
+    /// 说过子树原样留着（[`Children::Keep`]）、又能现描述一遍的：照现在的应用描述，拿来核对真的没变。
+    #[cfg(debug_assertions)]
+    fn describe_again(&self, _app: &S) -> Option<Element<S>> {
+        None
     }
 
     /// 它所在的内容开始退场（[`LayoutCx::inert`]）、或者整个拿掉了：开着的菜单收起。退场的内容应用已经不描述了，菜单里

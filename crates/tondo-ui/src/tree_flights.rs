@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tondo::{Image, Rect, SpringParams};
+use tondo::{Image, Rect, Shift, SpringParams};
 
 use super::{NodeId, Tree};
 use crate::element::Key;
@@ -155,6 +155,17 @@ impl<S: 'static> Tree<S> {
         if let Some(tag) = tag {
             let area = self.bounds(self.node(id).children[0]);
             self.morphs.drawn.insert(tag, Drawn { node: id, area });
+        }
+    }
+
+    /// `id` 整块挪了 `shift`：记着的跟着挪。
+    pub(super) fn carry_morph(&mut self, id: NodeId, shift: Shift) {
+        let Some(tag) = self.node(id).drawn_as else {
+            return;
+        };
+        let drawn = self.morphs.drawn.get_mut(&tag);
+        if let Some(drawn) = drawn.filter(|drawn| drawn.node == id) {
+            drawn.area = drawn.area.shifted(shift);
         }
     }
 

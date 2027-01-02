@@ -47,7 +47,7 @@ pub use color::Color;
 pub use damage::Damage;
 pub use file_addresses::FileAddresses;
 pub use frame::{Decorated, Frame, FrameGeometry, FrameStyle};
-pub use geometry::{Axis, Rect};
+pub use geometry::{Axis, Rect, Shift};
 pub use image::{Image, ImageWatch, Svg, WrongPixelCount};
 pub use image_scale::Resample;
 pub use painting::{PaintTarget, Painter, Painting, Rasterizer, Recorder};

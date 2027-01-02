@@ -1,12 +1,12 @@
 //! CPU 直接画在交给系统的内存上：内容放在面的哪里、外框怎么盖上去、什么时候要从头画。内存是谁的、几块怎么轮着用由平台管。
 
 use crate::blur::BlurBuffers;
-use crate::canvas::shift_rows;
+use crate::canvas::shift_pixels;
 use crate::frame::{Decorated, FrameEdge};
 use crate::painting::{Painting, Rasterizer, Recorder};
 use crate::scene::{self, Step};
 use crate::shadow::ShadowShades;
-use crate::{Damage, PaintTarget, Rect};
+use crate::{Damage, PaintTarget, Rect, Shift};
 
 /// 一个面（窗口、弹出面）的画面，除了像素本身：像素在平台给的内存里，每次都要给最新的那块。
 pub struct WindowPixels {
@@ -180,10 +180,10 @@ impl PaintTarget for Sheet<'_> {
         &[]
     }
 
-    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
+    fn shift_pixels(&mut self, area: Rect, shift: Shift) -> Rect {
         let area = area.intersect(self.bounds());
         let stride = self.pixels.surface.stride as i32;
-        shift_rows(self.pixels.surface.bared(&[area]), stride, area, dy)
+        shift_pixels(self.pixels.surface.bared(&[area]), stride, area, shift)
     }
 
     fn painting(&mut self) -> Painting<'_> {

@@ -1,7 +1,7 @@
 use crate::painting::{PaintTarget, Painting, Rasterizer, Recorder};
 use crate::scene::{self, Step};
 use crate::shadow::ShadowShades;
-use crate::{Image, Rect};
+use crate::{Axis, Image, Rect, Shift};
 
 /// 整个窗口的像素，预乘透明度，一行接一行。一个像素四个字节：B、G、R、A，就是小端机器上的 32 位
 /// ARGB：Wayland 合成器都得收这种共享内存格式，X 的真彩色窗口也是这个顺序，交出去原样拷，不用逐像素
@@ -112,37 +112,58 @@ impl Canvas {
         Painting::new(&mut self.recorder, &mut self.pixels, bounds)
     }
 
-    /// 把 `area` 里的像素整体上下挪 `dy`（正数往下），返回没有像素挪进来的那一条（保留着旧像素），调用方负责重画。
+    /// 把 `area` 里的像素整体挪 `shift`，返回没有像素挪进来的那一条（保留着旧像素），调用方负责重画。
     /// 滚动时这样只需要画新露出的一条，而不是重排、重画整个列表。
-    pub fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
+    pub fn shift_pixels(&mut self, area: Rect, shift: Shift) -> Rect {
         let (area, width) = (area.intersect(self.bounds()), self.width() as i32);
-        shift_rows(&mut self.pixels.data, width, area, dy)
+        shift_pixels(&mut self.pixels.data, width, area, shift)
     }
 }
 
-/// 见 [`Canvas::shift_rows`]：`pixels` 一行 `stride` 个像素。
-pub(crate) fn shift_rows(pixels: &mut [u8], stride: i32, area: Rect, dy: i32) -> Rect {
-    if dy.abs() >= area.height {
+/// 见 [`Canvas::shift_pixels`]：`pixels` 一行 `stride` 个像素。
+pub(crate) fn shift_pixels(pixels: &mut [u8], stride: i32, area: Rect, shift: Shift) -> Rect {
+    let Shift { axis, by } = shift;
+    let length = match axis {
+        Axis::Horizontal => area.width,
+        Axis::Vertical => area.height,
+    };
+    if by.abs() >= length {
         return area;
     }
-    let stride = stride as usize * 4;
-    let start = area.x as usize * 4;
-    let len = area.width as usize * 4;
-    let mut copy_row = |from: i32, to: i32| {
-        let from = from as usize * stride + start;
-        let to = to as usize * stride + start;
-        pixels.copy_within(from..from + len, to);
+    let at = |x: i32, y: i32| (y as usize * stride as usize + x as usize) * 4;
+    match axis {
+        Axis::Horizontal => {
+            let kept = (area.width - by.abs()) as usize * 4;
+            let (from, to) = match by > 0 {
+                true => (area.x, area.x + by),
+                false => (area.x - by, area.x),
+            };
+            for y in area.y..area.bottom() {
+                let from = at(from, y);
+                pixels.copy_within(from..from + kept, at(to, y));
+            }
+        }
+        Axis::Vertical => {
+            let len = area.width as usize * 4;
+            let mut copy_row = |y: i32| {
+                let from = at(area.x, y - by);
+                pixels.copy_within(from..from + len, at(area.x, y));
+            };
+            // 从挪过去的那一头起拷，不盖掉还没拷的。
+            match by > 0 {
+                true => (area.y + by..area.bottom()).rev().for_each(&mut copy_row),
+                false => (area.y..area.bottom() + by).for_each(&mut copy_row),
+            }
+        }
+    }
+    let (x, y) = match (axis, by > 0) {
+        (Axis::Horizontal, false) => (area.right() + by, area.y),
+        (Axis::Vertical, false) => (area.x, area.bottom() + by),
+        (Axis::Horizontal | Axis::Vertical, true) => (area.x, area.y),
     };
-    if dy > 0 {
-        for y in (area.y + dy..area.bottom()).rev() {
-            copy_row(y - dy, y);
-        }
-        Rect::new(area.x, area.y, area.width, dy)
-    } else {
-        for y in area.y..area.bottom() + dy {
-            copy_row(y - dy, y);
-        }
-        Rect::new(area.x, area.bottom() + dy, area.width, -dy)
+    match axis {
+        Axis::Horizontal => Rect::new(x, y, by.abs(), area.height),
+        Axis::Vertical => Rect::new(x, y, area.width, by.abs()),
     }
 }
 
@@ -160,8 +181,8 @@ impl PaintTarget for Canvas {
         &[]
     }
 
-    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
-        Canvas::shift_rows(self, area, dy)
+    fn shift_pixels(&mut self, area: Rect, shift: Shift) -> Rect {
+        Canvas::shift_pixels(self, area, shift)
     }
 
     fn painting(&mut self) -> Painting<'_> {

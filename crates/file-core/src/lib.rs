@@ -86,8 +86,8 @@ pub use directory_usage::{
     DirectoryUsage, HiddenEntries, UsageMeasurement, UsageProgress, UsageSnapshot,
 };
 pub use entry::{
-    read_entry_attributes, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind,
-    LinkTarget,
+    read_entry_attributes, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
+    EntrySighting, FileKind, LinkTarget,
 };
 pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, hidden_sibling_path,

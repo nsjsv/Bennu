@@ -6,11 +6,11 @@ use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, Change, Children, LayoutCx, Widget};
 
-type Build<S> = Rc<dyn Fn(&S) -> Element<S>>;
+type Build<S, D> = Rc<dyn Fn(&S, &D) -> Element<S>>;
 
 pub struct Lazy<S: 'static, D: PartialEq + 'static> {
     deps: D,
-    build: Build<S>,
+    build: Build<S, D>,
     /// 依赖变了（或刚建出来），要重新生成子树。
     stale: bool,
     /// 子树最外层要多大：父控件排版时问的是这个节点，答案在子树上。
@@ -18,10 +18,11 @@ pub struct Lazy<S: 'static, D: PartialEq + 'static> {
 }
 
 /// 只在 `deps` 变了时才调 `build` 生成这一块；没变就连描述都不生成，子树原样留着。
-/// 顶栏、侧栏这种大部分时候不变的整块包一层，状态改了以后 view 的成本只和变了的部分有关。
+/// 顶栏、侧栏这种大部分时候不变的整块，列表里的一项项包一层，状态改了以后 view 的成本只和变了的部分有关。
+/// `build` 看了应用里别的、没算进 `deps` 的，画面就会停在旧的样子：带断言的构建里留着的每一块都重新描述一遍来核对。
 pub fn lazy<S: 'static, D: PartialEq + 'static>(
     deps: D,
-    build: impl Fn(&S) -> Element<S> + 'static,
+    build: impl Fn(&S, &D) -> Element<S> + 'static,
 ) -> Lazy<S, D> {
     Lazy {
         deps,
@@ -50,9 +51,14 @@ impl<S: 'static, D: PartialEq + 'static> Widget<S> for Lazy<S, D> {
             return Children::Keep;
         }
         self.stale = false;
-        let element = (self.build)(app);
+        let element = (self.build)(app, &self.deps);
         self.child_frame = element.widget.frame();
         Children::New(vec![element])
+    }
+
+    #[cfg(debug_assertions)]
+    fn describe_again(&self, app: &S) -> Option<Element<S>> {
+        Some((self.build)(app, &self.deps))
     }
 
     fn frame(&self) -> Frame {

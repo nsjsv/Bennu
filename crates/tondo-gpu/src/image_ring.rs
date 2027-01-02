@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tondo::{Damage, PaintTarget, Painting, Rasterizer, Recorder, Rect, Step};
+use tondo::{Damage, PaintTarget, Painting, Rasterizer, Recorder, Rect, Shift, Step};
 
 use crate::blur::Glass;
 use crate::canvas::CanvasTexture;
@@ -230,7 +230,7 @@ impl<B> PaintTarget for ImageRing<B> {
     }
 
     /// 上一帧的像素在另一张上，而且重画比拷过来省（见 [`crate::GpuCanvas`]）。
-    fn shift_rows(&mut self, area: Rect, _dy: i32) -> Rect {
+    fn shift_pixels(&mut self, area: Rect, _shift: Shift) -> Rect {
         area
     }
 

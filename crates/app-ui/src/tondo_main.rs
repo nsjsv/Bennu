@@ -65,6 +65,7 @@ mod secrets;
 mod seen_places_tests;
 mod shelf;
 mod shortcut_help;
+mod shown_item;
 mod sidebar;
 mod super_box;
 mod tabs;

@@ -84,26 +84,40 @@ pub(super) fn placeholder_line(
     .into()
 }
 
-/// 名称以外的一种列写的字（大小、时间、类型），小一号。时间写的是短的，停一会儿看到全的；别的放不下才说全文。
+/// 名称以外的一种列写的字（大小、时间、类型）。
+#[derive(PartialEq)]
+pub(super) struct ColumnWords {
+    kind: ListColumnKind,
+    /// 还没读到的没有。
+    text: Option<String>,
+}
+
+impl ColumnWords {
+    pub(super) fn of(browser: &FileBrowser, entry: &DirectoryEntry, kind: ListColumnKind) -> Self {
+        let text = column_text(browser, entry, &entry.metadata(), kind);
+        Self { kind, text }
+    }
+}
+
+/// 写着 `words` 的那一格，小一号。时间写的是短的，停一会儿看到全的；别的放不下才说全文。
 pub(super) fn column_value(
-    browser: &FileBrowser,
     pane: BrowserPaneId,
     entry: &DirectoryEntry,
-    kind: ListColumnKind,
+    words: &ColumnWords,
     tone: Tone,
 ) -> Element<MainShell> {
-    let metadata = entry.metadata();
+    let kind = words.kind;
     // 文件夹有几项不是哪儿都数：没数的写一横。
     let meanwhile = match kind == ListColumnKind::Size && entry.kind() == FileKind::Directory {
         true => "-",
         false => "",
     };
-    let value = match column_text(browser, entry, &metadata, kind) {
-        Some(value) => awaited(value, true),
+    let value = match &words.text {
+        Some(text) => awaited(text.as_str(), true),
         None => awaited(meanwhile, false),
     };
     let value = value.size(TextSize::Caption).tone(tone);
-    let value = match whole_time(&metadata, kind) {
+    let value = match whole_time(&entry.metadata(), kind) {
         Some(whole) => value.whole(whole),
         None => value.whole_when_cut(),
     };

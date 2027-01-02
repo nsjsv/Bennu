@@ -210,6 +210,19 @@ impl DirectoryEntry {
         self
     }
 
+    /// 这一刻的它，和以后的比有没有补上什么。
+    pub fn sighting(&self) -> EntrySighting {
+        let record = &self.record;
+        EntrySighting {
+            known: [
+                record.filesystem_metadata.initialized(),
+                record.identity_names.initialized(),
+                record.attributes.get().is_some(),
+            ],
+            entry: self.clone(),
+        }
+    }
+
     pub fn discovery_index(&self) -> Option<usize> {
         self.discovery_index.map(|index| index as usize)
     }
@@ -365,6 +378,28 @@ impl DirectoryEntry {
     pub fn expands_as_directory(&self) -> bool {
         self.followed_kind() == FileKind::Directory
             || self.archive_kind() == Some(ArchiveKind::Archive)
+    }
+}
+
+/// 某一刻的条目。条目记录里的信息是后来一样样补上的，同一个句柄前后看到的不一样：要知道从那时起有没有补上什么，拿两次的
+/// 比。
+#[derive(Clone)]
+pub struct EntrySighting {
+    entry: DirectoryEntry,
+    /// 文件信息、主人和组的名字、标签和文件夹样式，那时各有没有。每样只补一次。
+    known: [bool; 3],
+}
+
+impl EntrySighting {
+    pub fn entry(&self) -> &DirectoryEntry {
+        &self.entry
+    }
+}
+
+/// 同一条记录、补上的还是那几样。不同的记录不比内容。
+impl PartialEq for EntrySighting {
+    fn eq(&self, other: &Self) -> bool {
+        self.known == other.known && Arc::ptr_eq(&self.entry.record, &other.entry.record)
     }
 }
 

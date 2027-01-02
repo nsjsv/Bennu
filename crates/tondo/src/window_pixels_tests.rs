@@ -1,7 +1,9 @@
 //! 直接画在交出去的那块内存上：外框一直盖在内容边上，怎么局部重画、滚动都和整个重画一样。
 
 use super::WindowPixels;
-use crate::{Color, Damage, Decorated, Frame, FrameGeometry, PaintTarget, Painter, Rect, Size};
+use crate::{
+    Axis, Color, Damage, Decorated, Frame, FrameGeometry, PaintTarget, Painter, Rect, Shift, Size,
+};
 
 const SIZE: (u32, u32) = (100, 60);
 
@@ -30,18 +32,23 @@ fn light() -> Color {
     Color::rgba(1.0, 1.0, 1.0, 0.5)
 }
 
-/// 每一行颜色都不一样的内容，往上滚了 `scrolled`；上面再混一层半透明的（混两遍就看得出来）。
-fn draw(painter: &mut Painter, scrolled: i32) {
+/// 每一行、每一列颜色都不一样的内容，往左、往上滚了 `scrolled`；上面再混一层半透明的（混两遍就看得出来）。
+fn draw(painter: &mut Painter, scrolled: (i32, i32)) {
     let whole = Rect::new(0, 0, SIZE.0 as i32, SIZE.1 as i32);
+    let shade = |at: i32| (at * 37).rem_euclid(256) as f32 / 255.0;
     for y in 0..whole.height {
-        let shade = ((y + scrolled) * 37 % 256) as f32 / 255.0;
+        let shade = shade(y + scrolled.1);
         let row = Rect::new(0, y, whole.width, 1);
         painter.fill_rect(row, Color::rgba(shade, 1.0 - shade, 0.3, 1.0));
+    }
+    for x in 0..whole.width {
+        let column = Rect::new(x, 0, 1, whole.height);
+        painter.fill_rect(column, Color::rgba(0.2, 0.9, shade(x + scrolled.0), 0.5));
     }
     painter.fill_rect(whole, Color::rgba(0.1, 0.2, 0.9, 0.25));
 }
 
-fn repaint(target: &mut dyn PaintTarget, areas: &[Rect], scrolled: i32) -> Damage {
+fn repaint(target: &mut dyn PaintTarget, areas: &[Rect], scrolled: (i32, i32)) -> Damage {
     let mut damage = Damage::default();
     let mut painting = target.painting();
     for area in areas {
@@ -57,7 +64,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn new(decorated: Option<&Decorated>, scrolled: i32) -> Self {
+    fn new(decorated: Option<&Decorated>, scrolled: (i32, i32)) -> Self {
         let mut window = WindowPixels::default();
         assert!(window.place(SIZE, decorated));
         let (width, height) = window.surface_size();
@@ -102,7 +109,7 @@ impl Shown {
 fn the_frame_sits_around_and_on_the_edge_of_the_content() {
     let frame = frame(20, 12.0);
     let decorated = dressed(&frame, light());
-    let mut shown = Shown::new(Some(&decorated), 0);
+    let mut shown = Shown::new(Some(&decorated), (0, 0));
     let whole = Rect::new(0, 0, 100, 60);
     shown.paint(Some(&decorated), |target| {
         target
@@ -135,15 +142,15 @@ fn repainting_a_part_ends_up_like_repainting_everything() {
     for margin in [0, 20] {
         let frame = frame(margin, 12.0);
         let decorated = dressed(&frame, light());
-        let mut shown = Shown::new(Some(&decorated), 0);
-        let wanted = Shown::new(Some(&decorated), 0);
+        let mut shown = Shown::new(Some(&decorated), (0, 0));
+        let wanted = Shown::new(Some(&decorated), (0, 0));
         for area in [
             Rect::new(0, 0, 25, 18),
             Rect::new(80, 40, 20, 20),
             Rect::new(0, 30, 100, 1),
             Rect::new(40, 20, 10, 10),
         ] {
-            let changed = shown.paint(Some(&decorated), |target| repaint(target, &[area], 0));
+            let changed = shown.paint(Some(&decorated), |target| repaint(target, &[area], (0, 0)));
             assert_eq!(changed.rects(), [area.translate(margin, margin)]);
             shown.assert_same(&wanted);
         }
@@ -155,7 +162,7 @@ fn repainting_a_part_ends_up_like_repainting_everything() {
 fn a_small_repaint_leaves_the_frame_on_other_rows_alone() {
     let frame = frame(0, 12.0);
     let decorated = dressed(&frame, light());
-    let mut shown = Shown::new(Some(&decorated), 0);
+    let mut shown = Shown::new(Some(&decorated), (0, 0));
     let marked = [(0, 5), (99, 29), (99, 35), (0, 59)];
     let marker = [1, 2, 3, 4];
     for (x, y) in marked {
@@ -163,7 +170,7 @@ fn a_small_repaint_leaves_the_frame_on_other_rows_alone() {
         shown.pixels[index..index + 4].copy_from_slice(&marker);
     }
     let caret = Rect::new(80, 30, 20, 5);
-    shown.paint(Some(&decorated), |target| repaint(target, &[caret], 0));
+    shown.paint(Some(&decorated), |target| repaint(target, &[caret], (0, 0)));
     for (x, y) in marked {
         let index = (y * 100 + x) * 4;
         assert_eq!(shown.pixels[index..index + 4], marker, "({x}, {y})");
@@ -177,19 +184,28 @@ fn scrolling_leaves_the_frame_where_it_is() {
         let frame = frame(margin, 12.0);
         let decorated = dressed(&frame, light());
         for list in [Rect::new(0, 0, 100, 60), Rect::new(30, 7, 70, 50)] {
-            let mut shown = Shown::new(Some(&decorated), 0);
-            let mut scrolled = 0;
-            for step in [8, 1, -5, 13, -17] {
-                scrolled += step;
+            let mut shown = Shown::new(Some(&decorated), (0, 0));
+            let mut scrolled = (0, 0);
+            for (axis, step) in [8, 1, -5, 13, -17]
+                .into_iter()
+                .flat_map(|step| [(Axis::Vertical, step), (Axis::Horizontal, step)])
+            {
+                let shift = Shift { axis, by: -step };
+                let (dx, dy) = shift.offset();
+                scrolled = (scrolled.0 - dx, scrolled.1 - dy);
                 shown.paint(Some(&decorated), |target| {
-                    let exposed = target.shift_rows(list, -step);
-                    assert_eq!(exposed.height, step.abs(), "只剩露出来的一条要画");
+                    let exposed = target.shift_pixels(list, shift);
+                    let across = match axis {
+                        Axis::Horizontal => exposed.width,
+                        Axis::Vertical => exposed.height,
+                    };
+                    assert_eq!(across, step.abs(), "只剩露出来的一条要画");
                     repaint(target, &[exposed], scrolled);
                     let mut damage = Damage::default();
                     damage.add(list);
                     damage
                 });
-                let mut wanted = Shown::new(Some(&decorated), 0);
+                let mut wanted = Shown::new(Some(&decorated), (0, 0));
                 wanted.paint(Some(&decorated), |target| {
                     repaint(target, &[list], scrolled)
                 });
@@ -203,7 +219,7 @@ fn scrolling_leaves_the_frame_where_it_is() {
 #[test]
 fn a_recolored_frame_goes_on_without_repainting_the_content() {
     let frame = frame(20, 12.0);
-    let mut shown = Shown::new(Some(&dressed(&frame, light())), 3);
+    let mut shown = Shown::new(Some(&dressed(&frame, light())), (0, 3));
     let dark = dressed(&frame, Color::rgba(0.0, 0.0, 0.0, 0.8));
     shown.window.change_frame();
     let changed = shown.paint(Some(&dark), |target| {
@@ -211,7 +227,7 @@ fn a_recolored_frame_goes_on_without_repainting_the_content() {
         Damage::default()
     });
     assert_eq!(changed.rects(), [Rect::new(0, 0, 140, 100)]);
-    shown.assert_same(&Shown::new(Some(&dark), 3));
+    shown.assert_same(&Shown::new(Some(&dark), (0, 3)));
 }
 
 /// 外框去掉了、换了圆角，面和内容还是那么大：盖住的那一圈露出来的是内容。
@@ -219,25 +235,25 @@ fn a_recolored_frame_goes_on_without_repainting_the_content() {
 fn a_frame_that_goes_away_gives_the_content_back() {
     let narrow = frame(0, 4.0);
     let wide = frame(0, 12.0);
-    let mut shown = Shown::new(Some(&dressed(&wide, light())), 0);
+    let mut shown = Shown::new(Some(&dressed(&wide, light())), (0, 0));
     let kept = |target: &mut dyn PaintTarget| {
         assert!(!target.fresh());
         Damage::default()
     };
     shown.window.change_frame();
     shown.paint(Some(&dressed(&narrow, light())), kept);
-    shown.assert_same(&Shown::new(Some(&dressed(&narrow, light())), 0));
+    shown.assert_same(&Shown::new(Some(&dressed(&narrow, light())), (0, 0)));
     assert!(!shown.window.place(SIZE, None));
     shown.window.change_frame();
     shown.paint(None, kept);
-    shown.assert_same(&Shown::new(None, 0));
+    shown.assert_same(&Shown::new(None, (0, 0)));
 }
 
 #[test]
 fn a_new_size_or_place_starts_over() {
     let frame = frame(20, 12.0);
     let decorated = dressed(&frame, light());
-    let mut shown = Shown::new(Some(&decorated), 0);
+    let mut shown = Shown::new(Some(&decorated), (0, 0));
     assert!(!shown.window.place(SIZE, Some(&decorated)));
     assert!(
         shown.window.place(SIZE, None),

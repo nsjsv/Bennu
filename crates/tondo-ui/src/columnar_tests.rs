@@ -121,7 +121,10 @@ fn moving_the_cursor_places_only_what_changed() {
         harness.frame();
         frames += 1;
         let walked = harness.tree().walked;
-        assert!(walked < 40, "第 {frames} 帧重新摆了 {walked} 个，一共 {everything} 个");
+        assert!(
+            walked < 40,
+            "第 {frames} 帧重新摆了 {walked} 个，一共 {everything} 个"
+        );
     }
     assert!(frames > 2, "选中的底是滑过去的");
 }
@@ -170,6 +173,39 @@ fn turning_the_wheel_slides_it_a_column_sideways() {
     harness.settle();
     let chosen = harness.runtime.bounds_of::<Glow>(MAIN_WINDOW)[0];
     assert_eq!((chosen.x, chosen.y), (WIDE, TALL));
+}
+
+/// 横着滚也只画露出来的那几列：像素整块挪过去，不是每一帧把一屏几百项重画一遍。
+#[test]
+fn sliding_sideways_moves_the_pixels_and_repaints_only_what_it_must() {
+    let (width, height) = (2000, 40 * TALL + BAR);
+    let mut harness = files(5_000, width, height);
+    let mut frames = 0;
+    for _ in 0..4 {
+        harness.wheel(1000.0, 400.0, 1.0);
+        while harness.wants_frame() {
+            let changed = harness.frame().bounds();
+            let repainted = harness.repainted();
+            if repainted.bounds().width == changed.width {
+                continue;
+            }
+            frames += 1;
+            // 中间的那些整块平移，只有左右两头（被裁着、外面多备着）的要重新摆。
+            let everything = harness.tree().collect(|_| true).len();
+            let walked = harness.tree().walked;
+            assert!(
+                walked < everything / 2,
+                "重新摆了 {walked} 个，一共 {everything} 个"
+            );
+            let area: i64 = repainted.rects().iter().map(|rect| rect.area()).sum();
+            assert!(
+                area < i64::from(width * height) / 4,
+                "重画了 {area} 像素：{:?}",
+                repainted.rects()
+            );
+        }
+    }
+    assert!(frames > 10, "横着滚时应该挪像素，只有 {frames} 帧挪了");
 }
 
 #[test]

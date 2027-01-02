@@ -2,7 +2,7 @@
 
 use super::Canvas;
 use crate::raster::{div255, scale_channels};
-use crate::{Color, Rect};
+use crate::{Axis, Color, Rect, Shift};
 
 #[test]
 fn blending_two_channels_at_once_matches_one_at_a_time() {
@@ -331,31 +331,50 @@ fn interior_spans_match_per_pixel_coverage() {
     }
 }
 
+/// 横着、竖着，往前、往后，挪得动的和挪出去的：挪完的像素和说好的那条露出来的一样不差，圈外的不动。
 #[test]
-fn shifting_rows_moves_content_and_keeps_outside_untouched() {
-    let mut canvas = Canvas::new(4, 6);
-    for y in 0..6 {
-        let shade = Color::rgba(y as f32 / 10.0, 0.0, 0.0, 1.0);
+fn shifting_moves_the_pixels_and_says_what_is_left_bare() {
+    let (width, height) = (9, 7);
+    let area = Rect::new(2, 1, 6, 5);
+    let drawn = || {
+        let mut canvas = Canvas::new(width, height);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let color = Color::rgba(x as f32 / 10.0, y as f32 / 10.0, 0.0, 1.0);
+                canvas
+                    .painter(Rect::new(0, 0, width as i32, height as i32))
+                    .fill_rect(Rect::new(x, y, 1, 1), color);
+            }
+        }
         canvas
-            .painter(canvas_bounds())
-            .fill_rect(Rect::new(0, y, 4, 1), shade);
-    }
-    let before: Vec<[u8; 4]> = (0..6).map(|y| canvas.rgba_at(1, y)).collect();
-    let exposed = canvas.shift_rows(Rect::new(1, 1, 2, 4), -1);
-    assert_eq!(
-        exposed,
-        Rect::new(1, 4, 2, 1),
-        "没有像素挪进来的那一行要重画"
-    );
-    // 区域内往上挪一行：第 1、2、3 行变成原来的第 2、3、4 行。
-    for y in 1..4 {
-        assert_eq!(canvas.rgba_at(1, y), before[y as usize + 1]);
-    }
-    assert_eq!(canvas.rgba_at(0, 1), before[1], "区域外不动");
-    assert_eq!(canvas.rgba_at(1, 5), before[5], "区域外不动");
-
-    fn canvas_bounds() -> Rect {
-        Rect::new(0, 0, 4, 6)
+    };
+    let before = drawn();
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for by in [-9, -6, -4, -1, 1, 3, 5, 9] {
+            let shift = Shift { axis, by };
+            let mut canvas = drawn();
+            let bare = canvas.shift_pixels(area, shift);
+            let kept = area.shifted(shift).intersect(area);
+            assert_eq!(bare.area() + kept.area(), area.area(), "{shift:?}");
+            assert!(bare.intersect(kept).is_empty(), "{shift:?}");
+            let (dx, dy) = shift.offset();
+            for y in 0..height as i32 {
+                for x in 0..width as i32 {
+                    let here = Rect::new(x, y, 1, 1);
+                    let wanted = match (kept.contains_rect(here), bare.contains_rect(here)) {
+                        (true, _) => before.rgba_at((x - dx) as u32, (y - dy) as u32),
+                        // 露出来的那条上还有什么，由重画它的人管。
+                        (false, true) => continue,
+                        (false, false) => before.rgba_at(x as u32, y as u32),
+                    };
+                    assert_eq!(
+                        canvas.rgba_at(x as u32, y as u32),
+                        wanted,
+                        "{shift:?} {here:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

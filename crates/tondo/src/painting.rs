@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::corner::{CornerMask, RoundedShape};
 use crate::scene::{Command, RingMasks, Step};
 use crate::shadow::CornerShade;
-use crate::{Canvas, Color, Rect};
+use crate::{Canvas, Color, Rect, Shift};
 
 /// 界面上用到的圆角就那么几种；超过这么多种（缩放倍数反复变）就清空重来，不让表无限长。
 const MAX_CORNER_MASKS: usize = 64;
@@ -85,9 +85,9 @@ pub trait PaintTarget {
     /// 为它们画一帧。
     fn missing(&self) -> &[Rect];
 
-    /// `area` 里的内容整体上下挪了 `dy`（正数往下，滚动），返回还要重画哪一块：挪得动像素的画布只剩新露出的一条，
-    /// 重画比挪便宜的（显卡）是整个 `area`。
-    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect;
+    /// `area` 里的内容整体挪了 `shift`（滚动），返回还要重画哪一块：挪得动像素的画布只剩新露出的一条，重画比挪便宜的
+    /// （显卡）是整个 `area`。
+    fn shift_pixels(&mut self, area: Rect, shift: Shift) -> Rect;
 
     /// 一帧里画好几块（[`Painting::region`]），用完时一起画上去。
     fn painting(&mut self) -> Painting<'_>;

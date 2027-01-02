@@ -95,6 +95,14 @@ impl<S: 'static> Pocket<S> {
         !self.photos.is_empty()
     }
 
+    fn photos_now(&self) -> Element<S> {
+        Element::new(Photos {
+            photos: self.photos.clone(),
+            risen: self.risen.value() as f32,
+            shown: Vec::new(),
+        })
+    }
+
     /// 照片都沉下去了：换上等着的那几张，有的话升上来。
     fn refill(&mut self, photos: Vec<Arrived>) {
         self.risen
@@ -146,7 +154,7 @@ impl<S: 'static> Widget<S> for Pocket<S> {
         let back = self.back.take();
         let front = self.front.take().expect("每份新描述都带着");
         Children::New(match self.shows_photos() {
-            true => vec![back, Element::new(Photos::default()), front()],
+            true => vec![back, self.photos_now(), front()],
             false => vec![back],
         })
     }
@@ -160,19 +168,13 @@ impl<S: 'static> Widget<S> for Pocket<S> {
         let size = cx.measure(children[0], constraints);
         cx.place(children[0], 0.0, 0.0);
         if let [_, photos, front] = children[..] {
-            let risen = self.risen.value() as f32;
-            let shown = Photos {
-                photos: self.photos.clone(),
-                risen,
-                shown: Vec::new(),
-            };
-            let photos = cx.update_child(photos, Element::new(shown));
+            let photos = cx.update_child(photos, self.photos_now());
             let whole = Constraints::tight(size.width, size.height);
             for child in [photos, front] {
                 cx.measure(child, whole);
                 cx.place(child, 0.0, 0.0);
             }
-            cx.fade(front, risen.clamp(0.0, 1.0));
+            cx.fade(front, self.risen.value().clamp(0.0, 1.0) as f32);
         }
         size
     }
@@ -196,7 +198,6 @@ impl<S: 'static> Widget<S> for Pocket<S> {
 }
 
 /// 口里的几张照片，只画口以上的。
-#[derive(Default)]
 struct Photos {
     photos: Vec<Arrived>,
     risen: f32,

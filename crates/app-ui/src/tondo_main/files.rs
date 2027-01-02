@@ -20,10 +20,13 @@ use tondo_ui::{
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
-use super::entry_line::{column_value, marked_icon, name_with_marks, placeholder_line, NAME_GAP};
+use super::entry_line::{
+    column_value, marked_icon, name_with_marks, placeholder_line, ColumnWords, NAME_GAP,
+};
 use super::menu::{self, with_file_menu};
-use super::search_rows;
 use super::over_files::held_up;
+use super::search_rows;
+use super::shown_item::{shown_item, ShownItem};
 use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
@@ -36,12 +39,12 @@ use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
     FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, ReadFailureReason,
-    RememberedPlace, SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
+    RememberedPlace, SearchDirectoryScope, SearchFilterPick, SearchHitDetail, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 use crate::tondo_theme::tag_dot;
-use crate::transfer_placeholder_view::{ListRowLayout, ListTransferRow};
+use crate::transfer_placeholder_view::ListRowLayout;
 use crate::view::typed_over_files;
 use crate::visible_entries::VisibleEntryStatusRow;
 
@@ -526,28 +529,27 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         let items = Rc::clone(&items);
         let kinds = Rc::clone(&kinds);
         move |shell: &MainShell, item, column| {
-            let view = pane_shown(shell, pane);
             let kind = kinds[column];
-            match items.row(view, items.item_row(item)).expect("项都在行流里") {
-                ListTransferRow::Entry { visible } => {
-                    let cell = entry_cell(shell, pane, visible.entry, kind, icon_side);
-                    match kind {
-                        ListColumnKind::Size => {
-                            let share = |largest| shell.browser.share_of(largest, visible.entry);
-                            share_line(cell, largest.map(share))
-                        }
-                        _ => cell,
-                    }
+            let row = items.row(pane_shown(shell, pane), items.item_row(item));
+            let row = row.expect("项都在行流里");
+            if kind == ListColumnKind::Name {
+                let search = shell.browser.pane_tab(pane).location.search();
+                let found = (row.entry().zip(search))
+                    .and_then(|(entry, search)| search.detail(entry.path()).cloned());
+                let sides = (icon_side, LIST_THUMBNAIL_EDGE);
+                let shown = ShownItem::of_row(shell, pane, &row, sides);
+                return shown_item(pane, shown, (icon_side, found), name_cell);
+            }
+            let Some(entry) = row.entry() else {
+                return space(0, 0).into();
+            };
+            let cell = entry_cell(shell, pane, entry, kind);
+            match kind {
+                ListColumnKind::Size => {
+                    let share = |largest| shell.browser.share_of(largest, entry);
+                    share_line(cell, largest.map(share))
                 }
-                ListTransferRow::DirectoryStatusRow { status, .. } => match kind {
-                    ListColumnKind::Name => status_line(status),
-                    _ => space(0, 0).into(),
-                },
-                ListTransferRow::Placeholder { placeholder, .. } => match kind {
-                    ListColumnKind::Name => placeholder_line(shell, pane, placeholder, icon_side),
-                    _ => space(0, 0).into(),
-                },
-                ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
+                _ => cell,
             }
         }
     })
@@ -639,48 +641,52 @@ pub(super) fn bound_to_shortcut(shell: &MainShell, key: &KeyInput) -> bool {
     })
 }
 
-/// 条目那一项的一格：名字那一格是图标和名字（同名的正在传进来时图标上一圈进度），别的格是这一列的值。
+/// 名字那一格：图标和名字（同名的正在传进来时图标上一圈进度）。`found` 是搜索结果里搜到了什么。
+fn name_cell(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    item: &ShownItem,
+    (icon_side, found): &(f32, Option<SearchHitDetail>),
+) -> Element<MainShell> {
+    let shown = match item {
+        ShownItem::Entry(shown) => shown,
+        ShownItem::Incoming { member, .. } => {
+            return placeholder_line(shell, pane, member, *icon_side)
+        }
+        ShownItem::Status(status, _) => return status_line(*status),
+    };
+    let entry = shown.entry();
+    let icon = marked_icon(shell, pane, entry, shown.thumbnail.clone(), *icon_side);
+    let tone = match shown.selected {
+        true => Tone::OnAccentSoft,
+        false => Tone::Text,
+    };
+    let name = search_rows::name_lines(shell, found.as_ref(), entry, tone, shown.selected);
+    let name = name_with_marks(shell, pane, entry, name);
+    let line = row![icon, space(NAME_GAP, 0), name].align(Align::Center);
+    entry_marks::faded_entry(shell, entry, line.into())
+}
+
+/// 名字以外的一格：这一列的值。
 fn entry_cell(
     shell: &MainShell,
     pane: BrowserPaneId,
     entry: &DirectoryEntry,
     kind: ListColumnKind,
-    icon_side: f32,
 ) -> Element<MainShell> {
-    let browser = &shell.browser;
-    let selected = browser.pane_tab(pane).selected_paths.contains(entry.path());
-    match kind {
-        ListColumnKind::Name => {
-            let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-            let icon = marked_icon(shell, pane, entry, thumbnail, icon_side);
-            let tone = match selected {
-                true => Tone::OnAccentSoft,
-                false => Tone::Text,
-            };
-            let search = browser
-                .pane_view(pane)
-                .and_then(|view| view.location.search());
-            let detail = search.and_then(|search| search.detail(entry.path()));
-            let name = search_rows::name_lines(shell, detail, entry, tone, selected);
-            let name = name_with_marks(shell, pane, entry, name);
-            let line = row![icon, space(NAME_GAP, 0), name].align(Align::Center);
-            entry_marks::faded_entry(shell, entry, line.into())
-        }
-        ListColumnKind::Tags => {
-            // 还没读到时先空着。
-            let tags = entry.tags().unwrap_or_default().iter();
-            let tags = tags.map(|tag| (tag.name.as_str().to_owned(), tag_dot(tag.color)));
-            let strip = tag_strip(tags.collect());
-            entry_part(pane, entry.path(), EntryPart::Column(kind as usize), strip)
-        }
-        kind => {
-            let faint = match selected {
-                true => Tone::OnAccentSoft,
-                false => Tone::Muted,
-            };
-            column_value(browser, pane, entry, kind, faint)
-        }
+    if kind == ListColumnKind::Tags {
+        // 还没读到时先空着。
+        let tags = entry.tags().unwrap_or_default().iter();
+        let tags = tags.map(|tag| (tag.name.as_str().to_owned(), tag_dot(tag.color)));
+        let strip = tag_strip(tags.collect());
+        return entry_part(pane, entry.path(), EntryPart::Column(kind as usize), strip);
     }
+    let browser = &shell.browser;
+    let faint = match browser.pane_tab(pane).selected_paths.contains(entry.path()) {
+        true => Tone::OnAccentSoft,
+        false => Tone::Muted,
+    };
+    column_value(pane, entry, &ColumnWords::of(browser, entry, kind), faint)
 }
 
 /// 展开的文件夹是空的、读不了时，它下面那一项：一句灰字。

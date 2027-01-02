@@ -48,6 +48,18 @@ pub(crate) enum ListTransferRow<'a> {
     GroupHeader {},
 }
 
+impl<'a> ListTransferRow<'a> {
+    /// 这一行的条目；占位、状态行、组头没有。
+    pub(crate) fn entry(&self) -> Option<&'a DirectoryEntry> {
+        match self {
+            Self::Entry { visible } => Some(visible.entry),
+            Self::DirectoryStatusRow { .. }
+            | Self::Placeholder { .. }
+            | Self::GroupHeader { .. } => None,
+        }
+    }
+}
+
 /// 单独成段的一行：组头放旁表。
 #[derive(Debug, Clone, Copy)]
 enum ListRowSlot {

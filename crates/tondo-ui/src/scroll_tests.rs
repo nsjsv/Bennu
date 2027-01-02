@@ -189,9 +189,9 @@ struct Sections {
 impl App for Sections {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let builds = Rc::clone(&self.header_builds);
-        let header = lazy(self.title, move |app: &Sections| {
+        let header = lazy(self.title, move |_: &Sections, title| {
             builds.set(builds.get() + 1);
-            text(app.title).size(TextSize::Title).into()
+            text(*title).size(TextSize::Title).into()
         });
         column![
             header,
@@ -216,10 +216,30 @@ fn lazy_skips_rebuilding_when_its_dependencies_stay_the_same() {
     harness.click(f64::from(button.x) + 5.0, f64::from(button.y) + 5.0);
     harness.settle();
     assert_eq!(harness.runtime.app().count, 1);
-    assert_eq!(builds.get(), 1, "标题没变，不该重新生成");
+    let checked = u32::from(cfg!(debug_assertions));
+    assert_eq!(builds.get(), 1 + checked, "标题没变，只有核对时再描述一遍");
     harness.change(|app| app.title = "新标题");
     harness.settle();
-    assert_eq!(builds.get(), 2);
+    assert_eq!(builds.get(), 2 + checked);
+}
+
+/// 描述时看了应用里别的，又没算进依赖。
+struct Forgetful(&'static str);
+
+impl App for Forgetful {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![lazy((), |app: &Forgetful, _| text(app.0).into())].into()
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "看了没算进依赖的东西")]
+fn lazy_says_when_something_it_shows_is_not_in_its_dependencies() {
+    let mut harness = Harness::new(Forgetful("旧"), WIDTH, HEIGHT);
+    harness.settle();
+    harness.change(|app| app.0 = "新");
+    harness.settle();
 }
 
 /// 2560×1440、缩放 2 下 10 万行列表每帧的开销：`cargo test -p tondo-ui --release list_frame_costs -- --ignored --nocapture`。

@@ -10,11 +10,11 @@ use tondo_ui::{
 use super::entry_items::{grouped, of_entries, pane_shown, unfolding};
 use super::entry_line::{marked_icon, name_with_marks, placeholder_line};
 use super::files::{sized_name, status_line};
+use super::shown_item::{shown_item, ShownItem};
 use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
-use crate::transfer_placeholder_view::ListTransferRow;
 
 /// 图标以外给名字留多宽：字不跟着放大，这里也不变（逻辑像素）。
 const NAME_ROOM: f32 = 222.0;
@@ -43,29 +43,10 @@ pub(super) fn compact_columns(browser: &FileBrowser, pane: BrowserPaneId) -> Lis
         move |shell: &MainShell, item| {
             let view = pane_shown(shell, pane);
             let depth = built.item_branch(view, item).depth;
-            let row = built.row(pane_shown(shell, pane), built.item_row(item));
-            let line = match row.expect("项都在行流里") {
-                ListTransferRow::Entry { visible } => {
-                    let entry = visible.entry;
-                    let tab = shell.browser.pane_tab(pane);
-                    let tone = match tab.selected_paths.contains(entry.path()) {
-                        true => Tone::OnAccentSoft,
-                        false => Tone::Text,
-                    };
-                    let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-                    let icon = marked_icon(shell, pane, entry, thumbnail, icon_side);
-                    let name = sized_name(shell, entry, tone, TextSize::Body);
-                    let name = name_with_marks(shell, pane, entry, name);
-                    let line = row![icon, space(NAME_GAP, 0), name].align(Align::Center);
-                    entry_marks::faded_entry(shell, entry, line.into())
-                }
-                ListTransferRow::Placeholder { placeholder, .. } => {
-                    placeholder_line(shell, pane, placeholder, icon_side)
-                }
-                ListTransferRow::DirectoryStatusRow { status, .. } => status_line(status),
-                ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
-            };
-            inset(line, depth)
+            let row = built.row(view, built.item_row(item));
+            let row = row.expect("项都在行流里");
+            let shown = ShownItem::of_row(shell, pane, &row, (icon_side, LIST_THUMBNAIL_EDGE));
+            shown_item(pane, shown, (icon_side, depth), compact_line)
         },
     )
     .unfold_corner(Align::End, -TOGGLE_INSET, row_height / 2.0)
@@ -78,11 +59,32 @@ pub(super) fn compact_columns(browser: &FileBrowser, pane: BrowserPaneId) -> Lis
     grouped(unfolding(list, browser, pane, &items), &items)
 }
 
-/// 占满一项，第 `depth` 层的往里缩。
-fn inset(line: Element<MainShell>, depth: usize) -> Element<MainShell> {
+/// 一项占满一格，第 `depth` 层的往里缩。
+fn compact_line(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    item: &ShownItem,
+    (icon_side, depth): &(f32, usize),
+) -> Element<MainShell> {
+    let line = match item {
+        ShownItem::Entry(shown) => {
+            let entry = shown.entry();
+            let tone = match shown.selected {
+                true => Tone::OnAccentSoft,
+                false => Tone::Text,
+            };
+            let icon = marked_icon(shell, pane, entry, shown.thumbnail.clone(), *icon_side);
+            let name = sized_name(shell, entry, tone, TextSize::Body);
+            let name = name_with_marks(shell, pane, entry, name);
+            let line = row![icon, space(NAME_GAP, 0), name].align(Align::Center);
+            entry_marks::faded_entry(shell, entry, line.into())
+        }
+        ShownItem::Incoming { member, .. } => placeholder_line(shell, pane, member, *icon_side),
+        ShownItem::Status(status, _) => status_line(*status),
+    };
     container(line)
         .padding(Edges {
-            left: PADDING + INDENT * depth as f32,
+            left: PADDING + INDENT * *depth as f32,
             right: PADDING,
             ..Edges::ZERO
         })

@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use tondo::{
-    Canvas, Color, Damage, Decorated, FontWeight, Frame, FrameGeometry, Frost, Image, PaintTarget,
-    Painter, Rect, Size, TextSystem, WindowPixels,
+    Axis, Canvas, Color, Damage, Decorated, FontWeight, Frame, FrameGeometry, Frost, Image,
+    PaintTarget, Painter, Rect, Shift, Size, TextSystem, WindowPixels,
 };
 
 use crate::present::Look;
@@ -131,7 +131,13 @@ fn scrolling_repaints_what_the_canvas_asks_for_and_matches_the_cpu() {
             painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x3a86ff));
             rows(&mut painter.clipped(list), 0);
         });
-        let left = target.shift_rows(list, -30);
+        let left = target.shift_pixels(
+            list,
+            Shift {
+                axis: Axis::Vertical,
+                by: -30,
+            },
+        );
         let mut painting = target.painting();
         rows(&mut painting.region(left), 30);
     });

@@ -1,7 +1,7 @@
 //! 排完以后：每个节点在哪个面上、在面上的范围，浮层、弹出面摆在哪，滚动能不能直接挪像素，
 //! 每个面这一帧要重画哪里。
 
-use tondo::{Damage, PaintTarget, Rect};
+use tondo::{Axis, Damage, PaintTarget, Rect, Shift};
 
 use super::{NodeId, PopupPlacement, Standing, Surface, Tree};
 use crate::units::{Align, Constraints, Extent};
@@ -12,8 +12,7 @@ use crate::widget::{Anchor, Layer, Overflow, Shared};
 pub struct Blit {
     pub surface: Surface,
     pub area: Rect,
-    /// 往下挪多少（物理像素，负数往上）。
-    pub dy: i32,
+    pub shift: Shift,
 }
 
 /// 像素挪好以后，这一帧画布上还要做的。
@@ -78,7 +77,7 @@ impl Stale {
         for blit in blits {
             let carried = area
                 .intersect(blit.area)
-                .translate(0, blit.dy)
+                .shifted(blit.shift)
                 .intersect(blit.area);
             self.add(carried, above);
         }
@@ -165,7 +164,7 @@ impl<S: 'static> Tree<S> {
             surface: Surface::Window,
             detour: (0, 0),
         };
-        self.update_bounds(root, in_window((0.0, 0.0), self.window), 0);
+        self.update_bounds(root, in_window((0.0, 0.0), self.window), None);
         // 浮层最后摆：它们挂着的控件已经摆好了，又画在所有东西上面（挪像素的规矩按画的顺序）。
         // 子菜单在摆它的菜单时才加进来，所以总在它的菜单后面。
         let mut next = 0;
@@ -186,11 +185,11 @@ impl<S: 'static> Tree<S> {
                         surface: Surface::Popup(float),
                         detour: (0, 0),
                     };
-                    self.update_bounds(float, on_popup, 0);
+                    self.update_bounds(float, on_popup, None);
                 }
                 _ => {
                     let origin = self.float_origin(float, scale);
-                    self.update_bounds(float, in_window(origin, self.window), 0);
+                    self.update_bounds(float, in_window(origin, self.window), None);
                 }
             }
         }
@@ -310,12 +309,20 @@ impl<S: 'static> Tree<S> {
             })
     }
 
-    /// 定下节点在窗口里的范围和可见范围。`shift` 是它所在的那块像素这一帧挪了多少（0 是没挪）：
+    /// 定下节点在窗口里的范围和可见范围。`shift` 是它所在的那块像素这一帧挪了多少：
     /// 跟着挪了的节点不用重画，没跟着挪的（滚动条、换了位置的）像素被挪走了，要重画。
-    fn update_bounds(&mut self, id: NodeId, standing: Standing, shift: i32) {
-        if shift == 0 && self.still_stands(id, standing) {
-            return;
+    fn update_bounds(&mut self, id: NodeId, standing: Standing, shift: Option<Shift>) {
+        match shift {
+            None if self.still_stands(id, standing) => {}
+            Some(shift) if self.rides_along(id, standing, shift) => {
+                self.carry(id, standing.clip, shift);
+            }
+            None | Some(_) => self.walk_bounds(id, standing, shift),
         }
+    }
+
+    /// 同 [`Self::update_bounds`]，不管上一遍算过什么。
+    pub(super) fn walk_bounds(&mut self, id: NodeId, standing: Standing, shift: Option<Shift>) {
         #[cfg(test)]
         {
             self.walked += 1;
@@ -359,10 +366,9 @@ impl<S: 'static> Tree<S> {
             (Some(_), None) | (None, _) => (false, clip),
         };
         let node = self.node(id);
-        let moved_along = shift != 0
-            && !node.dirty
+        let moved_along = !node.dirty
             && node.painted.is_some()
-            && bounds == node.bounds.translate(0, shift);
+            && shift.is_some_and(|shift| bounds == node.bounds.shifted(shift));
         let changed = bounds != node.bounds || clip != node.clip || surface != node.surface;
         let node = self.node_mut(id);
         node.bounds = bounds;
@@ -420,17 +426,17 @@ impl<S: 'static> Tree<S> {
         };
         let pattern = self.widget(id).pattern_origin();
         let pattern_before = std::mem::replace(&mut self.node_mut(id).pattern, pattern);
-        let inner_shift = if shift != 0 {
+        let inner_shift = if shift.is_some() {
             shift
         } else if overflow == Overflow::Scroll && !self.node(id).dirty {
-            let along = |dy: i32| match (pattern_before, pattern) {
-                (Some(before), Some(now)) => now == (before.0, before.1 + dy),
+            let along = |(dx, dy)| match (pattern_before, pattern) {
+                (Some(before), Some(now)) => now == (before.0 + dx, before.1 + dy),
                 (None, None) => true,
                 (None, Some(_)) | (Some(_), None) => false,
             };
             let area = scrolling_clip.intersect(self.own_ground(id));
             let shifted = self.plan_blit(id, origin, area, surface, along);
-            if shifted != 0 {
+            if shifted.is_some() {
                 // 圆角弯着的那两截没挪，整块重画。
                 for bent in scrolling_clip.minus(area) {
                     self.repaint_area(surface, bent, self.glass_around(id));
@@ -438,10 +444,10 @@ impl<S: 'static> Tree<S> {
             }
             shifted
         } else {
-            0
+            None
         };
         // 花样挪了，像素没跟着挪：整块重画。
-        if pattern != pattern_before && inner_shift == 0 {
+        if pattern != pattern_before && inner_shift.is_none() {
             self.mark_dirty(id);
         }
         let mut extent = self.paint_area(id, scale);
@@ -497,7 +503,7 @@ impl<S: 'static> Tree<S> {
         }
     }
 
-    /// 滚动区里的子控件一起上下挪了多少：按画过的子控件里画出来的像素最多的那个挪法算，能挪像素就记下。
+    /// 滚动区里的子控件一起往哪挪了多少：按画过的子控件里画出来的像素最多的那个挪法算，能挪像素就记下。
     /// 没按这个量挪的子控件（滑过去的选中块、滚动条、没动的）在 [`Self::update_bounds`] 里被标记重画，所以
     /// 挑哪个都对，挑最多的那个重画得最少。
     ///
@@ -510,10 +516,10 @@ impl<S: 'static> Tree<S> {
         origin: (f32, f32),
         area: Rect,
         surface: Surface,
-        along: impl Fn(i32) -> bool,
-    ) -> i32 {
+        along: impl Fn((i32, i32)) -> bool,
+    ) -> Option<Shift> {
         let mut seen_total = 0;
-        let mut moves: Vec<(i32, i64)> = Vec::new();
+        let mut moves: Vec<((i32, i32), i64)> = Vec::new();
         for child in &self.node(id).children {
             let child = self.node(*child);
             let Some(painted) = child.painted else {
@@ -525,25 +531,43 @@ impl<S: 'static> Tree<S> {
             );
             let seen = painted.intersect(area).area();
             seen_total += seen;
-            let dy = bounds.y - child.bounds.y;
-            if dy != 0 && bounds == child.bounds.translate(0, dy) {
-                moves.push((dy, seen));
+            let (dx, dy) = (bounds.x - child.bounds.x, bounds.y - child.bounds.y);
+            if (dx, dy) != (0, 0) && bounds == child.bounds.translate(dx, dy) {
+                moves.push(((dx, dy), seen));
             }
         }
         moves.sort_unstable();
-        let most = moves
+        let (moved, together) = moves
             .chunk_by(|a, b| a.0 == b.0)
             .map(|run| (run[0].0, run.iter().map(|(_, seen)| seen).sum::<i64>()))
-            .max_by_key(|(_, together)| *together);
-        match most {
-            Some((dy, together))
-                if dy.abs() < area.height && 2 * together > seen_total && along(dy) =>
-            {
-                self.blits.push(Blit { surface, area, dy });
-                dy
-            }
-            _ => 0,
+            .max_by_key(|(_, together)| *together)?;
+        let (shift, room) = match moved {
+            (0, by) => (
+                Shift {
+                    axis: Axis::Vertical,
+                    by,
+                },
+                area.height,
+            ),
+            (by, 0) => (
+                Shift {
+                    axis: Axis::Horizontal,
+                    by,
+                },
+                area.width,
+            ),
+            // 斜着挪的（大小一变、两边都滚的）少见，两头都露出来，不划算。
+            _ => return None,
+        };
+        if shift.by.abs() >= room || 2 * together <= seen_total || !along(moved) {
+            return None;
         }
+        self.blits.push(Blit {
+            surface,
+            area,
+            shift,
+        });
+        Some(shift)
     }
 
     /// 画在挪了的像素上面的节点（按画的顺序在滚动区后面）：它的像素被一起挪走了。
@@ -591,7 +615,7 @@ impl<S: 'static> Tree<S> {
             stale.add(area, above);
         }
         for blit in &blits {
-            stale.add(canvas.shift_rows(blit.area, blit.dy), None);
+            stale.add(canvas.shift_pixels(blit.area, blit.shift), None);
             stale.shifted(blit.area);
         }
         let Stale {

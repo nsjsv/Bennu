@@ -470,3 +470,67 @@ fn one_operation_fits_in_a_frame() {
         }
     }
 }
+
+/// 一直做同一件事：各帧（收输入、重新描述、排版、画）平均、第 95 百分位、最慢多久。只量一下的看不出连着来时一帧帧
+/// 压上来的活（滚过的每一列、每走一步都把看得见的重新描述一遍）。
+fn kept_up(window: &mut Window, step: impl Fn(&mut Window, usize)) -> [Duration; 3] {
+    const FRAMES: usize = 240;
+    let mut frames: Vec<Duration> = (0..FRAMES)
+        .map(|round| {
+            let started = Instant::now();
+            step(window, round);
+            window.woken();
+            window.paint();
+            started.elapsed()
+        })
+        .collect();
+    let mean = frames.iter().sum::<Duration>() / FRAMES as u32;
+    frames.sort();
+    [mean, frames[FRAMES * 95 / 100], frames[FRAMES - 1]]
+}
+
+/// 一直滚着、一直按着方向键，每种视图每帧要多久。跑法和 [`one_operation_fits_in_a_frame`] 一样，`VIEW`、`SCREEN` 也认。
+#[test]
+#[ignore = "只在优化构建里量"]
+fn going_on_and_on_fits_in_a_frame() {
+    let asked = |name| std::env::var(name).unwrap_or_default();
+    let (view, screen) = (asked("VIEW"), asked("SCREEN"));
+    let screen = screen.split_once('x').map_or(SIZE, |(width, height)| Size {
+        width: width.parse().expect("宽是个数"),
+        height: height.parse().expect("高是个数"),
+    });
+    for view_mode in EVERY_VIEW {
+        if !format!("{view_mode:?}").contains(&view) {
+            continue;
+        }
+        let mut window = window(view_mode, 100_000, Chosen::One);
+        window.runtime.configure(MAIN_WINDOW, screen, 1.0);
+        window.canvas = Canvas::new(screen.width, screen.height);
+        window.settle();
+        let (x, y) = window.row(5);
+        let scrolled = kept_up(&mut window, |window, _| {
+            window.input(InputEvent::PointerMoved { x, y });
+            window.input(InputEvent::Scroll {
+                x,
+                y,
+                axis: Axis::Vertical,
+                delta: ScrollDelta::Pixels(12.0),
+            });
+        });
+        println!(
+            "{view_mode:?} 一直滚：平均 {:.2?}，95% {:.2?}，最慢 {:.2?}",
+            scrolled[0], scrolled[1], scrolled[2]
+        );
+        window.settle();
+        // 按住时大约每 8 帧重复一下。
+        let held = kept_up(&mut window, |window, round| {
+            if round % 8 == 0 {
+                window.input(key(Key::Down));
+            }
+        });
+        println!(
+            "{view_mode:?} 一直往下：平均 {:.2?}，95% {:.2?}，最慢 {:.2?}",
+            held[0], held[1], held[2]
+        );
+    }
+}

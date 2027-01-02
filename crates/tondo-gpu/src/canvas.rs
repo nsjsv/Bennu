@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use tondo::{PaintTarget, Painting, Rasterizer, Recorder, Rect, Step};
+use tondo::{PaintTarget, Painting, Rasterizer, Recorder, Rect, Shift, Step};
 
 use crate::blur::Glass;
 use crate::GpuContext;
@@ -120,7 +120,7 @@ impl PaintTarget for GpuCanvas {
     }
 
     /// 不挪：挪要把每个像素读一遍、写一遍，显卡重画一遍更省（驱动把铺成一色的压着存，几乎不花时间）。
-    fn shift_rows(&mut self, area: Rect, _dy: i32) -> Rect {
+    fn shift_pixels(&mut self, area: Rect, _shift: Shift) -> Rect {
         area
     }
 

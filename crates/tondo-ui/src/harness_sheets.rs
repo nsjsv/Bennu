@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use tondo::{Canvas, Color, Damage, PaintTarget, Painting, Rect};
+use tondo::{Canvas, Color, Damage, PaintTarget, Painting, Rect, Shift};
 
 const DIRT: Color = Color::rgba(1.0, 0.0, 1.0, 1.0);
 
@@ -77,9 +77,9 @@ impl PaintTarget for Sheet {
         self.missing.rects()
     }
 
-    fn shift_rows(&mut self, area: Rect, dy: i32) -> Rect {
+    fn shift_pixels(&mut self, area: Rect, shift: Shift) -> Rect {
         match self.turns {
-            1 => self.canvas.shift_rows(area, dy),
+            1 => self.canvas.shift_pixels(area, shift),
             _ => area,
         }
     }

@@ -129,6 +129,12 @@ impl Rect {
         )
     }
 
+    /// 跟着 `shift` 挪过去。
+    pub fn shifted(self, shift: Shift) -> Rect {
+        let (dx, dy) = shift.offset();
+        self.translate(dx, dy)
+    }
+
     pub fn translate(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.width, self.height)
     }
@@ -139,6 +145,23 @@ impl Rect {
 pub enum Axis {
     Horizontal,
     Vertical,
+}
+
+/// 沿着一个方向整体挪了多少（物理像素，正数往右、往下）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift {
+    pub axis: Axis,
+    pub by: i32,
+}
+
+impl Shift {
+    /// 横着挪多少、竖着挪多少。
+    pub fn offset(self) -> (i32, i32) {
+        match self.axis {
+            Axis::Horizontal => (self.by, 0),
+            Axis::Vertical => (0, self.by),
+        }
+    }
 }
 
 #[cfg(test)]

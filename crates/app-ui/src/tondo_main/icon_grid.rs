@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
-use file_core::DirectoryEntry;
 use tondo_ui::{
     column, container, fill, grid, paragraph, Align, Element, Length, List, TextBlock, TextSize,
     Tone,
@@ -16,10 +15,10 @@ use tondo_ui::{
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
 use super::entry_line::with_marks;
 use super::files::{peeking_icon, placeholder_icon, renamable, status_line, tag_dots};
+use super::shown_item::{shown_item, ShownEntry, ShownItem};
 use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
-use crate::transfer_placeholder_view::ListTransferRow;
 
 const PADDING: f32 = 10.0;
 /// 图标和名字隔多远，名字那几行一共多高（逻辑像素，正文字号的行高 19）：每格一样高，短名字下面空着。
@@ -44,27 +43,9 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         ),
         move |shell: &MainShell, item| {
             let row = built.row(pane_shown(shell, pane), built.item_row(item));
-            match row.expect("项都在行流里") {
-                ListTransferRow::Entry { visible } => {
-                    let sides = (edge, icon_side);
-                    grid_cell(shell, pane, visible.entry, sides, thumbnail_edge)
-                }
-                ListTransferRow::Placeholder { placeholder, .. } => {
-                    let part = |part, content| entry_part(pane, &placeholder.target, part, content);
-                    let icon = placeholder_icon(shell, placeholder, icon_side);
-                    let name = label(placeholder.name(), Tone::Muted);
-                    let name = part(EntryPart::Name, name.into());
-                    cell(part(EntryPart::Icon, icon), name, edge)
-                }
-                ListTransferRow::DirectoryStatusRow { status, .. } => {
-                    container(status_line(status))
-                        .center()
-                        .width(edge + 16.0)
-                        .height(icon_side + PADDING * 2.0)
-                        .into()
-                }
-                ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
-            }
+            let row = row.expect("项都在行流里");
+            let shown = ShownItem::of_row(shell, pane, &row, (icon_side, thumbnail_edge));
+            shown_item(pane, shown, (edge, icon_side), grid_item)
         },
     )
     .unfolded(items.unfolded())
@@ -83,23 +64,45 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
     grouped_with_rail(unfolding(grid, browser, pane, &items), &items)
 }
 
+fn grid_item(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    item: &ShownItem,
+    sides: &(f32, f32),
+) -> Element<MainShell> {
+    let &(edge, icon_side) = sides;
+    match item {
+        ShownItem::Entry(shown) => grid_cell(shell, pane, shown, *sides),
+        ShownItem::Incoming { member, .. } => {
+            let part = |part, content| entry_part(pane, &member.target, part, content);
+            let icon = placeholder_icon(shell, member, icon_side);
+            let name = label(member.name(), Tone::Muted);
+            let name = part(EntryPart::Name, name.into());
+            cell(part(EntryPart::Icon, icon), name, edge)
+        }
+        ShownItem::Status(status, _) => container(status_line(*status))
+            .center()
+            .width(edge + 16.0)
+            .height(icon_side + PADDING * 2.0)
+            .into(),
+    }
+}
+
 /// 网格里一个条目：图标在上，名字在下。
 fn grid_cell(
     shell: &MainShell,
     pane: BrowserPaneId,
-    entry: &DirectoryEntry,
+    shown: &ShownEntry,
     (edge, icon_side): (f32, f32),
-    thumbnail_edge: u32,
 ) -> Element<MainShell> {
-    let tab = shell.browser.pane_tab(pane);
-    let tone = match tab.selected_paths.contains(entry.path()) {
+    let (entry, thumbnail) = (shown.entry(), &shown.thumbnail);
+    let tone = match shown.selected {
         true => Tone::OnAccentSoft,
         false => Tone::Text,
     };
     let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = renamable(shell, entry, Align::Center, label(entry.name(), tone));
     let name = part(EntryPart::Name, name);
-    let thumbnail = shell.entry_thumbnail(entry, thumbnail_edge);
     let icon = peeking_icon(shell, entry, thumbnail.clone(), icon_side);
     let icon = with_marks(shell, pane, entry, icon, icon_side);
     // 名字居中、折好几行，旁边没地方放标记：都叠在图标的角上，标签圆点右上，git 字母左上（左下是剪切、复制的角标）。

@@ -23,6 +23,7 @@ use super::files::{
 };
 use super::menu::with_file_menu;
 use super::over_files::covered_below;
+use super::shown_item::{shown_item, ShownEntry, ShownItem};
 use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::placed_items::{PlacedItem, PlacedItems};
@@ -179,26 +180,19 @@ fn entry_list(
     let (dragged_entries, dragged_items) = (entries.clone(), Rc::clone(items));
     let shown_at = directory.to_path_buf();
     let (key, position) = item_order(entries, items);
-    let list = list(
-        items.count(),
-        row_height,
-        move |shell: &MainShell, item| match built.get(item) {
-            PlacedItem::Entry(index) => column_row(shell, pane, &rows, index, (density, size)),
-            PlacedItem::Placeholder(placeholder) => {
-                let icon = placeholder_icon(shell, placeholder, (ICON * density).round());
-                let name = text(placeholder.name().to_string_lossy());
-                let name = name.size(size).tone(Tone::Muted);
-                let part = |part, content| entry_part(pane, &placeholder.target, part, content);
-                column_line(vec![
-                    part(EntryPart::Icon, icon),
-                    space(NAME_GAP, 0).into(),
-                    container(part(EntryPart::Name, name.into()))
-                        .width(fill())
-                        .into(),
-                ])
+    let list = list(items.count(), row_height, move |shell: &MainShell, item| {
+        let side = (ICON * density).round();
+        let shown = match built.get(item) {
+            PlacedItem::Entry(index) => {
+                let tab = shell.browser.pane_tab(pane);
+                let selected = tab.selected_paths.contains_entry(&rows, index);
+                let sides = (side, COLUMN_THUMBNAIL_EDGE);
+                ShownItem::entry(shell, &rows[index], selected, sides)
             }
-        },
-    )
+            PlacedItem::Placeholder(placeholder) => ShownItem::incoming(shell, placeholder),
+        };
+        shown_item(pane, shown, (density, size), column_item)
+    })
     .order(key, position);
     let tab = browser.pane_tab(pane);
     let list = list.place(&tab.seen_places.column(directory));
@@ -309,31 +303,50 @@ fn column_selection(
     Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
+fn column_item(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    item: &ShownItem,
+    look: &(f32, TextSize),
+) -> Element<MainShell> {
+    let &(density, size) = look;
+    match item {
+        ShownItem::Entry(shown) => column_row(shell, pane, shown, *look),
+        ShownItem::Incoming { member, .. } => {
+            let icon = placeholder_icon(shell, member, (ICON * density).round());
+            let name = text(member.name().to_string_lossy());
+            let name = name.size(size).tone(Tone::Muted);
+            let part = |part, content| entry_part(pane, &member.target, part, content);
+            column_line(vec![
+                part(EntryPart::Icon, icon),
+                space(NAME_GAP, 0).into(),
+                container(part(EntryPart::Name, name.into()))
+                    .width(fill())
+                    .into(),
+            ])
+        }
+        ShownItem::Status(..) => unreachable!("分栏不就地展开，没有状态行"),
+    }
+}
+
 /// 一行：图标、名字，点了会在右边开一栏的（文件夹、当文件夹用的压缩包）后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数），名字按
 /// 跟着密度挑的那一档字号。
 fn column_row(
     shell: &MainShell,
     pane: BrowserPaneId,
-    entries: &DirectoryEntrySnapshot,
-    index: usize,
+    shown: &ShownEntry,
     (density, size): (f32, TextSize),
 ) -> Element<MainShell> {
-    let entry = &entries[index];
-    let selected = shell
-        .browser
-        .pane_tab(pane)
-        .selected_paths
-        .contains_entry(entries, index);
+    let (entry, selected) = (shown.entry(), shown.selected);
     let tone = match selected {
         true => Tone::OnAccentSoft,
         false => Tone::Text,
     };
     let side = (ICON * density).round();
-    let thumbnail = shell.entry_thumbnail(entry, COLUMN_THUMBNAIL_EDGE);
     let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = part(EntryPart::Name, sized_name(shell, entry, tone, size));
     let mut parts = vec![
-        marked_icon(shell, pane, entry, thumbnail, side),
+        marked_icon(shell, pane, entry, shown.thumbnail.clone(), side),
         space(NAME_GAP, 0).into(),
         container(name).width(fill()).into(),
     ];

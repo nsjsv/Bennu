@@ -84,6 +84,8 @@ pub struct SystemIcons {
     /// 还没读到系统用哪个主题时没有。
     theme: Option<Arc<IconTheme>>,
     round: u64,
+    /// 换了几次主题、解好了几张：没变，画出来的就还是那样。
+    revision: u64,
     known: RefCell<DecodedPictures<IconKey>>,
     fetcher: Option<Box<dyn Fn(WantedIcon) + Send>>,
     /// 要画用户按名字选的图标、手上却没有主题：说一声，由应用去读。说过就不再说。
@@ -149,6 +151,7 @@ impl SystemIcons {
         self.theme = theme.cloned();
         if !same {
             self.round += 1;
+            self.revision += 1;
             *self.known.get_mut() = DecodedPictures::default();
         }
     }
@@ -156,8 +159,14 @@ impl SystemIcons {
     /// 换主题以前要的不要了。
     fn accept(&mut self, fetched: FetchedIcon) {
         if fetched.key.round == self.round {
+            self.revision += 1;
             self.known.get_mut().decoded(fetched.key, fetched.image);
         }
+    }
+
+    /// 没变的话，同一个图标画出来还是那样。
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// 主题里代表这种条目的图标，`side` 见方；没有的画 `instead`。

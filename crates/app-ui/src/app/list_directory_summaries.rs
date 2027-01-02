@@ -167,6 +167,7 @@ impl FileBrowser {
     /// 作废一个文件夹算好的大小。显示的大小变成不知道，按大小排的列表里它的位置也跟着挪：排好的列表
     /// 必须一直按同一个比较函数排着，之后的二分插入才对。
     pub(super) fn invalidate_list_directory_summary(&mut self, path: &Path) {
+        self.folder_photos.note_changed(path);
         if self.list_directory_summary_cache.invalidate_path(path) {
             self.reposition_folder_by_size(path);
         }
@@ -189,13 +190,14 @@ impl FileBrowser {
     // 摘要缓存按存活树裁剪：收集全部存活根（每个面板的当前目录、各标签目录、
     // 各级已展开目录），删除不在任何根之下的键。在导航级时机调用，
     // 保证缓存键集合不随浏览过的目录数量无限增长（内存上界机制）。
-    pub(super) fn prune_list_directory_summaries_to_live_roots(&mut self) {
+    pub(super) fn prune_folder_contents_to_live_roots(&mut self) {
         let mut roots: Vec<PathBuf> = Vec::new();
         for tab in self.panes.iter().flat_map(|pane| &pane.tabs) {
             roots.extend(tab.current_directory().map(Path::to_path_buf));
             roots.extend(tab.expanded_directories.keys().cloned());
         }
         self.list_directory_summary_cache.retain_roots(&roots);
+        self.folder_photos.retain_inside(&roots);
     }
 
     pub(super) fn invalidate_list_directory_summaries_for_pane(&mut self, pane_id: BrowserPaneId) {

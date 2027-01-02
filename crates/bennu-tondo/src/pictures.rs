@@ -16,6 +16,8 @@ pub struct Pictures {
     pub(crate) file_icons: RefCell<HashMap<FileIcon, Option<tondo::Svg>>>,
     /// 文件夹上的小图案（[`crate::entry_looks`]）。
     pub(crate) motives: RefCell<HashMap<FolderMotive, Option<tondo::Svg>>>,
+    /// 文件夹前面那一片（照片露出来时压着它们）。
+    pub(crate) folder_front: OnceCell<Option<tondo::Svg>>,
     /// 标签圆点的圆。
     pub(crate) dot: OnceCell<Option<tondo::Svg>>,
     pub verification: crate::VerificationIcons,

@@ -338,6 +338,8 @@ pub(crate) enum Message {
     Tags(crate::app::tags::TagMessage),
     /// 刚读完的一批显示着的条目里有带标签、文件夹样式的（已写进条目里）：界面要重画。
     EntryAttributesFound,
+    /// 看过了大图里的几个文件夹里面有什么照片。
+    FolderPhotosSeen(Vec<(Vec<crate::app::folder_photos::PhotoInside>, PathBuf)>),
     /// 侧栏收藏、路径栏上的文件夹读到的样式（没有样式的也在里面）。
     FolderStylesRead(Vec<(std::path::PathBuf, file_core::FolderStyle)>),
     GitStatus(crate::app::git_status::GitStatusMessage),

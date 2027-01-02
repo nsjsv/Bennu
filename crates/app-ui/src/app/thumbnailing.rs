@@ -6,6 +6,7 @@ use file_core::DirectoryEntry;
 use thumbnails::ThumbnailRequest;
 use tondo_ui::ScrollMotion;
 
+use super::folder_photos::folder_photo_edge;
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
@@ -332,6 +333,8 @@ impl FileBrowser {
             return;
         };
         let thumbnail_edge = self.entry_thumbnail_edge(pane.view_mode);
+        let shows_folder_photos =
+            pane.view_mode == BrowserViewMode::Icons && pane.location.counts_folder_items();
         let location = pane.location.key();
         let placed = self.list_items(pane_id);
         // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
@@ -341,12 +344,16 @@ impl FileBrowser {
             .flatten()
             .filter_map(|item| placed.entry_shown_at(pane, item).cloned())
             .collect::<Vec<_>>();
-        let requests = shown
+        let mut requests = shown
             .iter()
             .filter_map(|entry| ThumbnailRequest::for_entry(entry, thumbnail_edge))
             .collect::<Vec<_>>();
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         self.entry_attribute_reads.want(scope.clone(), &shown);
+        if shows_folder_photos {
+            let edge = folder_photo_edge(self.user_config.icons_icon_edge());
+            requests.extend(self.want_folder_photos(&scope, &shown, edge));
+        }
         let keep = requests
             .iter()
             .map(ThumbnailRequest::key)
@@ -552,7 +559,7 @@ impl FileBrowser {
         }
     }
 
-    fn thumbnail_load_policy_for_path(&self, path: &Path) -> ThumbnailLoadPolicy {
+    pub(super) fn thumbnail_load_policy_for_path(&self, path: &Path) -> ThumbnailLoadPolicy {
         let remote_without_downloads =
             self.path_is_remote_mount(path) && !self.remote_list_thumbnail_downloads_enabled();
         if remote_without_downloads || self.is_seen_as_administrator(path) {
@@ -656,6 +663,7 @@ impl FileBrowser {
     fn is_current_thumbnail_request(&self, request: &ThumbnailRequest) -> bool {
         self.entry_for_path(request.shown_for())
             .is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
+            || self.folder_photos.still_shows(request)
             || self
                 .panes
                 .iter()

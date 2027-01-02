@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bennu_ui_types::image;
-use file_core::{DirectoryEntry, TransferConflictMetadata};
+use file_core::TransferConflictMetadata;
 use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourceMetadata};
 use tondo_ui::ScrollMotion;
 
@@ -370,32 +370,20 @@ impl ThumbnailCache {
         self.ready_order.retain(|key| !keys.contains(key));
     }
 
-    pub(crate) fn ready_for_entry(
+    /// `request` 要的那一版已经做好的各档，不管要的是多大：档位只进键，认是不是同一版用不着它。
+    pub(crate) fn ready_sizes_for_request(
         &self,
-        entry: &DirectoryEntry,
-        max_edge: u32,
-    ) -> Option<&ThumbnailHandleEntry> {
-        let request = ThumbnailRequest::for_entry(entry, max_edge)?;
-        if !self.can_cache(&request) {
-            return None;
-        }
-        self.ready.get(&request.key())
+        request: &ThumbnailRequest,
+    ) -> impl Iterator<Item = &ThumbnailHandleEntry> {
+        let source = self.ready_sources.get(&request.source);
+        let source = source.filter(|source| source.version == request.metadata);
+        let keys = source.into_iter().flat_map(|source| &source.keys);
+        keys.filter_map(|key| self.ready.get(key))
     }
 
-    /// 条目现在这一版已经做好的各档，不管要的是多大。
-    pub(crate) fn ready_sizes_for_entry<'c>(
-        &'c self,
-        entry: &DirectoryEntry,
-    ) -> impl Iterator<Item = &'c ThumbnailHandleEntry> {
-        // 档位只进键，认是不是同一版用不着它。
-        ThumbnailRequest::for_entry(entry, LIST_THUMBNAIL_EDGE)
-            .and_then(|request| {
-                let source = self.ready_sources.get(&request.source)?;
-                (source.version == request.metadata).then_some(&source.keys)
-            })
-            .into_iter()
-            .flatten()
-            .filter_map(|key| self.ready.get(key))
+    /// 刚试过、没做成（坏了的图）。
+    pub(crate) fn has_failed(&self, request: &ThumbnailRequest) -> bool {
+        self.failures.contains_key(&request.key())
     }
 
     pub(crate) fn ready_for_request(

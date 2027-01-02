@@ -242,7 +242,7 @@ impl FileBrowser {
         let options = self.listing_options(self.active_pane_id(), &path);
         let (request, cancellation) = self.begin_directory_load(self.active_pane_id(), path);
         // 目录已切换：按新存活树裁剪摘要缓存（内存上界机制）。
-        self.prune_list_directory_summaries_to_live_roots();
+        self.prune_folder_contents_to_live_roots();
         let followed = self.tab().listing_to_follow(&request.path);
         let navigated = Task::batch([
             load_directory_command(

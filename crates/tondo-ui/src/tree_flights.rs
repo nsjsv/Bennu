@@ -8,12 +8,13 @@ use super::{NodeId, Tree};
 use crate::element::Key;
 use crate::widget::{Departure, Morphing, Overflow, Sizing};
 
-/// [`crate::morph`] 每次排版画在哪，按标签记：只留上一次和这一次的，上一次没画的（滚出去了、早删了）新出现时就地淡入，不从
-/// 很久以前的地方飞过来。
+/// [`crate::morph`] 每次排版画在哪，按标签记：排版时问到的是上一次的，排完定范围时才换成这一次的。上一次没画的（滚出去了、
+/// 早删了）新出现时就地淡入，不从很久以前的地方飞过来。
 #[derive(Default)]
 pub(super) struct Morphs {
-    before: HashMap<Key, Drawn>,
-    now: HashMap<Key, Drawn>,
+    drawn: HashMap<Key, Drawn>,
+    /// 有节点拿掉了、停住不飞了：它们的留到这次排完再扔，这次还要从那里飞过来。
+    some_gone: bool,
     /// 这次排版里起飞了的。
     flown: HashSet<Key>,
     /// 这次排版里要从大的那份飞回来的（[`Tree::send_home`]），和不再飞、就地淡入的（[`Tree::pick_up`]）。
@@ -23,7 +24,7 @@ pub(super) struct Morphs {
     /// 飞着的。
     aloft: Vec<Aloft>,
     /// 上一次排版有飞着的：它们画过的地方还没盖掉。
-    was_aloft: bool,
+    pub(super) was_aloft: bool,
     restyling: Restyling,
     passing: Option<Passing>,
 }
@@ -70,8 +71,6 @@ pub(crate) struct Takeover {
 impl Morphs {
     /// 又要排一次版。
     pub(super) fn lay_out(&mut self) {
-        std::mem::swap(&mut self.before, &mut self.now);
-        self.now.clear();
         self.flown.clear();
     }
 
@@ -99,12 +98,57 @@ impl Morphs {
         self.aloft.insert(at, flight);
     }
 
-    pub(super) fn draw(&mut self, tag: Key, node: NodeId, area: Rect) {
-        self.now.insert(tag, Drawn { node, area });
+    pub(super) fn lose_some(&mut self) {
+        self.some_gone = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn drawn_areas(&self) -> HashMap<Key, Rect> {
+        let drawn = self.drawn.iter();
+        drawn.map(|(tag, drawn)| (*tag, drawn.area)).collect()
+    }
+
+    /// 从头记一遍：返回刚才有没有飞着的，和记着的都在哪（有拿掉了还没扔的时对不上，不给）。
+    #[cfg(test)]
+    pub(super) fn forget_for_check(&mut self) -> (bool, Option<HashMap<Key, Rect>>) {
+        let drawn = (!self.some_gone).then(|| self.drawn_areas());
+        if drawn.is_some() {
+            self.drawn.clear();
+        }
+        (self.was_aloft, drawn)
     }
 }
 
 impl<S: 'static> Tree<S> {
+    /// 这一次排完了：拿掉的、停住的画在哪不用再记。
+    pub(super) fn forget_gone_morphs(&mut self) {
+        if std::mem::take(&mut self.morphs.some_gone) {
+            let mut drawn = std::mem::take(&mut self.morphs.drawn);
+            drawn.retain(|_, drawn| self.contains(drawn.node) && !self.node(drawn.node).frozen);
+            self.morphs.drawn = drawn;
+        }
+    }
+
+    /// `id` 里面的画在哪，按标签 `tag` 记下；换了标签、不飞了的，原来那一份拿掉。
+    pub(super) fn record_morph(&mut self, id: NodeId, tag: Option<Key>) {
+        let node = self.node_mut(id);
+        let before = std::mem::replace(&mut node.drawn_as, tag);
+        if let Some(stale) = before.filter(|before| Some(*before) != tag) {
+            if self
+                .morphs
+                .drawn
+                .get(&stale)
+                .is_some_and(|drawn| drawn.node == id)
+            {
+                self.morphs.drawn.remove(&stale);
+            }
+        }
+        if let Some(tag) = tag {
+            let area = self.bounds(self.node(id).children[0]);
+            self.morphs.drawn.insert(tag, Drawn { node: id, area });
+        }
+    }
+
     /// 里面飞着的画在 `id` 这一块的最上面：换来的内容盖在换走的上面（[`Tree::lay_over`]），或者它自己说是
     /// （[`crate::widget::Widget::is_stage`]）。
     pub(super) fn is_stage(&self, id: NodeId) -> bool {
@@ -140,7 +184,7 @@ impl<S: 'static> Tree<S> {
     /// 大的要从标签是 `home` 的小的那份长大：小的上一次排版画在哪、画的哪张图。它还在飞回去的路上（翻过去又翻回来）的话不飞了，在自己的
     /// 地方淡入：同一个东西只飞一份。
     pub(crate) fn pick_up(&mut self, home: Key, pace: SpringParams) -> Option<Departure> {
-        let &Drawn { node, area } = self.morphs.before.get(&home)?;
+        let &Drawn { node, area } = self.morphs.drawn.get(&home)?;
         let small = self.contains(node).then_some(node);
         let homeward = |node: &NodeId| {
             let small = self.widget(*node).morph(area);
@@ -155,7 +199,7 @@ impl<S: 'static> Tree<S> {
 
     /// 标签是 `tag` 的上一次排版画在哪：它从那里飞过来。
     pub(crate) fn morphed_from(&mut self, tag: Key) -> Option<Departure> {
-        let &Drawn { node, area } = self.morphs.before.get(&tag)?;
+        let &Drawn { node, area } = self.morphs.drawn.get(&tag)?;
         self.morphs.flown.insert(tag);
         let still_there = self.contains(node).then_some(node);
         Some(Departure {
@@ -179,7 +223,7 @@ impl<S: 'static> Tree<S> {
     /// 大的那份在换走的 `leaving` 里：标签是 `home` 的小的那份从大的那里飞回自己的地方，大的不再画。小的上一次没画着（滚出去
     /// 了）的不飞。
     pub(crate) fn send_home(&mut self, home: Key, leaving: NodeId, pace: SpringParams) {
-        let Some(&Drawn { node, area }) = self.morphs.before.get(&home) else {
+        let Some(&Drawn { node, area }) = self.morphs.drawn.get(&home) else {
             return;
         };
         let Some((Morphing { tag, .. }, area_of_large)) = self.morph_inside(leaving) else {

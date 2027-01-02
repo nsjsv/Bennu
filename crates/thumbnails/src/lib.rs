@@ -11,12 +11,14 @@ use thiserror::Error;
 use tool_confinement::ToolAccess;
 
 mod cache_format;
+mod photos_inside;
 mod purge;
 
 pub use cache_format::{file_uri, LARGEST_THUMBNAIL_EDGE};
 use cache_format::{
     thumbnail_file_path, valid_thumbnail_dimensions, write_thumbnail, ThumbnailBucket,
 };
+pub use photos_inside::photos_inside;
 pub use purge::keep_thumbnail_cache_trimmed;
 
 const VIDEO_THUMBNAIL_SEEK_TIME: &str = "00:00:01";
@@ -57,7 +59,7 @@ impl From<&file_core::EntryMetadata> for ThumbnailSourceMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThumbnailRequest {
     pub source: PathBuf,
-    /// 这张图是哪个文件夹的封面；普通文件的缩略图画在它自己身上，没有。
+    /// 这张图画在哪个文件夹上（它的封面、从它里面露出来的照片）；普通文件的缩略图画在它自己身上，没有。
     pub cover_of: Option<PathBuf>,
     /// 界面看到的源文件状态，只用来认进程内的条目（变了就换新键重新取）；
     /// 磁盘缓存的命中和写入以生成时当场读到的为准。

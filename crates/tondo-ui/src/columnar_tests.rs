@@ -104,6 +104,28 @@ fn another_height_fills_the_columns_anew() {
     assert_eq!(cells[6], Rect::new(WIDE, 0, WIDE, TALL));
 }
 
+/// 一屏几百项，按一下方向键、选中的底滑过去的每一帧都只重新摆变了的。
+#[test]
+fn moving_the_cursor_places_only_what_changed() {
+    let mut harness = files(5_000, 2000, 40 * TALL + BAR);
+    press(&mut harness, Key::Down);
+    let everything = harness.tree().collect(|_| true).len();
+    assert!(everything > 1_500, "一屏放得下七百多项");
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Down,
+        text: None,
+        modifiers: Default::default(),
+    }));
+    let mut frames = 0;
+    while harness.wants_frame() {
+        harness.frame();
+        frames += 1;
+        let walked = harness.tree().walked;
+        assert!(walked < 40, "第 {frames} 帧重新摆了 {walked} 个，一共 {everything} 个");
+    }
+    assert!(frames > 2, "选中的底是滑过去的");
+}
+
 #[test]
 fn only_the_columns_in_sight_are_built() {
     let mut harness = files(100_000, 350, HEIGHT);

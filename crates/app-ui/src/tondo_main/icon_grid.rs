@@ -7,16 +7,17 @@ use std::rc::Rc;
 
 use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
-use file_core::DirectoryEntry;
+use file_core::{DirectoryEntry, FileKind};
 use tondo_ui::{
     column, container, fill, grid, paragraph, Align, Element, Length, List, TextBlock, TextSize,
     Tone,
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
-use super::entry_line::marked_icon;
-use super::files::{placeholder_icon, renamable, status_line, tag_dots};
+use super::entry_line::with_marks;
+use super::files::{entry_icon, placeholder_icon, renamable, status_line, tag_dots};
 use super::{entry_marks, MainShell};
+use crate::app::folder_photos::folder_photo_edge;
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
 use crate::transfer_placeholder_view::ListTransferRow;
@@ -100,7 +101,22 @@ fn grid_cell(
     let name = renamable(shell, entry, Align::Center, label(entry.name(), tone));
     let name = part(EntryPart::Name, name);
     let thumbnail = shell.entry_thumbnail(entry, thumbnail_edge);
-    let icon = marked_icon(shell, pane, entry, thumbnail.clone(), icon_side);
+    let icon = entry_icon(shell, entry, thumbnail.clone(), icon_side);
+    let icon = match entry.followed_kind() {
+        FileKind::Directory => {
+            let photos = match &thumbnail {
+                Some(_) => Vec::new(),
+                None => shell.folder_photos(entry.path(), folder_photo_edge(edge as u32)),
+            };
+            let (icons, dark) = (
+                shell.browser.user_config().file_icon_style,
+                shell.browser.is_dark(),
+            );
+            (shell.pictures).folder_with_photos(entry, icon, photos, icons, dark, icon_side)
+        }
+        _ => icon,
+    };
+    let icon = with_marks(shell, pane, entry, icon, icon_side);
     // 名字居中、折好几行，旁边没地方放标记：都叠在图标的角上，标签圆点右上，git 字母左上（左下是剪切、复制的角标）。
     let corner = |across, mark| on_upper_corner(mark, across, thumbnail.as_ref(), icon_side);
     let dots =
@@ -136,3 +152,7 @@ fn cell(icon: Element<MainShell>, name: Element<MainShell>, edge: f32) -> Elemen
         .height(fill())
         .into()
 }
+
+#[cfg(test)]
+#[path = "icon_grid_tests.rs"]
+mod tests;

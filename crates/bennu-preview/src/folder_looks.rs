@@ -87,7 +87,8 @@ pub fn motive_color(chosen: Option<Color>, parts: FolderParts) -> Color {
     )
 }
 
-fn lighten(color: Color, amount: f32) -> Color {
+/// `color` 往白里调 `amount` 成。
+pub fn lighten(color: Color, amount: f32) -> Color {
     Color {
         r: color.r + (1.0 - color.r) * amount,
         g: color.g + (1.0 - color.g) * amount,

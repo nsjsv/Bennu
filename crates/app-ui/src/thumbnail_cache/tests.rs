@@ -1,4 +1,5 @@
 use super::*;
+use file_core::DirectoryEntry;
 
 #[test]
 fn cache_only_work_dispatches_with_its_policy_intact() {
@@ -227,8 +228,11 @@ fn every_ready_size_of_the_current_version_is_at_hand() {
         );
     }
 
-    assert_eq!(cache.ready_sizes_for_entry(&photo(1)).count(), 2);
-    assert_eq!(cache.ready_sizes_for_entry(&photo(2)).count(), 0);
+    let sizes = |version| {
+        let request = ThumbnailRequest::for_entry(&photo(version), 48).unwrap();
+        cache.ready_sizes_for_request(&request).count()
+    };
+    assert_eq!((sizes(1), sizes(2)), (2, 0));
 }
 
 #[test]

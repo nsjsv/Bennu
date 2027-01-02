@@ -416,6 +416,9 @@ pub enum Slot<S: 'static> {
 pub trait AsAny: Any {
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     fn as_any(&self) -> &dyn Any;
+    /// 是哪种控件：测试核对出错时说得出是谁。
+    #[cfg(test)]
+    fn kind(&self) -> &'static str;
 }
 
 impl<T: Any> AsAny for T {
@@ -425,6 +428,11 @@ impl<T: Any> AsAny for T {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    #[cfg(test)]
+    fn kind(&self) -> &'static str {
+        std::any::type_name::<T>()
     }
 }
 

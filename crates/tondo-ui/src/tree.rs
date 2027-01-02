@@ -79,6 +79,10 @@ struct Node<S: 'static> {
     /// 它和子孙（不含浮层）画得到的整块：子控件的影子、光晕会画到父控件外面，重画一块区域时
     /// 按它决定要不要往下找，不能按父控件自己的范围。
     extent: Rect,
+    /// 上一遍站在哪算好的范围，之后它和里面的都没变；没有的下一遍要重新算（[`Tree::unsettle`]）。
+    settled: Option<Standing>,
+    /// 它是哪个飞的东西在 [`flights::Morphs`] 里的那一份。
+    drawn_as: Option<Key>,
     /// 已经记在要重画的里面了，不重复记。
     dirty: bool,
     /// 它和子孙整块画多浓（淡入淡出）：1 照常，0 不画。
@@ -163,6 +167,9 @@ pub struct Tree<S: 'static> {
     /// 退场的、拿掉的控件要告诉应用的（[`crate::widget::Leaving::tell`]），排完版再说。
     farewells: Vec<Farewell<S>>,
     morphs: flights::Morphs,
+    /// 上一遍定范围走到了几个节点。
+    #[cfg(test)]
+    pub(crate) walked: usize,
 }
 
 impl<S: 'static> Default for Tree<S> {
@@ -193,6 +200,8 @@ impl<S: 'static> Default for Tree<S> {
             closing: Vec::new(),
             farewells: Vec::new(),
             morphs: flights::Morphs::default(),
+            #[cfg(test)]
+            walked: 0,
         }
     }
 }
@@ -325,6 +334,7 @@ impl<S: 'static> Tree<S> {
     }
 
     fn mark_dirty(&mut self, id: NodeId) {
+        self.unsettle(id);
         let node = self.node_mut(id);
         if !node.dirty {
             node.dirty = true;
@@ -334,6 +344,7 @@ impl<S: 'static> Tree<S> {
 
     /// 要重排：一路往上标，碰到已经标过的就停（它的祖先一定也标过）。
     fn mark_layout(&mut self, id: NodeId) {
+        self.unsettle(id);
         let mut current = Some(id);
         while let Some(id) = current {
             let node = self.node_mut(id);
@@ -460,6 +471,7 @@ impl<S: 'static> Tree<S> {
                 }
             }
         }
+        self.unsettle(id);
         let mut widget = self.take_widget(id);
         let size = {
             let mut cx = LayoutCx {
@@ -523,7 +535,10 @@ impl<S: 'static> Tree<S> {
     }
 
     pub fn place(&mut self, id: NodeId, x: f32, y: f32) {
-        self.node_mut(id).origin = (x, y);
+        if self.node(id).origin != (x, y) {
+            self.node_mut(id).origin = (x, y);
+            self.unsettle(id);
+        }
     }
 
     #[cfg(test)]
@@ -568,7 +583,9 @@ impl<S: 'static> Tree<S> {
             let node = self.node_mut(next);
             node.frozen = true;
             node.children = rest;
+            self.unsettle(next);
         }
+        self.morphs.lose_some();
     }
 
     /// 退场的、拿掉的控件要告诉应用的，取走。
@@ -580,6 +597,7 @@ impl<S: 'static> Tree<S> {
     pub(crate) fn leave_in_place(&mut self, id: NodeId) {
         let bounds = self.bounds(id);
         self.node_mut(id).left_at = Some((bounds.x as f32, bounds.y as f32));
+        self.unsettle(id);
     }
 
     /// 换来的 `id` 画在正在淡掉的旧内容上面，里面的滚动区不清底（[`crate::widget::PaintCx::lay_ground`]），旧的从空处
@@ -587,6 +605,7 @@ impl<S: 'static> Tree<S> {
     pub(crate) fn lay_over(&mut self, id: NodeId, over: bool) {
         self.lift(id, over);
         self.node_mut(id).laid_over = over;
+        self.unsettle(id);
     }
 
     /// 滚动区 `id` 能自己清底的范围：只有这里能从它画起、整块挪像素。底下还露着别的（[`Node::laid_over`]）时没有；在圆角的
@@ -634,7 +653,10 @@ impl<S: 'static> Tree<S> {
 
     /// 旁边没有浮着的面板（侧栏贴着边）时，里面横着滚过去的内容（[`Widget::clip_area`]）到它的边为止。
     pub(crate) fn confine(&mut self, id: NodeId, confined: bool) {
-        self.node_mut(id).confined = confined;
+        if self.node(id).confined != confined {
+            self.node_mut(id).confined = confined;
+            self.unsettle(id);
+        }
     }
 
     fn mark_all_dirty(&mut self, id: NodeId) {
@@ -787,8 +809,12 @@ mod popups;
 #[path = "tree_reconcile.rs"]
 mod reconcile;
 
+#[path = "tree_settled.rs"]
+mod settled;
+
 #[path = "tree_unfold.rs"]
 mod unfold;
 
 use bounds::Blit;
 pub(crate) use flights::{Passing, Restyling, Takeover};
+use settled::Standing;

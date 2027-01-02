@@ -3,6 +3,7 @@
 //! 2. 按区域画出来的画面，和此刻整窗从头画的一模一样。
 //!
 //! 3. 给读屏软件的树，它那边的库收得下。
+//! 4. 定范围时跳过的整块，重走一遍什么都不变。
 //!
 //! 弹出面还要排成一串（见 [`check_stacking`]）。几个窗口时像平台那样照 [`Application::windows`]
 //! 建、收各窗口的画布，每帧每个窗口都画、都核对；输入交给 [`Harness::target`] 那个窗口。
@@ -274,6 +275,7 @@ impl<A: App> Harness<A> {
                 &reference,
             );
         }
+        self.runtime.check_settled(window);
         damage
     }
 

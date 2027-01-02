@@ -5,17 +5,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bennu_preview::entry_icons::{file_entry_icon, link_badge, EntryIcon};
 use bennu_preview::folder_looks::{
-    emblem_symbol, folder_motive, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
+    emblem_symbol, folder_motive, lighten, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
 };
 use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
 use bennu_theme::entry_badges::{entry_badge_size, EntryBadge};
-use bennu_theme::file_icons::{FileIcon, FileIconStyle, FolderMotive};
+use bennu_theme::file_icons::{FileIcon, FileIconStyle, FolderMotive, FolderParts};
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChosenIcon, DirectoryEntry, FolderStyle, TagColor};
 use tondo::{Color, Image};
 use tondo_ui::{
-    column, container, icon, image, layers, row, space, swap, text, unfold, Align, Corner, Edges,
-    Element, Icon, TextSize, Tone,
+    column, container, icon, image, layers, pocket, row, space, swap, text, unfold, Align, Corner,
+    Edges, Element, Icon, Photo, TextSize, Tone,
 };
 
 use crate::pictures::{parse_file_icon, Pictures};
@@ -30,6 +30,11 @@ pub const MARK_GAP: f32 = 6.0;
 const BADGE_ICON_RATIO: f32 = 0.66;
 /// 圆点：一个白的圆，画的时候整个染成标签色。
 const DOT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#fff"/></svg>"##;
+
+/// 文件夹前面那一片，和文件夹图标同样 16×16、底边和左右对齐：照片从它上沿露出来。
+const FOLDER_FRONT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 8.7a.8.8 0 0 1 .8-.8h12.4a.8.8 0 0 1 .8.8V12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z"/></svg>"##;
+/// 它比文件夹浅几成：看得出在前面。
+const FRONT_LIGHTEN: f32 = 0.16;
 
 /// 条目画的是哪一种：换了种就慢慢换过去。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -198,21 +203,31 @@ impl Pictures {
         let shape = icon(Icon::Svg(shape))
             .size(size)
             .color(chosen.unwrap_or(parts.color));
-        let Some(motive) = folder_motive(style.emblem, parts) else {
-            return shape.into();
-        };
-        let Some(svg) = self.motive_svg(motive) else {
-            return shape.into();
-        };
-        let motive: Element<A> = match motive.color() {
+        let motive = folder_motive(style.emblem, parts)
+            .and_then(|motive| self.drawn_motive(motive, chosen, parts, size));
+        match motive {
+            Some(motive) => layers(vec![shape.into(), motive]).into(),
+            None => shape.into(),
+        }
+    }
+
+    /// 文件夹上的小图案，`chosen` 是文件夹设的颜色。
+    fn drawn_motive<A: 'static>(
+        &self,
+        motive: FolderMotive,
+        chosen: Option<Color>,
+        parts: FolderParts,
+        size: f32,
+    ) -> Option<Element<A>> {
+        let svg = self.motive_svg(motive)?;
+        Some(match motive.color() {
             // 标志（python、gitlab……）原样画。
             None => tondo_ui::svg(svg).width(size).height(size).into(),
             Some(_) => icon(Icon::Svg(svg))
                 .size(size)
                 .color(motive_color(chosen, parts))
                 .into(),
-        };
-        layers(vec![shape.into(), motive]).into()
+        })
     }
 
     /// 单色（线条）文件夹：设了颜色的染成它，小图标缩小了放在文件夹身子上。
@@ -262,6 +277,38 @@ impl Pictures {
             }
         };
         self.with_link_badge(crossfading(picture), entry, side)
+    }
+
+    /// 大图里的文件夹 `folder`，照常画的是 `whole`：里面的照片 `photos` 从口里探出头来。线条的、系统的、自己选的图标
+    /// 没有口，就是 `whole`。
+    pub fn folder_with_photos<A: 'static>(
+        &self,
+        folder: &DirectoryEntry,
+        whole: Element<A>,
+        photos: Vec<Photo>,
+        icons: FileIconStyle,
+        dark: bool,
+        side: f32,
+    ) -> Element<A> {
+        let style = folder.folder_style();
+        let parts = match file_entry_icon(icons, folder) {
+            EntryIcon::Colored(icon) => icon.folder_parts(),
+            EntryIcon::Monochrome(_) | EntryIcon::System { .. } => None,
+        };
+        let parts = parts.filter(|_| style.is_none_or(|style| style.icon.is_none()));
+        let (Some(parts), Some(front)) = (parts, self.folder_front()) else {
+            return pocket(whole, || space(0, 0).into(), Vec::new());
+        };
+        let chosen = style.and_then(|style| style.color);
+        let chosen = chosen.map(|color| tag_color(color, dark));
+        let color = lighten(chosen.unwrap_or(parts.color), FRONT_LIGHTEN);
+        let motive = folder_motive(style.and_then(|style| style.emblem), parts);
+        let motive = motive.and_then(|motive| self.drawn_motive(motive, chosen, parts, side));
+        let front = move || {
+            let front = icon(Icon::Svg(front)).size(side).color(color).into();
+            layers(std::iter::once(front).chain(motive).collect()).into()
+        };
+        pocket(whole, front, photos)
     }
 
     /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清）。
@@ -345,6 +392,12 @@ impl Pictures {
             .borrow_mut()
             .entry(motive)
             .or_insert_with(|| parse_bundled(motive.svg_bytes(), "folder motive"))
+            .clone()
+    }
+
+    fn folder_front(&self) -> Option<tondo::Svg> {
+        self.folder_front
+            .get_or_init(|| parse_bundled(FOLDER_FRONT_SVG.as_bytes(), "folder front"))
             .clone()
     }
 

@@ -3,7 +3,7 @@
 
 use tondo::{Damage, PaintTarget, Rect};
 
-use super::{NodeId, PopupPlacement, Surface, Tree};
+use super::{NodeId, PopupPlacement, Standing, Surface, Tree};
 use crate::units::{Align, Constraints, Extent};
 use crate::widget::{Anchor, Layer, Overflow, Shared};
 
@@ -141,20 +141,30 @@ impl<S: 'static> Tree<S> {
         while self.unfold(shared) {
             self.layout_node(root, constraints, shared, app);
         }
+        self.forget_gone_morphs();
+        self.place_everything(root, shared.scale);
+        self.resume_in_sight();
+    }
+
+    /// 算出每个节点在它那个面上的范围。
+    pub(super) fn place_everything(&mut self, root: NodeId, scale: f32) {
+        #[cfg(test)]
+        {
+            self.walked = 0;
+        }
         self.floating.clear();
         let previous = std::mem::take(&mut self.popups);
         self.readers.clear();
         self.scrolls.clear();
         self.slid_out.clear();
         self.morphs.land();
-        self.update_bounds(
-            root,
-            (0.0, 0.0),
-            self.window,
-            0,
-            shared.scale,
-            Surface::Window,
-        );
+        let in_window = |origin, clip| Standing {
+            origin,
+            clip,
+            scale,
+            surface: Surface::Window,
+        };
+        self.update_bounds(root, in_window((0.0, 0.0), self.window), 0);
         // 浮层最后摆：它们挂着的控件已经摆好了，又画在所有东西上面（挪像素的规矩按画的顺序）。
         // 子菜单在摆它的菜单时才加进来，所以总在它的菜单后面。
         let mut next = 0;
@@ -167,32 +177,22 @@ impl<S: 'static> Tree<S> {
                     let origin = (placement.body.x as f32, placement.body.y as f32);
                     let (width, height) =
                         (placement.size.width as i32, placement.size.height as i32);
-                    let surface = Surface::Popup(float);
                     self.popups.push(placement);
-                    self.update_bounds(
-                        float,
+                    let on_popup = Standing {
                         origin,
-                        Rect::new(0, 0, width, height),
-                        0,
-                        placement.scale,
-                        surface,
-                    );
+                        clip: Rect::new(0, 0, width, height),
+                        scale: placement.scale,
+                        surface: Surface::Popup(float),
+                    };
+                    self.update_bounds(float, on_popup, 0);
                 }
                 _ => {
-                    let origin = self.float_origin(float, shared.scale);
-                    self.update_bounds(
-                        float,
-                        origin,
-                        self.window,
-                        0,
-                        shared.scale,
-                        Surface::Window,
-                    );
+                    let origin = self.float_origin(float, scale);
+                    self.update_bounds(float, in_window(origin, self.window), 0);
                 }
             }
         }
         self.keep_closing_popups(previous);
-        self.resume_in_sight();
     }
 
     /// 弹出面：锚点在挂着它的控件所在的面上（按那个面的缩放）；面四周留出影子的一圈，整块按
@@ -308,15 +308,20 @@ impl<S: 'static> Tree<S> {
 
     /// 定下节点在窗口里的范围和可见范围。`shift` 是它所在的那块像素这一帧挪了多少（0 是没挪）：
     /// 跟着挪了的节点不用重画，没跟着挪的（滚动条、换了位置的）像素被挪走了，要重画。
-    fn update_bounds(
-        &mut self,
-        id: NodeId,
-        origin: (f32, f32),
-        clip: Rect,
-        shift: i32,
-        scale: f32,
-        surface: Surface,
-    ) {
+    fn update_bounds(&mut self, id: NodeId, standing: Standing, shift: i32) {
+        if shift == 0 && self.still_stands(id, standing) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.walked += 1;
+        }
+        let Standing {
+            origin,
+            clip,
+            scale,
+            surface,
+        } = standing;
         let node = self.node(id);
         let origin = node.left_at.unwrap_or(origin);
         let bounds = snap(origin, node.size);
@@ -358,6 +363,8 @@ impl<S: 'static> Tree<S> {
         if self.is_stage(id) {
             self.morphs.stage = Some((id, clip));
         }
+        // 每一遍都要重新记的：飞着的、浮着的、读底下像素的、滚动区、滑到外面的，还有挂着浮层的。
+        let mut recorded = aloft || self.widget(id).floats();
         if self.widget(id).floats() {
             let backdrop = self.widget(id).backdrop(bounds, scale);
             let (pane, _) = backdrop.expect("浮着的面板是玻璃");
@@ -379,10 +386,12 @@ impl<S: 'static> Tree<S> {
         let opaque = self.widget(id).floats() && !self.node(id).laid_over;
         if !opaque && self.widget(id).backdrop(bounds, scale).is_some() {
             self.readers.push(id);
+            recorded = true;
         }
         let overflow = self.widget(id).overflow();
         if overflow == Overflow::Scroll {
             self.scrolls.push(id);
+            recorded = true;
         }
         let inner_clip = match overflow {
             Overflow::Visible => clip,
@@ -391,6 +400,7 @@ impl<S: 'static> Tree<S> {
                 let area = clip.intersect(self.widget(id).clip_area(bounds));
                 if !bounds.contains_rect(area) {
                     self.slid_out.push((id, area));
+                    recorded = true;
                 }
                 area
             }
@@ -438,6 +448,7 @@ impl<S: 'static> Tree<S> {
             }
             if self.layer(child).is_some() {
                 self.floating.push(child);
+                recorded = true;
                 continue;
             }
             let offset = self.node(child).origin;
@@ -447,23 +458,23 @@ impl<S: 'static> Tree<S> {
                 true => (inner_clip, shift),
                 false => (scrolling_clip, inner_shift),
             };
-            self.update_bounds(
-                child,
-                (origin.0 + offset.0, origin.1 + offset.1),
+            let inside = Standing {
+                origin: (origin.0 + offset.0, origin.1 + offset.1),
                 clip,
-                shift,
                 scale,
                 surface,
-            );
+            };
+            self.update_bounds(child, inside, shift);
             extent = extent.union(self.node(child).extent);
         }
         self.node_mut(id).extent = extent;
         self.morphs.stage = stage_around;
         // 换走的那一份停在原处，飞的是新的那一份。
         let morph = morph.filter(|_| !self.node(id).frozen);
-        if let (Some(morph), Some(content)) = (morph, self.node(id).children.first()) {
-            let area = self.node(*content).bounds;
-            self.morphs.draw(morph.tag, id, area);
+        self.record_morph(id, morph.map(|morph| morph.tag));
+        match recorded {
+            true => self.node_mut(id).settled = None,
+            false => self.settle(id, standing),
         }
     }
 

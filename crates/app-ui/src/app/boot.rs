@@ -135,6 +135,7 @@ impl FileBrowser {
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
             entry_attribute_reads: Default::default(),
+            folder_photos: Default::default(),
             folder_styles: Default::default(),
             git_status: Default::default(),
             entry_metadata_revision: 0,

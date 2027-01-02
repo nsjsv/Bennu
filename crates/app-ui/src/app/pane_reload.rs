@@ -130,7 +130,7 @@ impl FileBrowser {
                 tab.close_expanded_directories();
                 pane.cancel_directory_load();
                 self.retract_global_error(GlobalErrorSource::DirectoryLoad);
-                self.prune_list_directory_summaries_to_live_roots();
+                self.prune_folder_contents_to_live_roots();
                 return self.request_trash_snapshot_refresh();
             }
             LocationKey::Directory(directory) => directory,

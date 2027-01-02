@@ -67,6 +67,8 @@ impl<S: 'static> Tree<S> {
             surface: Surface::Window,
             clip: Rect::default(),
             extent: Rect::default(),
+            settled: None,
+            drawn_as: None,
             measured: None,
             needs_layout: true,
             painted: None,
@@ -154,6 +156,9 @@ impl<S: 'static> Tree<S> {
         let node = self.nodes[id.index as usize]
             .take()
             .expect("编号指向活着的节点");
+        if node.drawn_as.is_some() {
+            self.morphs.lose_some();
+        }
         self.generations[id.index as usize] += 1;
         if let Some(painted) = node.painted {
             self.vacated.push(Vacated {

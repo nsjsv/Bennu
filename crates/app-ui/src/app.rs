@@ -37,6 +37,7 @@ mod file_operation_rows;
 mod file_operations;
 pub(crate) mod finished_operation;
 mod folder_display;
+pub(crate) mod folder_photos;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
@@ -215,6 +216,8 @@ pub(crate) struct FileBrowser {
     directory_metadata_in_flight: directory_metadata_in_flight::DirectoryMetadataInFlight,
     /// 要给哪些显示着的条目读标签、哪些在读。
     entry_attribute_reads: entry_attributes::EntryAttributeReads,
+    /// 大图里的文件夹露出来的照片。
+    pub(crate) folder_photos: folder_photos::FolderPhotos,
     /// 侧栏收藏、路径栏上的文件夹样式（它们不是目录条目）。
     pub(crate) folder_styles: folder_styles::FolderStyles,
     /// 显示着的目录在 git 仓库里时各条目的状态。

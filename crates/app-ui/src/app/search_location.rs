@@ -164,7 +164,7 @@ impl FileBrowser {
         self.clear_selection_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
-        self.prune_list_directory_summaries_to_live_roots();
+        self.prune_folder_contents_to_live_roots();
         self.request_browser_session_save()
     }
 

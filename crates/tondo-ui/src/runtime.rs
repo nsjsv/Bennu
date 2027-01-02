@@ -241,6 +241,12 @@ impl<A: App> Runtime<A> {
             .paint_everything(&mut canvas.painter(bounds), &mut common.shared);
     }
 
+    /// 窗口 `window` 里定范围时跳过的都对不对（测试每一帧核对）。
+    #[cfg(test)]
+    pub(crate) fn check_settled(&mut self, window: WindowId) {
+        self.enter(window).1.tree.check_settled();
+    }
+
     fn pane(&self, window: WindowId) -> &Pane<A> {
         self.panes
             .iter()

@@ -141,11 +141,13 @@ impl<S: 'static> Widget<S> for Morph<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Morph<S> = newer(newer_widget);
+        // 画在哪按标签记：换了标签要重新记一遍。
+        let change = Change::layout_if(&self.tag, &incoming.tag);
         self.tag = incoming.tag;
         self.origin = incoming.origin;
         self.content = incoming.content;
         self.sizing = incoming.sizing;
-        Change::NONE
+        change
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {

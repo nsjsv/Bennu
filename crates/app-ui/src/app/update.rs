@@ -81,6 +81,7 @@ impl FileBrowser {
         // 在出口比一次，变了才让引擎重排文档、重新看放大后要多少像素（超大图要补读露出来的块）。
         let preview_surface_command = self.fit_preview_to_surface();
         let entry_tags_command = self.start_entry_attribute_reads();
+        let folder_photos_command = self.start_folder_photo_reads();
         let folder_styles_command = self.start_folder_style_reads();
         let git_status_command = self.sync_git_status();
         // 状态栏统计对不上了（换了列表、补到了文件信息）就交给后台重数，界面线程不整份看一遍。
@@ -98,6 +99,7 @@ impl FileBrowser {
             gallery_pictures_command,
             gallery_neighbours_command,
             entry_tags_command,
+            folder_photos_command,
             folder_styles_command,
             git_status_command,
             directory_totals_command,
@@ -317,6 +319,7 @@ impl FileBrowser {
             Message::ThumbnailLoaded(outcome) => self.accept_thumbnail(outcome),
             // 读到了封面的文件夹要排上缩略图（排的时候按条目算请求，这时才算得出封面的）。
             Message::EntryAttributesFound => self.schedule_thumbnail_refresh(),
+            Message::FolderPhotosSeen(seen) => self.accept_folder_photos(seen),
             Message::FolderStylesRead(read) => {
                 self.folder_styles.accept(read);
                 Task::none()

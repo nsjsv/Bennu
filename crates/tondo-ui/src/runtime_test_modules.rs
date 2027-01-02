@@ -128,6 +128,8 @@ mod past_end_tests;
 mod pile_tests;
 #[path = "pull_grid_tests.rs"]
 mod pull_grid_tests;
+#[path = "pocket_tests.rs"]
+mod pocket_tests;
 #[path = "pointer_tests.rs"]
 mod pointer_tests;
 #[path = "records_costs_tests.rs"]

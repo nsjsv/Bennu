@@ -108,6 +108,14 @@ impl ScaledPictures {
         }
     }
 
+    /// `photo` 缩到正好铺满 `room`，多出来的两边由画的人裁掉。
+    pub(crate) fn covering(&mut self, photo: &Image, room: Rect) -> Image {
+        let natural = Extent::new(photo.width() as f32, photo.height() as f32);
+        let room = Extent::new(room.width as f32, room.height as f32);
+        let at = Fit::Cover.place(natural, room);
+        self.image(photo, at.width as u32, at.height as u32)
+    }
+
     fn image(&mut self, source: &Image, width: u32, height: u32) -> Image {
         let key = (source.identity(), width, height);
         if let Some(shown) = self.images.get(&key).and_then(|entry| entry.of(source)) {

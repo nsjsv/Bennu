@@ -71,6 +71,7 @@ mod widgets {
     mod panel;
     pub mod picture;
     pub mod pile;
+    pub mod pocket;
     pub mod pointer;
     pub mod popover;
     pub(crate) mod press;
@@ -192,6 +193,7 @@ pub use widgets::overflow_row::{choice_row, drop_row, overflow_row, OverflowRow,
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 pub use widgets::pile::{pile, Pile};
+pub use widgets::pocket::{pocket, Photo, MOST_PHOTOS};
 
 pub use tondo::{Image, Resample, Svg, VideoFrame};
 pub use widgets::faded::{faded, Faded};

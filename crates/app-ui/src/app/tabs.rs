@@ -80,7 +80,7 @@ impl FileBrowser {
         };
         self.pane_mut().tabs.remove(closing);
         // 关掉的那个展开着的文件夹，数过的大小不再留着。
-        self.prune_list_directory_summaries_to_live_roots();
+        self.prune_folder_contents_to_live_roots();
         Task::batch([switched, self.request_browser_session_save()])
     }
 

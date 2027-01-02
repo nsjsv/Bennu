@@ -184,8 +184,8 @@ fn entry_list(
         let side = (ICON * density).round();
         let shown = match built.get(item) {
             PlacedItem::Entry(index) => {
-                let tab = shell.browser.pane_tab(pane);
-                let selected = tab.selected_paths.contains_entry(&rows, index);
+                let chosen = shell.browser.shown_selected_paths(pane);
+                let selected = chosen.contains_entry(&rows, index);
                 let sides = (side, COLUMN_THUMBNAIL_EDGE);
                 ShownItem::entry(shell, &rows[index], selected, sides)
             }

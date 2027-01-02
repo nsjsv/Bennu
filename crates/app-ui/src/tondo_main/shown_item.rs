@@ -101,8 +101,8 @@ impl ShownItem {
     ) -> Self {
         match row {
             ListTransferRow::Entry { visible } => {
-                let tab = shell.browser.pane_tab(pane);
-                let selected = tab.selected_paths.contains(visible.entry.path());
+                let chosen = shell.browser.shown_selected_paths(pane);
+                let selected = chosen.contains(visible.entry.path());
                 let sides = (icon_side, thumbnail_edge);
                 Self::entry(shell, visible.entry, selected, sides)
             }

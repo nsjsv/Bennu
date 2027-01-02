@@ -680,7 +680,7 @@ fn entry_cell(
         return entry_part(pane, entry.path(), EntryPart::Column(kind as usize), strip);
     }
     let browser = &shell.browser;
-    let faint = match browser.pane_tab(pane).selected_paths.contains(entry.path()) {
+    let faint = match browser.shown_selected_paths(pane).contains(entry.path()) {
         true => Tone::OnAccentSoft,
         false => Tone::Muted,
     };

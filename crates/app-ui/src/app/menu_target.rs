@@ -108,6 +108,11 @@ impl FileBrowser {
         }
     }
 
+    /// 画成选中的那几个：框和名字的颜色都照它，菜单开着时不会一个说选中、一个说没选中。
+    pub(crate) fn shown_selected_paths(&self, pane_id: BrowserPaneId) -> &SelectedPaths {
+        self.shown_choice(pane_id).paths
+    }
+
     pub(super) fn unselected_menu_target(&self, pane_id: BrowserPaneId) -> Option<&SelectedPaths> {
         self.lent_choice().filter(|menu| menu.pane == pane_id)?;
         Some(&self.pane_tab(pane_id).selected_paths)

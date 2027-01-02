@@ -1,5 +1,5 @@
 //! 放不下时把按钮收进「更多」的一排（工具栏）：占剩下的、能缩的先缩到各自的下限；还不够，能收的从末尾起一个个收进
-//! 最后面的「更多」，点它弹出收了的那些；收完还不够，能裁的从末尾起变窄，最后占剩下的也缩过下限：不压到旁边的东西上。
+//! 最后面的「更多」，点它弹出收了的那些；收完还不够，能裁的从末尾起变窄，再占剩下的、能缩的也缩过下限：不压到旁边的东西上。
 //! 收了哪些只有排版时知道，菜单打开时按那一份列。宽是零的项（没话说的状态、压没了的弹性空白）不占间隔。
 //! 编辑工具栏时换成 [`drop_row`]：一样的排法，不收按钮，拖着的东西经过时报落在第几个后面。
 //! 几个里选一个的（换看法的按钮）选着的那个底下垫着一块，换了就滑过去（[`OverflowRow::chosen`]）。
@@ -32,6 +32,9 @@ pub enum Yields {
     /// 占剩下的宽，几个的话平分，最窄这么宽（逻辑像素）。
     Rest(f32),
 }
+
+/// 能缩的缩到比这还窄（逻辑像素）就不要了：里面连一个图标都露不全。
+const SLIVER: f32 = 46.0;
 
 type Folded = Rc<RefCell<Vec<usize>>>;
 type Over<S> = Rc<dyn Fn(&mut S, usize)>;
@@ -208,7 +211,8 @@ fn arrange(
     }
     let narrows = |yields: &Yields| *yields == Yields::Narrows;
     let rests = |yields: &Yields| matches!(yields, Yields::Rest(_));
-    for gives in [narrows as fn(&Yields) -> bool, rests] {
+    let shrinks = |yields: &Yields| matches!(yields, Yields::Shrinks(_));
+    for gives in [narrows as fn(&Yields) -> bool, rests, shrinks] {
         for index in (0..yields.len()).rev() {
             let over = used(&widths) - room;
             if over <= 0.0 {
@@ -216,6 +220,9 @@ fn arrange(
             }
             if let (true, Some(width)) = (gives(&yields[index]), &mut widths[index]) {
                 *width = (*width - over).max(0.0);
+                if shrinks(&yields[index]) && *width < (SLIVER * scale).round() {
+                    *width = 0.0;
+                }
             }
         }
     }
@@ -223,11 +230,21 @@ fn arrange(
     for (index, natural) in natural.iter().enumerate() {
         let spare = (room - used(&widths)).max(0.0);
         if let (Yields::Shrinks(_), Some(width)) = (yields[index], &mut widths[index]) {
-            *width = natural.min(*width + spare);
+            // 缩没了的不长回来。
+            if *width > 0.0 {
+                *width = natural.min(*width + spare);
+            }
         }
     }
     let sharing = yields.iter().filter(|each| rests(each)).count();
-    let share = ((room - used(&widths)) / sharing as f32).max(0.0);
+    // 打头的占剩下的原来没有宽，分到了一些，它和后面那一项之间就多出一个间隔。
+    let opening = yields.iter().zip(&widths);
+    let mut opening = opening.take_while(|(_, width)| width.is_none_or(|width| width <= 0.0));
+    let opened = match opening.any(|(yields, _)| rests(yields)) {
+        true => gap,
+        false => 0.0,
+    };
+    let share = ((room - used(&widths) - opened) / sharing as f32).max(0.0);
     let mut line = Line { gap, x: 0.0 };
     let items = yields
         .iter()
@@ -244,7 +261,8 @@ fn arrange(
             }
         })
         .collect();
-    let more = widths.contains(&None).then(|| line.put(more));
+    // 连「更多」自己都放不下时它也不出来。
+    let more = (widths.contains(&None) && more <= room).then(|| line.put(more));
     Arranged { items, more }
 }
 
@@ -471,6 +489,33 @@ mod tests {
         let least = arranged(&yields, &natural, 300.0);
         assert_eq!(least.items[..2], [Some((0.0, 122.0)), Some((126.0, 140.0))]);
         assert_eq!(least.more, Some(270.0));
+    }
+
+    /// 占剩下的缩没了还放不下：能缩的也缩过下限，不压到右边的窗口按钮上。
+    #[test]
+    fn what_shrinks_gives_up_its_least_width_before_it_sticks_out() {
+        use Yields::{Folds, Rest, Shrinks};
+        let yields = [Folds, Rest(200.0), Shrinks(140.0), Folds];
+        let natural = [30.0, 0.0, 220.0, 30.0];
+        for room in [173.0, 90.0, SLIVER + GAP + MORE] {
+            let tight = arranged(&yields, &natural, room);
+            assert_eq!(tight.items[2], Some((0.0, room - MORE - GAP)));
+            assert_eq!(tight.more, Some(room - MORE), "「更多」贴着右边");
+        }
+        for room in [SLIVER + GAP + MORE - 1.0, MORE + GAP, MORE] {
+            let none = arranged(&yields, &natural, room);
+            assert_eq!(none.items[2].map(|(_, width)| width), Some(0.0));
+            assert!(none.more.is_some_and(|more| more + MORE <= room));
+        }
+        assert_eq!(arranged(&yields, &natural, MORE - 1.0).more, None);
+    }
+
+    /// 打头的空白把后面的推到最右边，正好贴着边，不顶出去。
+    #[test]
+    fn space_at_the_start_pushes_the_rest_to_the_very_end() {
+        use Yields::{Never, Rest};
+        let pushed = arranged(&[Rest(0.0), Never], &[0.0, 60.0], 200.0);
+        assert_eq!(pushed.items[1], Some((140.0, 60.0)));
     }
 
     /// 线后面的按钮收光了，线也没有；还剩一个就还在。

@@ -18,7 +18,7 @@ use super::{
     task_strip, terminal, MainShell,
 };
 use crate::app::toolbar::HEADER_HEIGHT;
-use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
+use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SHEET_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::model::search::TagsView;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, Message,
@@ -71,7 +71,7 @@ fn body(shell: &MainShell) -> Element<MainShell> {
     beside_rail(style, rail, sheet(shell, stretch(covered, header_width)))
         .header(header, header_width)
         .at(browser.sidebar_width_when_shown)
-        .min(MIN_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH)
+        .min(MIN_SIDEBAR_WIDTH, MIN_SHEET_WIDTH)
         .max(MAX_SIDEBAR_WIDTH)
         .on_resize(|shell: &mut MainShell, width| {
             shell.dispatch(Message::SidebarWidthDragged(width));
@@ -103,7 +103,8 @@ fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
         true => (shelf::shelf(shell), room),
         false => (space(0, 0).into(), 0.0),
     };
-    let least = others + middle_width;
+    // 窗口窄得侧栏也让了的时候，这一条跟着它窄；侧栏滑走、滑回来时书架都不比收着时窄。
+    let least = others + middle_width.min(shelf::wanted_width(shell));
     let controls = window_controls(
         config,
         WindowControlSide::Left,

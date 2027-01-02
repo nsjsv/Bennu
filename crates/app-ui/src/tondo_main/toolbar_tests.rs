@@ -199,3 +199,40 @@ fn with_animations_switched_off_the_sidebar_folds_in_one_frame() {
         assert_eq!(window.runtime.wants_frame(MAIN_WINDOW), animations);
     }
 }
+
+/// 平铺的桌面把窗口挤得再窄，窗口按钮也都在窗口里，搜索框、「»」不压在上面。
+#[test]
+fn the_window_buttons_stay_clear_however_narrow_the_window_is() {
+    use tondo::accesskit::Role;
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    for sidebar in [crate::config::DEFAULT_SIDEBAR_WIDTH, 320.0] {
+        window.change(move |shell| shell.browser.sidebar_width_when_shown = sidebar);
+        for width in [640, 560, 420, 360, 340] {
+            let size = Size { width, height: 400 };
+            window.runtime.configure(MAIN_WINDOW, size, 1.0);
+            window.canvas = Canvas::new(width, 400);
+            window.settle();
+            let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+            let header = tree.nodes.iter().filter_map(|(_, node)| {
+                let bounds = node.bounds()?;
+                // 路径一段段的滚在地址栏里面，不算。
+                let named = ["Settings", "More", "Minimize", "Maximize / Restore", "Close"];
+                let counted = match node.role() {
+                    Role::TextInput | Role::SearchInput => true,
+                    _ => node.label().is_some_and(|label| named.contains(&label)),
+                };
+                let in_header = bounds.y1 <= f64::from(HEADER_HEIGHT) && bounds.x1 > bounds.x0;
+                (counted && in_header)
+                    .then(|| (bounds.x0, bounds.x1, node.label().map(str::to_owned)))
+            });
+            let mut header: Vec<_> = header.collect();
+            header.sort_by(|one, other| one.0.total_cmp(&other.0));
+            for pair in header.windows(2) {
+                assert!(pair[0].1 <= pair[1].0, "{width}：{header:?}");
+            }
+            let last = header.last().expect("窗口按钮在");
+            assert!(last.1 <= f64::from(width), "{width}：{header:?}");
+            assert_eq!(last.2.as_deref(), Some("Close"), "{width}：{header:?}");
+        }
+    }
+}

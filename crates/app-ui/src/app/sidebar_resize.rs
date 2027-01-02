@@ -54,7 +54,7 @@ impl FileBrowser {
 
     pub(crate) fn sidebar_width_for_window(&self, width: f32) -> f32 {
         let room = self.main_window_width - self.sidebar_margins();
-        let max_sidebar_width = (room - config::MIN_COLUMN_WIDTH)
+        let max_sidebar_width = (room - config::MIN_SHEET_WIDTH)
             .max(config::MIN_SIDEBAR_WIDTH)
             .min(config::MAX_SIDEBAR_WIDTH);
         config::normalize_sidebar_width(width).min(max_sidebar_width)

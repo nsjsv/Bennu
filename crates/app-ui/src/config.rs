@@ -84,6 +84,8 @@ pub(crate) const DEFAULT_RIGHT_PREVIEW_PREVIEW_RATIO: f32 = 0.7;
 pub(crate) const MIN_RIGHT_PREVIEW_PREVIEW_RATIO: f32 = 0.25;
 pub(crate) const MAX_RIGHT_PREVIEW_PREVIEW_RATIO: f32 = 1.0;
 pub(crate) const MIN_COLUMN_WIDTH: f32 = 96.0;
+/// 侧栏至少给右边的内容留多宽：顶栏的三个窗口按钮、「»」和只剩图标的搜索框放得下。
+pub(crate) const MIN_SHEET_WIDTH: f32 = 244.0;
 pub(crate) const MAX_COLUMN_WIDTH: f32 = 960.0;
 pub(crate) const MIN_VISIBLE_COLUMN_COUNT: usize = 3;
 pub(crate) const DEFAULT_VISIBLE_COLUMN_COUNT: usize = 3;

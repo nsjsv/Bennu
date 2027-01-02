@@ -181,7 +181,7 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
-    columnar, details, filmstrip, grid, list, tiles, Branch, Column, Fold, List, ListPlace,
+    columnar, details, filmstrip, grid, list, Branch, Column, Fold, List, ListPlace,
     ScrollMotion, Settled, SortOrder, Unfolded,
 };
 pub use widgets::menu::button_row::menu_button_grid;

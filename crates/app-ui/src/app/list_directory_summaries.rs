@@ -250,7 +250,7 @@ impl FileBrowser {
             return Vec::new();
         }
 
-        let shown = self.entries_showing_facts(pane, viewport_override);
+        let shown = self.listed_entries_in_sight(pane, viewport_override);
         shown
             .into_iter()
             .filter(|entry| entry.kind() == FileKind::Directory)

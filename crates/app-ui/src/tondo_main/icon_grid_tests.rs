@@ -72,19 +72,11 @@ fn a_folder_lets_its_photos_look_out() {
     window.key(Key::Function(5));
     wait_for(&mut window, side, 2);
 
-    let config = window.browser().user_config();
-    let (tile, content) = (config.tile_icon().0, config.content_icon().0);
-    for (view_mode, side) in [
-        (BrowserViewMode::Tiles, tile),
-        (BrowserViewMode::Content, content),
-        (BrowserViewMode::Gallery, FILM_ICON),
-    ] {
-        window.run(Message::FolderDisplay(FolderDisplayMessage::ViewChosen(
-            view_mode,
-        )));
-        window.frame();
-        wait_for(&mut window, side, 2);
-    }
+    window.run(Message::FolderDisplay(FolderDisplayMessage::ViewChosen(
+        BrowserViewMode::Gallery,
+    )));
+    window.frame();
+    wait_for(&mut window, FILM_ICON, 2);
     // 画廊里大的那张是它。
     for _ in [&notes, &trip] {
         window.key(Key::Right);

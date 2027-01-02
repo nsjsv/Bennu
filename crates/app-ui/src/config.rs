@@ -151,18 +151,6 @@ impl UserConfig {
     pub(crate) fn icons_icon_side(&self) -> f32 {
         (self.icons_icon_edge() as f32 * 0.6).round()
     }
-
-    /// 平铺里图标多大（逻辑像素，默认 48）、读多大的缩略图（高分屏上也够清楚）。
-    pub(crate) fn tile_icon(&self) -> (f32, u32) {
-        let edge = self.tiles_view_density.icon_grid_size();
-        (edge as f32 / 2.0, edge)
-    }
-
-    /// 内容里图标多大（默认 36）、读多大的缩略图。
-    pub(crate) fn content_icon(&self) -> (f32, u32) {
-        let edge = self.content_view_density.icon_grid_size();
-        ((edge * 3 / 8) as f32, edge * 3 / 4)
-    }
 }
 
 // 纯搬移：UiLanguage 枚举本体已下沉 bennu-localization（翻译表按它
@@ -244,8 +232,6 @@ pub(crate) fn browser_view_mode_from_config_value(value: &str) -> Option<Browser
         "icons" => Some(BrowserViewMode::Icons),
         "gallery" => Some(BrowserViewMode::Gallery),
         "compact" => Some(BrowserViewMode::Compact),
-        "tiles" => Some(BrowserViewMode::Tiles),
-        "content" => Some(BrowserViewMode::Content),
         _ => None,
     }
 }
@@ -257,8 +243,6 @@ pub(crate) fn browser_view_mode_config_value(view_mode: BrowserViewMode) -> &'st
         BrowserViewMode::Icons => "icons",
         BrowserViewMode::Gallery => "gallery",
         BrowserViewMode::Compact => "compact",
-        BrowserViewMode::Tiles => "tiles",
-        BrowserViewMode::Content => "content",
     }
 }
 
@@ -398,8 +382,6 @@ pub(crate) struct UserConfig {
     pub(crate) list_view_density: ViewDensityLevel,
     pub(crate) icons_view_density: ViewDensityLevel,
     pub(crate) compact_view_density: ViewDensityLevel,
-    pub(crate) tiles_view_density: ViewDensityLevel,
-    pub(crate) content_view_density: ViewDensityLevel,
     pub(crate) list_view_preferences: crate::model::ListViewPreferences,
     pub(crate) list_directory_size_display_mode: ListDirectorySizeDisplayMode,
     /// 文件分组维度，全局一份（列表/大图共用，多栏不读）；默认无分组。
@@ -558,8 +540,6 @@ pub(crate) fn default_user_config() -> UserConfig {
         list_view_density: ViewDensityLevel::DEFAULT,
         icons_view_density: ViewDensityLevel::DEFAULT,
         compact_view_density: ViewDensityLevel::DEFAULT,
-        tiles_view_density: ViewDensityLevel::DEFAULT,
-        content_view_density: ViewDensityLevel::DEFAULT,
         list_view_preferences: crate::model::ListViewPreferences::default(),
         list_directory_size_display_mode: ListDirectorySizeDisplayMode::ItemCount,
         file_grouping: FileGroupingMode::None,
@@ -643,8 +623,6 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         list_view_density: ViewDensityLevel::DEFAULT,
         icons_view_density: ViewDensityLevel::DEFAULT,
         compact_view_density: ViewDensityLevel::DEFAULT,
-        tiles_view_density: ViewDensityLevel::DEFAULT,
-        content_view_density: ViewDensityLevel::DEFAULT,
         list_view_preferences: crate::model::ListViewPreferences::default(),
         list_directory_size_display_mode: ListDirectorySizeDisplayMode::ItemCount,
         file_grouping: FileGroupingMode::None,

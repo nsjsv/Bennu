@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use tondo::Transfer;
 
-use crate::element::{hash_key, Element};
+use crate::element::Element;
 use crate::selection::Selection;
 use crate::units::{fill, Axis, Frame, Length};
 use crate::widgets::menu_item::MenuItem;
@@ -17,7 +17,7 @@ use super::cell::Fit;
 use super::columns::{Column, SortOrder};
 use super::course::{Course, Look};
 use super::dress::Dress;
-use super::glow::{Glows, TILE_GAP};
+use super::glow::Glows;
 use super::header::Table;
 use super::lines::{Heading, Lines};
 use super::motion::{Motion, Order};
@@ -45,18 +45,6 @@ pub fn grid<S: 'static>(
     item: impl Fn(&S, usize) -> Element<S> + 'static,
 ) -> List<S> {
     collection(count, cell.1, Some(cell.0), Rows::Items(Rc::new(item)))
-}
-
-/// 平铺：同 [`grid`]，每格里的东西撑满这一格，四面空出一圈。
-pub fn tiles<S: 'static>(
-    count: usize,
-    cell: (f32, f32),
-    item: impl Fn(&S, usize) -> Element<S> + 'static,
-) -> List<S> {
-    List {
-        fit: Fit::Spaced(TILE_GAP.0, TILE_GAP.1),
-        ..grid(count, cell, item)
-    }
 }
 
 /// 详细列表：一行一个条目、分几列（名称、大小、时间），上面一行列头。第 `row` 行第 `column` 列
@@ -111,7 +99,6 @@ pub(super) fn collection<S: 'static>(
         complete: false,
         motion: Motion::default(),
         course: Course::Down,
-        look: None,
         frame: Frame {
             width: fill(),
             height: fill(),
@@ -183,19 +170,12 @@ impl<S: 'static> List<S> {
         self
     }
 
-    /// 条目画成哪种样子：排法一样（都是网格）、画的不一样的几种看法靠它分开，换了就照换看法来，只有新样子才有的淡进来。
-    pub fn look(mut self, look: impl Hash) -> Self {
-        self.look = Some(hash_key(&look));
-        self
-    }
-
-    /// 现在是哪种看法：往哪排，网格、列表还是详细列表，再加应用说的。
+    /// 现在是哪种看法：往哪排，网格、列表还是详细列表。
     pub(super) fn look_shown(&self) -> Look {
         Look {
             course: self.course,
             grid: self.cell_width.is_some(),
             table: self.table().is_some(),
-            named: self.look,
         }
     }
 

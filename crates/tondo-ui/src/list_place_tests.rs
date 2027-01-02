@@ -5,7 +5,7 @@ use tondo::accesskit::Role;
 use tondo::Application;
 
 use super::harness::Harness;
-use crate::{list, text, App, Element, ListPlace, Selection, WindowId, MAIN_WINDOW};
+use crate::{grid, list, text, App, Element, ListPlace, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -16,18 +16,21 @@ struct Folder {
     count: usize,
     place: ListPlace,
     selection: Selection,
-    look: &'static str,
+    /// 排成网格（一行只放得下一格）。
+    grid: bool,
 }
 
 impl App for Folder {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        let items = list(self.count, 28.0, |_: &Folder, index| {
-            text(format!("文件 {index}")).into()
-        })
-        .selection(self.selection.clone())
-        .on_select(|app: &mut Folder, selection| app.selection = selection)
-        .place(&self.place)
-        .look(self.look);
+        let file = |_: &Folder, index| text(format!("文件 {index}")).into();
+        let items = match self.grid {
+            true => grid(self.count, (WIDTH as f32, 28.0), file),
+            false => list(self.count, 28.0, file),
+        };
+        let items = items
+            .selection(self.selection.clone())
+            .on_select(|app: &mut Folder, selection| app.selection = selection)
+            .place(&self.place);
         match self.count {
             ALL => items.complete().into(),
             _ => items.into(),
@@ -41,7 +44,7 @@ fn come_back(place: &ListPlace, selection: Selection, count: usize) -> Harness<F
         count,
         place: place.clone(),
         selection,
-        look: "",
+        grid: false,
     };
     let mut harness = Harness::new(folder, WIDTH, HEIGHT);
     harness.settle();
@@ -143,7 +146,7 @@ fn another_look_does_not_stop_where_the_last_one_was() {
             count: ALL,
             place,
             selection,
-            look: "平铺",
+            grid: true,
         };
         let mut harness = Harness::new(folder, WIDTH, HEIGHT);
         harness.settle();

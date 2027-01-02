@@ -122,8 +122,6 @@ impl FileBrowser {
         self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
         Task::batch([
             self.pump_thumbnail_queue(),
-            self.schedule_visible_list_directory_summaries_for_pane(pane_id),
-            self.schedule_shown_entry_metadata(pane_id, None),
             self.load_more_search_results_near_end(pane_id),
         ])
     }
@@ -249,9 +247,7 @@ impl FileBrowser {
                 BrowserViewMode::List | BrowserViewMode::Columns => false,
                 BrowserViewMode::Icons
                 | BrowserViewMode::Gallery
-                | BrowserViewMode::Compact
-                | BrowserViewMode::Tiles
-                | BrowserViewMode::Content => true,
+                | BrowserViewMode::Compact => true,
             })
         {
             return;
@@ -305,9 +301,7 @@ impl FileBrowser {
             Some(
                 BrowserViewMode::Icons
                 | BrowserViewMode::Gallery
-                | BrowserViewMode::Compact
-                | BrowserViewMode::Tiles
-                | BrowserViewMode::Content,
+                | BrowserViewMode::Compact,
             ) => {
                 self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
                 return;
@@ -734,8 +728,6 @@ impl FileBrowser {
             BrowserViewMode::Icons => {
                 bennu_theme::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
             }
-            BrowserViewMode::Tiles => self.user_config.tile_icon().1,
-            BrowserViewMode::Content => self.user_config.content_icon().1,
             BrowserViewMode::List | BrowserViewMode::Gallery | BrowserViewMode::Compact => {
                 LIST_THUMBNAIL_EDGE
             }
@@ -746,8 +738,6 @@ impl FileBrowser {
     fn folder_photo_edge_in(&self, view_mode: BrowserViewMode) -> Option<u32> {
         folder_photo_edge(match view_mode {
             BrowserViewMode::Icons => self.user_config.icons_icon_side(),
-            BrowserViewMode::Tiles => self.user_config.tile_icon().0,
-            BrowserViewMode::Content => self.user_config.content_icon().0,
             BrowserViewMode::Gallery => FILM_ICON,
             BrowserViewMode::List | BrowserViewMode::Compact | BrowserViewMode::Columns => {
                 return None

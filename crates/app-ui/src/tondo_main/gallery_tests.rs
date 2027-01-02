@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use bennu_preview::picture::Picture;
 use bennu_preview::preview::ImagePreviewContent;
-use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
 use thumbnails::{CachedThumbnail, ThumbnailRequest};
 use tondo::{Application, Canvas, InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect, Size};
 use tondo_ui::{InPlace, List, Picture as TondoPicture, ZoomImage, MAIN_WINDOW};
 
-use crate::model::{BrowserViewMode, PreviewContent, PreviewState};
+use crate::model::{BrowserViewMode, ListColumnKind, PreviewContent, PreviewState};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
+use crate::tondo_main::entry_line::facts;
 use crate::tondo_main::test_window::Window;
 use crate::tondo_main::MainShell;
 
@@ -270,4 +271,32 @@ fn right() -> InputEvent {
         text: None,
         modifiers: Modifiers::default(),
     })
+}
+
+/// 名字下面写多大、什么时候改的；还没读到的先不写，文件夹没数出来有几项以前也不写。
+#[test]
+fn the_line_below_a_name_says_only_what_is_known() {
+    let window = gallery(&[]);
+    let metadata = |len, filesystem_availability| EntryMetadata {
+        len,
+        modified: Some(std::time::UNIX_EPOCH),
+        filesystem_availability,
+        ..EntryMetadata::default()
+    };
+    let line = |kind, metadata| {
+        let entry = DirectoryEntry::new("/files/a.png".into(), kind, metadata, false);
+        let columns = [ListColumnKind::Size, ListColumnKind::Modified];
+        facts(window.browser(), &entry, Some("a".to_owned()), &columns)
+    };
+    let unread = metadata(0, DirectoryMetadataAvailability::Pending);
+    assert_eq!(line(FileKind::File, unread), ("a".to_owned(), false));
+    let read = metadata(2048, DirectoryMetadataAvailability::Complete);
+    let (photo, whole) = line(FileKind::File, read.clone());
+    assert!(photo.starts_with("a · 2") && whole, "{photo}");
+    assert_eq!(photo.matches(" · ").count(), 2);
+    let (folder, whole) = line(FileKind::Directory, read);
+    assert!(
+        folder.matches(" · ").count() == 1 && !whole,
+        "还没数：{folder}"
+    );
 }

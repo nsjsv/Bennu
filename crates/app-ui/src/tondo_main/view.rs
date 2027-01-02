@@ -244,13 +244,10 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         })
         .width(fill())
         .height(fill());
-    // 分栏、画廊、紧凑各是一种控件，整块换；列表、图标、平铺、内容是同一个列表，由它自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
+    // 分栏、画廊、紧凑各是一种控件，整块换；列表、图标是同一个列表，由它自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
     let view_mode = tab.view_mode();
     let widget = match view_mode {
-        BrowserViewMode::List
-        | BrowserViewMode::Icons
-        | BrowserViewMode::Tiles
-        | BrowserViewMode::Content => "list",
+        BrowserViewMode::List | BrowserViewMode::Icons => "list",
         BrowserViewMode::Compact => "compact",
         BrowserViewMode::Columns => "columns",
         BrowserViewMode::Gallery => "gallery",

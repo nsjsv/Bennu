@@ -49,7 +49,6 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         },
     )
     .unfolded(items.unfolded())
-    .look("大图")
     .unfold_corner(
         Align::Center,
         icon_side * FOLDER_CORNER / 2.0,

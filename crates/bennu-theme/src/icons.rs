@@ -35,10 +35,6 @@ pub enum IconSymbol {
     FolderOpen,
     FolderPlus,
     Grid,
-    /// 左边一块图标，右边两行字。
-    Tiles,
-    /// 一行一行高的。
-    WideRows,
     /// 上面一张大的，底下一排小的。
     Gallery,
     Ghost,
@@ -188,10 +184,6 @@ impl IconSymbol {
             Self::FolderOpen => include_bytes!("../assets/icons/lucide/folder-open.svg"),
             Self::FolderPlus => include_bytes!("../assets/icons/lucide/folder-plus.svg"),
             Self::Grid => GRID_ICON,
-            Self::Tiles => include_bytes!("../assets/icons/lucide/layout-list.svg"),
-            Self::WideRows => {
-                include_bytes!("../assets/icons/lucide/stretch-horizontal.svg")
-            }
             Self::Gallery => include_bytes!("../assets/icons/lucide/gallery-thumbnails.svg"),
             Self::Ghost => include_bytes!("../assets/icons/lucide/ghost.svg"),
             Self::GhostX => include_bytes!("../assets/icons/lucide/ghost-x.svg"),

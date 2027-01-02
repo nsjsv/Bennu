@@ -209,7 +209,7 @@ fn report(operation: &Operation, root: &Path, save: Option<&Path>) {
 }
 
 fn operations() -> Vec<Operation> {
-    use BrowserViewMode::{Columns, Compact, Content, Gallery, Icons, List, Tiles};
+    use BrowserViewMode::{Columns, Compact, Gallery, Icons, List};
     let operation = |name, view, prepare, step| Operation {
         name,
         view,
@@ -227,7 +227,7 @@ fn operations() -> Vec<Operation> {
     };
     let choose_file: fn(&mut Window) = |window| window.key(Key::End);
     let mut operations = Vec::new();
-    for view in [List, Icons, Columns, Gallery, Compact, Tiles, Content] {
+    for view in [List, Icons, Columns, Gallery, Compact] {
         operations.extend([
             operation("选下一个", view, choose, |window| {
                 tap(window, false, Key::Down, None)

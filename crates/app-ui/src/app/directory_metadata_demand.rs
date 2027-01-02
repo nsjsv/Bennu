@@ -240,7 +240,7 @@ impl FileBrowser {
             .unwrap_or_default()
     }
 
-    /// 看得见的那几项写着大小、时间的，还没读到就去读。
+    /// 列表里看得见的那几项，写着的还没读到就去读。
     pub(super) fn schedule_shown_entry_metadata(
         &mut self,
         pane_id: BrowserPaneId,
@@ -255,7 +255,7 @@ impl FileBrowser {
             let Some(pane) = self.pane_view(pane_id) else {
                 return Task::none();
             };
-            let shown = self.entries_showing_facts(pane, viewport_override);
+            let shown = self.listed_entries_in_sight(pane, viewport_override);
             if shown.is_empty() {
                 return Task::none();
             }
@@ -329,23 +329,20 @@ impl FileBrowser {
             .visible_columns()
             .map(|column| column.kind)
             .collect::<Vec<_>>();
-        let is_list = self.pane_tab(pane_id).view_mode() == BrowserViewMode::List;
-        let filesystem_is_visible = !is_list
-            || visible_columns.iter().any(|kind| {
-                matches!(
-                    kind,
-                    ListColumnKind::Modified
-                        | ListColumnKind::Size
-                        | ListColumnKind::Permissions
-                        | ListColumnKind::Accessed
-                        | ListColumnKind::Created
-                        | ListColumnKind::Changed
-                )
-            });
-        let identity_names_are_visible = is_list
-            && visible_columns
-                .iter()
-                .any(|kind| matches!(kind, ListColumnKind::Owner | ListColumnKind::Group));
+        let filesystem_is_visible = visible_columns.iter().any(|kind| {
+            matches!(
+                kind,
+                ListColumnKind::Modified
+                    | ListColumnKind::Size
+                    | ListColumnKind::Permissions
+                    | ListColumnKind::Accessed
+                    | ListColumnKind::Created
+                    | ListColumnKind::Changed
+            )
+        });
+        let identity_names_are_visible = visible_columns
+            .iter()
+            .any(|kind| matches!(kind, ListColumnKind::Owner | ListColumnKind::Group));
         let mut tasks = Vec::new();
         for source in sources {
             let sort = self.listing_sort(&source.context);
@@ -383,53 +380,38 @@ impl FileBrowser {
         Task::batch(tasks)
     }
 
-    /// 看得见的、写着大小或时间的那几项；这种看法不写就没有。
-    pub(super) fn entries_showing_facts(
+    /// 列表里看得见的那几项：只有这种看法写着大小、时间，别的都没有。
+    pub(super) fn listed_entries_in_sight(
         &self,
         pane: BrowserPaneView<'_>,
         viewport_override: Option<ColumnViewport>,
     ) -> Vec<DirectoryEntry> {
+        if pane.view_mode != BrowserViewMode::List {
+            return Vec::new();
+        }
         let list_density = self.user_config.list_view_density;
         let row_height = crate::list_view::list_row_height(list_density);
         let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
-        match pane.view_mode {
-            BrowserViewMode::List => {
-                let range = viewport_override
-                    .or(pane.list_viewport)
-                    .map(|viewport| {
-                        layout.range_for_viewport(
-                            crate::list_view::LIST_HEADER_HEIGHT,
-                            viewport.offset_y,
-                            viewport.height,
-                            crate::list_view::LIST_OVERSCAN_ROWS,
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        layout.initial_range(crate::list_view::list_initial_rows(
-                            self.main_window_height,
-                            list_density,
-                        ))
-                    });
-                layout
-                    .entries_in(pane, range.start..range.end)
-                    .map(|(_, visible)| visible.entry.clone())
-                    .collect()
-            }
-            BrowserViewMode::Tiles | BrowserViewMode::Content => {
-                let items = self.grid_items_shown(pane.id).unwrap_or_default();
-                // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
-                let entries = items
-                    .iter()
-                    .cloned()
-                    .flatten()
-                    .filter_map(|item| layout.entry_shown_at(pane, item).cloned());
-                entries.collect()
-            }
-            BrowserViewMode::Columns
-            | BrowserViewMode::Icons
-            | BrowserViewMode::Gallery
-            | BrowserViewMode::Compact => Vec::new(),
-        }
+        let range = viewport_override
+            .or(pane.list_viewport)
+            .map(|viewport| {
+                layout.range_for_viewport(
+                    crate::list_view::LIST_HEADER_HEIGHT,
+                    viewport.offset_y,
+                    viewport.height,
+                    crate::list_view::LIST_OVERSCAN_ROWS,
+                )
+            })
+            .unwrap_or_else(|| {
+                layout.initial_range(crate::list_view::list_initial_rows(
+                    self.main_window_height,
+                    list_density,
+                ))
+            });
+        layout
+            .entries_in(pane, range.start..range.end)
+            .map(|(_, visible)| visible.entry.clone())
+            .collect()
     }
 
     fn ensure_expanded_metadata_cancellation_tokens(&mut self, pane_id: BrowserPaneId) {

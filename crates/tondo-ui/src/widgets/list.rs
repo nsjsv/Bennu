@@ -27,7 +27,7 @@ use crate::widget::{
 };
 use band::Bands;
 use builder::collection;
-pub use builder::{details, grid, list, tiles};
+pub use builder::{details, grid, list};
 use columns::natural_width;
 use course::{Course, Look, GROUP_GAP};
 use dress::Dress;
@@ -157,8 +157,6 @@ pub struct List<S: 'static> {
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
     course: Course,
-    /// 应用说的是哪种看法（[`List::look`]）。
-    look: Option<Key>,
     frame: Frame,
     scroller: Scroller,
     /// 下次排版要不要把光标那一项露出来：条目排在哪、有几个，排版时才是新的。
@@ -269,7 +267,6 @@ impl<S: 'static> Widget<S> for List<S> {
             self.report = Report::default();
             change |= Change::ANIMATE;
         }
-        self.look = incoming.look;
         let (from, to) = (self.cursor_key(), incoming.cursor_key());
         let replaced = from.is_some() && to.is_some() && from != to;
         // 看着的那一项没了，后面的补到了它那一格（删掉）：中间隔着组名时，补上来的在看得见的底边下面。

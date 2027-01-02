@@ -266,8 +266,6 @@ fn density_levels_roundtrip_independently() {
     config.list_view_density = ViewDensityLevel::from_index(4);
     config.icons_view_density = ViewDensityLevel::from_index(6);
     config.compact_view_density = ViewDensityLevel::from_index(0);
-    config.tiles_view_density = ViewDensityLevel::from_index(3);
-    config.content_view_density = ViewDensityLevel::from_index(5);
 
     let stored = config.user_preferences().to_stored();
     let restored = UserPreferences::from_stored(stored, &default).preferences;
@@ -275,8 +273,6 @@ fn density_levels_roundtrip_independently() {
     assert_eq!(restored.list_view_density.index(), 4);
     assert_eq!(restored.icons_view_density.index(), 6);
     assert_eq!(restored.compact_view_density.index(), 0);
-    assert_eq!(restored.tiles_view_density.index(), 3);
-    assert_eq!(restored.content_view_density.index(), 5);
 }
 
 #[test]

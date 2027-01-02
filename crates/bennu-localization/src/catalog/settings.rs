@@ -301,8 +301,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Icons View", "图标视图"),
     ("Gallery View", "画廊视图"),
     ("Compact View", "紧凑视图"),
-    ("Tiles View", "平铺视图"),
-    ("Content View", "内容视图"),
     ("Zoom In", "放大"),
     ("Zoom Out", "缩小"),
     ("Default Size", "默认大小"),

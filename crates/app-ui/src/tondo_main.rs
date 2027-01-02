@@ -10,7 +10,6 @@ mod archive_creation;
 mod article_window;
 mod batch_rename;
 mod bottom_bar;
-mod captioned;
 mod checksum;
 mod columns;
 mod compact;

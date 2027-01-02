@@ -145,6 +145,8 @@ const IMAGE_SUBTITLE_CODECS: [&str; 4] =
 pub(crate) enum VideoProbeError {
     /// 没装 ffmpeg（ffprobe 启动报 NotFound）。
     FfmpegMissing,
+    /// 读到了文件，认不出是视频。
+    Broken(String),
     Failed(String),
 }
 
@@ -170,7 +172,11 @@ fn video_probe_from_output(output: &Output) -> Result<VideoProbe, VideoProbeErro
             .rev()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("ffprobe failed");
-        return Err(VideoProbeError::Failed(reason.trim().to_owned()));
+        let reason = reason.trim().to_owned();
+        return Err(match crate::audio_preview::not_media(&reason) {
+            true => VideoProbeError::Broken(reason),
+            false => VideoProbeError::Failed(reason),
+        });
     }
     let document: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| VideoProbeError::Failed(format!("unreadable ffprobe output: {error}")))?;

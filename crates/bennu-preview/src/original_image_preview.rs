@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::picture::Picture;
+use crate::unreadable::MediaSort;
 use file_core::{ImageKind, RasterSource};
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
 use sandboxed_decoding::{
@@ -25,7 +26,7 @@ pub enum ImageProbeError {
     Failed(String),
 }
 
-/// 打开图片前先看的：转正后的尺寸、是不是动图（GIF/WebP/APNG 有两帧以上，按动图播）。
+/// 打开图片前先看的：转正后的尺寸（都不是 0）、是不是动图（GIF/WebP/APNG 有两帧以上，按动图播）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageProbe {
     pub width: u32,
@@ -39,7 +40,7 @@ pub(crate) async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeE
     let probe = match file_core::media_by_name(&path).image_kind() {
         Some(ImageKind::Vector) => {
             let source = SourceFile::open(&path)
-                .map_err(|error| ImageProbeError::Failed(error.to_string()))?;
+                .map_err(|error| ImageProbeError::Failed(io_error_text(&error)))?;
             pool.svg_info(&source).await.map(|info| {
                 let size = info.rounded_size();
                 sandboxed_decoding::protocol::ImageProbe {
@@ -53,13 +54,18 @@ pub(crate) async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeE
         None => pool.probe_picture(&path, RasterSource::Picture).await,
     };
     match probe {
+        Ok(probe) if probe.width == 0 || probe.height == 0 => Err(ImageProbeError::Failed(
+            MediaSort::Image.broken(&path, "zero dimensions"),
+        )),
         Ok(probe) => Ok(ImageProbe {
             width: probe.width,
             height: probe.height,
             animated: probe.animated,
         }),
         Err(DecodeError::FfmpegMissing) => Err(ImageProbeError::FfmpegMissing),
-        Err(error) => Err(ImageProbeError::Failed(error.to_string())),
+        Err(error) => Err(ImageProbeError::Failed(
+            MediaSort::Image.not_decoded(&path, &error),
+        )),
     }
 }
 
@@ -138,7 +144,7 @@ pub(crate) async fn load_original_image_preview(
         biased;
         _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
         decoded = DecoderPool::shared().decode_picture(&path, kind, bound) => decoded
-            .map_err(|error| format!("could not decode original image {path:?}: {error}"))?,
+            .map_err(|error| MediaSort::Image.not_decoded(&path, &error))?,
     };
     // 缩小、压缩 PNG 都要算一会儿，放到 blocking 线程池。
     tokio::task::spawn_blocking(move || {
@@ -234,7 +240,7 @@ fn placeholder(raster: &RgbaPixels) -> Picture {
 
 /// SVG 在解码进程里解析一次、留着；先按屏幕大小（`bound`，小图也放大到它）渲染整张。
 async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalImagePreview, String> {
-    let failed = |error: DecodeError| format!("could not render original SVG {path:?}: {error}");
+    let failed = |error: DecodeError| MediaSort::Image.not_decoded(path, &error);
     let source = SourceFile::open(path).map_err(|error| io_error_text(&error))?;
     let mut session = DecoderPool::shared()
         .open_svg(&source)
@@ -592,7 +598,10 @@ mod tests {
         )
         .await
         .expect_err("invalid image must fail");
-        assert!(error.contains("original image"));
+        assert_eq!(
+            error,
+            "“broken.png” cannot be opened: it is damaged, or not an image"
+        );
     }
 
     #[tokio::test]
@@ -631,7 +640,10 @@ mod tests {
         .await
         .expect_err("truncated pixel data must fail before reaching the renderer");
 
-        assert!(error.contains("could not decode original image"));
+        assert_eq!(
+            error,
+            "“truncated.png” cannot be opened: it is damaged, or not an image"
+        );
     }
 
     #[tokio::test]

@@ -46,7 +46,14 @@ pub struct AudioStreamFacts {
 pub(crate) enum AudioProbeError {
     /// 没装 ffmpeg（ffprobe 启动报 NotFound）。
     FfmpegMissing,
+    /// 读到了文件，认不出里面有声音。
+    Broken(String),
     Failed(String),
+}
+
+/// ffprobe 读到了文件，认不出是什么、少了要紧的一截；别的（没权限、盘没了）不算。
+pub(crate) fn not_media(reason: &str) -> bool {
+    reason.ends_with("Invalid data found when processing input")
 }
 
 pub(crate) fn probe_audio_blocking(path: &Path) -> Result<AudioProbe, AudioProbeError> {
@@ -71,7 +78,11 @@ fn audio_probe_from_output(output: &Output) -> Result<AudioProbe, AudioProbeErro
             .rev()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("ffprobe failed");
-        return Err(AudioProbeError::Failed(reason.trim().to_owned()));
+        let reason = reason.trim().to_owned();
+        return Err(match not_media(&reason) {
+            true => AudioProbeError::Broken(reason),
+            false => AudioProbeError::Failed(reason),
+        });
     }
     let document: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| AudioProbeError::Failed(format!("unreadable ffprobe output: {error}")))?;
@@ -82,7 +93,9 @@ fn audio_probe_from_output(output: &Output) -> Result<AudioProbe, AudioProbeErro
     let stream = streams
         .iter()
         .find(|stream| stream["codec_type"] == "audio")
-        .ok_or_else(|| AudioProbeError::Failed("the file has no audio stream".to_owned()))?;
+        // 认不出内容时 ffprobe 也会照后缀猜一条音轨出来，声道数是 0：什么都放不出来。
+        .filter(|stream| stream["channels"] != 0)
+        .ok_or_else(|| AudioProbeError::Broken("the file has no audio stream".to_owned()))?;
     let format = &document["format"];
     let duration =
         seconds_field(&format["duration"]).or_else(|| seconds_field(&stream["duration"]));
@@ -316,16 +329,24 @@ mod tests {
     fn missing_audio_stream_and_ffprobe_failure_are_errors() {
         assert!(matches!(
             audio_probe_from_output(&output(0, r#"{"streams":[],"format":{}}"#, "")),
-            Err(AudioProbeError::Failed(_))
+            Err(AudioProbeError::Broken(_))
         ));
-        let Err(AudioProbeError::Failed(reason)) = audio_probe_from_output(&output(
-            1,
-            "",
-            "x.opus: Invalid data found when processing input\n",
-        )) else {
-            panic!("ffprobe failure");
-        };
-        assert_eq!(reason, "x.opus: Invalid data found when processing input");
+        let guessed = r#"{"streams":[{"codec_type":"audio","codec_name":"flac","channels":0}],"format":{"format_name":"flac"}}"#;
+        assert!(matches!(
+            audio_probe_from_output(&output(0, guessed, "")),
+            Err(AudioProbeError::Broken(_))
+        ));
+        let broken = output(1, "", "x.opus: Invalid data found when processing input\n");
+        assert!(matches!(
+            audio_probe_from_output(&broken),
+            Err(AudioProbeError::Broken(reason))
+                if reason == "x.opus: Invalid data found when processing input"
+        ));
+        let unreadable = output(1, "", "x.opus: Permission denied\n");
+        assert!(matches!(
+            audio_probe_from_output(&unreadable),
+            Err(AudioProbeError::Failed(reason)) if reason == "x.opus: Permission denied"
+        ));
     }
 
     #[test]

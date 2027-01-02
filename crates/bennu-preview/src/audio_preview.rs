@@ -23,7 +23,7 @@ pub(crate) use cover::load_audio_cover;
 pub(crate) use lyrics::{load_audio_lyrics, AudioLyrics, LyricLine};
 use pcm_stream::spawn_pcm_stream;
 pub(crate) use pcm_stream::{PlaybackExchange, SoundPosition};
-pub(crate) use probe::{positive_number, seconds_field};
+pub(crate) use probe::{not_media, positive_number, seconds_field};
 pub(crate) use probe::{AudioProbe, AudioProbeError, AudioStreamFacts, AudioTags};
 use sound_card::SoundCard;
 

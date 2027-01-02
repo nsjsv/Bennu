@@ -89,14 +89,30 @@ fn damage_named_in(stderr: &str) -> Option<ArchiveDamage> {
     if stderr.contains(": Cannot exec: ") {
         return None;
     }
-    // 每句前面是程序自己的名字，tar 写的还带着路径。
-    let says = |sentence: &str| stderr.lines().any(|line| line.ends_with(sentence));
-    if says(": This does not look like a tar archive") {
-        return Some(ArchiveDamage::Unreadable);
+    // 每句前面是程序自己的名字，tar 写的还带着路径。解压程序一个字节都没给出来时 tar 自己不说，只有解压程序的话：下面
+    // 依次是 tar、gzip、xz、zstd、bzip2 的。
+    const UNREADABLE: [&str; 5] = [
+        ": This does not look like a tar archive",
+        ": not in gzip format",
+        ": File format not recognized",
+        ": unsupported format",
+        " is not a bzip2 file.",
+    ];
+    const CUT_SHORT: [&str; 4] = [
+        ": Unexpected EOF in archive",
+        ": unexpected end of file",
+        ": Unexpected end of input",
+        ": Compressed file ends unexpectedly;",
+    ];
+    let says = |sentences: &[&str]| {
+        let mut lines = stderr.lines().map(str::trim_end);
+        lines.any(|line| sentences.iter().any(|sentence| line.ends_with(sentence)))
+    };
+    if says(&UNREADABLE) {
+        Some(ArchiveDamage::Unreadable)
+    } else {
+        says(&CUT_SHORT).then_some(ArchiveDamage::CutShort)
     }
-    // bzip2 读到一半断了时 tar 自己不说。
-    (says(": Unexpected EOF in archive") || says(": Compressed file ends unexpectedly;"))
-        .then_some(ArchiveDamage::CutShort)
 }
 
 #[derive(Debug)]
@@ -160,4 +176,38 @@ pub(crate) fn collect_output(
         let _ = stream.read_to_end(&mut bytes).await;
         bytes
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 解压程序一个字节都没给出来时 tar 自己不说哪里不对，退出前只转了解压程序的话。
+    #[test]
+    fn what_only_the_decompressor_said_still_names_the_damage() {
+        let damage = |said: &str| {
+            damage_named_in(&format!(
+                "{said}\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now"
+            ))
+        };
+        for never_was in [
+            "gzip: stdin: not in gzip format",
+            "xz: (stdin): File format not recognized",
+            "zstd: /*stdin*\\: unsupported format ",
+            "bzip2: (stdin) is not a bzip2 file.",
+        ] {
+            assert_eq!(damage(never_was), Some(ArchiveDamage::Unreadable));
+        }
+        for cut_short in [
+            "gzip: stdin: unexpected end of file",
+            "xz: (stdin): Unexpected end of input",
+            "zstd: /*stdin*\\: unexpected end of file",
+        ] {
+            assert_eq!(damage(cut_short), Some(ArchiveDamage::CutShort));
+        }
+        assert_eq!(
+            damage("tar (child): zstd: Cannot exec: No such file or directory"),
+            None
+        );
+    }
 }

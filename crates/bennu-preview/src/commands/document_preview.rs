@@ -20,6 +20,7 @@ use crate::document_preview::{
     DocumentPreviewWorkspace, DocumentScaleAxis, OfficeDocumentFormat, PreparedDocumentPreview,
 };
 use crate::preview_message::PreviewMessage;
+use crate::unreadable::MediaSort;
 
 const PDFINFO_TIMEOUT: Duration = Duration::from_secs(5);
 const PDFTOPPM_TIMEOUT: Duration = Duration::from_secs(8);
@@ -194,7 +195,7 @@ async fn prepare_document_inner(
     {
         Ok(Some(output)) => output,
         Ok(None) => return Ok(None),
-        Err(error) => return Err(pdf_inspection_error(error)),
+        Err(error) => return Err(pdf_inspection_error(&request.key.source_path, error)),
     };
     let page_count = parse_pdfinfo_page_count(&summary_output.stdout.bytes)?;
 
@@ -218,7 +219,7 @@ async fn prepare_document_inner(
         None,
     )
     .await
-    .map_err(pdf_inspection_error)?
+    .map_err(|error| pdf_inspection_error(&request.key.source_path, error))?
     else {
         return Ok(None);
     };
@@ -384,11 +385,24 @@ fn poppler_missing() -> String {
     tr!("PDF preview requires Poppler. Install the poppler package.")
 }
 
-/// Poppler 原话只作详情：有用户密码的 PDF pdfinfo 打不开，也没有单独的退出码，
-/// 用户从原话（"Incorrect password"）里就能看出来，不拿它来判断。
-fn pdf_inspection_error(error: DocumentToolError) -> String {
+/// 有用户密码的、坏了的，pdfinfo 都只是打不开，没有单独的退出码，从它的原话里认（跑它时界面语言定成英文）。认不出的
+/// 原话接在后面。
+fn pdf_inspection_error(pdf: &Path, error: DocumentToolError) -> String {
+    const BROKEN: [&str; 4] = [
+        "May not be a PDF file",
+        "Couldn't find trailer dictionary",
+        "Couldn't read xref table",
+        "Document stream is empty",
+    ];
     match error {
         DocumentToolError::NotFound => poppler_missing(),
+        DocumentToolError::Failed(said) if said.contains("Incorrect password") => {
+            let name = pdf.file_name().unwrap_or(pdf.as_os_str());
+            tr!("“%1” needs a password", name.to_string_lossy())
+        }
+        DocumentToolError::Failed(said) if BROKEN.iter().any(|sign| said.contains(sign)) => {
+            MediaSort::Pdf.broken(pdf, said)
+        }
         other => tr!("Could not inspect PDF: %1", other.into_message()),
     }
 }

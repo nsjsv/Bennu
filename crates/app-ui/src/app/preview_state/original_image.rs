@@ -280,32 +280,20 @@ impl FileBrowser {
                     .start_animated_image_preview(path)
                     .map(Message::Preview));
             }
-            Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
-            Ok(_) => {
-                tracing::warn!(
-                    target: "app_ui::preview",
-                    path = ?path,
-                    "image preview has zero dimensions"
-                );
-                return self.fail_image_preview_dimensions(
-                    path,
-                    bennu_localization::tr!("Image preview has invalid dimensions"),
-                );
-            }
+            Ok(ImageProbe { width, height, .. }) => (width, height),
             Err(ImageProbeError::FfmpegMissing) => {
-                return crate::task::Task::preview(self
-                    .preview_engine
-                    .show_image_tool_required(path)
-                    .map(Message::Preview));
+                return crate::task::Task::preview(
+                    self.preview_engine
+                        .show_image_tool_required(path)
+                        .map(Message::Preview),
+                );
             }
             Err(ImageProbeError::Failed(error)) => {
-                tracing::warn!(
-                    target: "app_ui::preview",
-                    path = ?path,
-                    error = %error,
-                    "image preview dimensions failed"
+                return crate::task::Task::preview(
+                    self.preview_engine
+                        .fail_image_preview(path, error)
+                        .map(Message::Preview),
                 );
-                return self.fail_image_preview_dimensions(path, error);
             }
         };
 
@@ -344,21 +332,6 @@ impl FileBrowser {
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height)),
         );
         Task::batch([window_command, thumbnail_command])
-    }
-
-    /// 图片尺寸无效/读取失败的统一出口:独立窗口会话维持原语义
-    /// (全局错误提示 + 关闭预览窗口);面板会话改以可重试的错误态呈现。
-    fn fail_image_preview_dimensions(&mut self, path: PathBuf, error: String) -> Task<Message> {
-        self.show_global_error(error.clone());
-        match self.preview_engine.preview_load_surface {
-            bennu_preview::engine::PreviewLoadSurface::StandaloneWindow => {
-                self.close_preview_window()
-            }
-            bennu_preview::engine::PreviewLoadSurface::MainWindow => {
-                self.preview_engine.preview = Some(PreviewState::ImageError { path, error });
-                Task::none()
-            }
-        }
     }
 
     /// 解 `entry` 的原图时顺带存预览档位的缩略图：多大一档看原图多大。

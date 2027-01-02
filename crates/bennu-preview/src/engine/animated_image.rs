@@ -80,12 +80,10 @@ impl super::PreviewEngine {
                 self.clear_audio_preview();
                 self.clear_video_preview();
                 self.preview = Some(PreviewState::Error(error));
-                let command = if self.preview_load_surface == PreviewLoadSurface::StandaloneWindow {
-                    self.open_image_preview_error_window()
-                } else {
-                    Task::none()
-                };
-                (PreviewAcceptance::NotDisplayed, command)
+                (
+                    PreviewAcceptance::NotDisplayed,
+                    self.fit_image_preview_window(None),
+                )
             }
         }
     }
@@ -156,10 +154,7 @@ impl super::PreviewEngine {
         }
 
         self.preview = Some(PreviewState::Error(error));
-        if self.preview_load_surface == PreviewLoadSurface::StandaloneWindow {
-            return self.open_image_preview_error_window();
-        }
-        Task::none()
+        self.fit_image_preview_window(None)
     }
 
     pub(crate) fn seek_animated_image_preview(&mut self, position_seconds: f32) -> Task<PreviewMessage> {

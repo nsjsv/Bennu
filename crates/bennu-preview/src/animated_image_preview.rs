@@ -11,6 +11,7 @@ use tondo_ui::Subscription;
 
 use crate::picture::Picture;
 use crate::preview_message::PreviewMessage;
+use crate::unreadable::MediaSort;
 
 /// 和解码进程里的上限一样：这里先拦，给用户看原因。
 const ANIMATED_IMAGE_PREVIEW_MAX_RGBA_BYTES: usize = 128 * 1024 * 1024;
@@ -162,16 +163,17 @@ pub(crate) async fn load_animated_image_preview(
 ) -> Result<AnimatedImagePreview, String> {
     let pool = DecoderPool::shared();
     let source = SourceFile::open(&path).map_err(|error| io_error_text(&error))?;
-    let timing = pool.animation_timing(&source).await.map_err(decode_error)?;
+    let broken = |error: DecodeError| MediaSort::Image.not_decoded(&path, &error);
+    let timing = pool.animation_timing(&source).await.map_err(broken)?;
     validate_animated_image_frame_decode_budget(timing.canvas.width, timing.canvas.height)?;
     let mut frames = pool
         .animation_frames(&source, Duration::ZERO)
         .await
-        .map_err(decode_error)?;
+        .map_err(broken)?;
     let first_frame = frames
         .next()
         .await
-        .map_err(decode_error)?
+        .map_err(broken)?
         .ok_or_else(|| tr!("Animated image preview has no frames"))?;
     AnimatedImagePreview::new(
         path.clone(),
@@ -184,10 +186,6 @@ pub(crate) async fn load_animated_image_preview(
             AnimatedImagePlayback::Static
         },
     )
-}
-
-fn decode_error(error: DecodeError) -> String {
-    format!("could not decode animated image preview: {error}")
 }
 
 pub(crate) fn animated_image_frame_deadline(
@@ -295,17 +293,18 @@ async fn stream_animated_image_preview(
 ) -> Result<(), String> {
     let pool = DecoderPool::shared();
     let source = SourceFile::open(&path).map_err(|error| io_error_text(&error))?;
+    let broken = |error: DecodeError| MediaSort::Image.not_decoded(&path, &error);
     let mut cycle_start_position = start_position;
     loop {
         // 一遍一遍重新解（帧要按顺序合成，跳不了）；解码进程最多领先一帧，丢掉这个流就停。
         let mut frames = pool
             .animation_frames(&source, cycle_start_position)
             .await
-            .map_err(decode_error)?;
+            .map_err(broken)?;
         let started_at = time::Instant::now();
         let mut sent_any_frame = false;
         let mut last_frame_deadline = None;
-        while let Some(frame) = frames.next().await.map_err(decode_error)? {
+        while let Some(frame) = frames.next().await.map_err(broken)? {
             sent_any_frame = true;
             let frame = AnimatedImageFrame::from_decoded(path.clone(), generation, frame);
             let frame_started_at = started_at + frame.position.saturating_sub(cycle_start_position);

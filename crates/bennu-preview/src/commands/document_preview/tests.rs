@@ -98,19 +98,28 @@ async fn missing_and_nonzero_poppler_are_bounded_preview_failures() {
 
 #[test]
 fn pdf_inspection_errors_follow_the_tool_error_kind() {
+    let pdf = Path::new("/home/user/report.pdf");
     assert_eq!(
-        pdf_inspection_error(DocumentToolError::NotFound),
+        pdf_inspection_error(pdf, DocumentToolError::NotFound),
         "PDF preview requires Poppler. Install the poppler package."
     );
-    // 原话（包括密码错）只作详情原样显示。
-    for detail in [
-        "pdfinfo timed out",
-        "pdfinfo failed: fixture failure",
-        "pdfinfo failed: Command Line Error: Incorrect password",
+    for (said, shown) in [
+        (
+            "pdfinfo failed: Command Line Error: Incorrect password",
+            "“report.pdf” needs a password",
+        ),
+        (
+            "pdfinfo failed: Syntax Error: Couldn't read xref table",
+            "“report.pdf” cannot be opened: it is damaged, or not a PDF",
+        ),
+        (
+            "pdfinfo failed: fixture failure",
+            "Could not inspect PDF: pdfinfo failed: fixture failure",
+        ),
     ] {
         assert_eq!(
-            pdf_inspection_error(DocumentToolError::Failed(detail.to_owned())),
-            format!("Could not inspect PDF: {detail}")
+            pdf_inspection_error(pdf, DocumentToolError::Failed(said.to_owned())),
+            shown
         );
     }
 }
@@ -235,7 +244,7 @@ async fn real_poppler_parses_rotated_crop_boxes_and_renders_only_requested_pages
 }
 
 #[tokio::test]
-async fn password_protected_pdf_shows_what_poppler_said() {
+async fn a_password_protected_pdf_says_it_needs_a_password() {
     let outcome = prepare_document_with_programs(
         request(fixture("encrypted.pdf"), 1024 * 1024),
         DocumentPrograms::default(),
@@ -245,8 +254,7 @@ async fn password_protected_pdf_shows_what_poppler_said() {
         panic!("expected encrypted PDF failure");
     };
 
-    assert!(error.starts_with("Could not inspect PDF: "));
-    assert!(error.contains("Incorrect password"));
+    assert_eq!(error, "“encrypted.pdf” needs a password");
 }
 
 #[tokio::test]

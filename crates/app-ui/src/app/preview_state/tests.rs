@@ -13,6 +13,7 @@ use crate::model::{
 };
 use bennu_preview::engine::PreviewLoadSurface;
 use bennu_preview::image_preview_viewport::ImagePreviewViewport;
+use bennu_preview::original_image_preview::ImageProbeError;
 
 fn browser_with_image(path: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
@@ -178,6 +179,31 @@ fn original_failure_preserves_path_for_retry() {
         &browser.preview_engine.preview,
         Some(PreviewState::Loading(current)) if current == &path
     ));
+}
+
+/// 连尺寸都读不出来的图：窗口照样打开，里面说为什么、能重试，不另外弹一条。
+#[test]
+fn a_photo_that_cannot_be_measured_says_why_in_its_own_window() {
+    let path = PathBuf::from("/workspace/photo.png");
+    let mut browser = browser_with_image(&path);
+    browser.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
+    let generation = browser
+        .preview_engine
+        .next_original_image_preview_generation();
+
+    drop(browser.accept_image_preview_dimensions(
+        path.clone(),
+        generation,
+        Err(ImageProbeError::Failed("it is damaged".to_owned())),
+    ));
+
+    assert!(matches!(
+        &browser.preview_engine.preview,
+        Some(PreviewState::ImageError { path: current, error })
+            if current == &path && error == "it is damaged"
+    ));
+    assert!(browser.preview_engine.preview_window.is_some());
+    assert!(browser.global_error_notification.is_none());
 }
 
 #[test]

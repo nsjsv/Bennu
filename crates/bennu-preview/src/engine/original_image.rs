@@ -175,14 +175,7 @@ impl super::PreviewEngine {
                 )));
                 window_command
             }
-            Err(error) => {
-                self.preview = Some(PreviewState::ImageError { path, error });
-                if presents_in_window && window_is_missing {
-                    self.open_image_preview_error_window()
-                } else {
-                    Task::none()
-                }
-            }
+            Err(error) => self.fail_image_preview(path, error),
         };
         Task::batch([window_command, focus, self.request_image_info()])
     }
@@ -222,21 +215,22 @@ impl super::PreviewEngine {
         }
     }
 
+    /// 图片打不开：在原来要放图的地方说为什么、给「重试」。独立窗口这时多半还没开（尺寸到了才开），按默认大小开。
+    pub fn fail_image_preview(&mut self, path: PathBuf, error: String) -> Task<PreviewMessage> {
+        self.pending_preview_thumbnail_display = None;
+        self.loading_backdrop = None;
+        self.preview = Some(PreviewState::ImageError { path, error });
+        self.fit_image_preview_window(None)
+    }
+
     /// 图片要靠 ffmpeg 解（HEIC、JPEG XL……）但没装：和音视频一样显示安装命令。
-    /// 独立窗口会话这时还没开窗（窗口在尺寸到了才开），按默认大小开。
     pub fn show_image_tool_required(&mut self, path: PathBuf) -> Task<PreviewMessage> {
         self.pending_preview_thumbnail_display = None;
         self.preview = Some(PreviewState::Ready(PreviewContent::ToolRequired {
             path,
             tool: file_core::ExternalTool::Ffmpeg,
         }));
-        if self.preview_load_surface == super::PreviewLoadSurface::StandaloneWindow
-            && self.preview_window.is_none()
-        {
-            self.open_image_preview_error_window()
-        } else {
-            Task::none()
-        }
+        self.fit_image_preview_window(None)
     }
 
     /// 缩略图回流是否命中等待标记：回流入口在宿主缩略图管线（产物

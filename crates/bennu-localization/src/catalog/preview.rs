@@ -20,6 +20,17 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Downloading %1", "正在下载 %1"),
     ("Preparing download...", "准备下载中..."),
     ("Could not download remote preview: %1", "无法下载远程预览：%1"),
+    // 打不开的
+    ("“%1” cannot be opened: it is damaged, or not an image", "打不开“%1”：它坏了，或者不是图片"),
+    ("“%1” cannot be opened: it is damaged, or not a video", "打不开“%1”：它坏了，或者不是视频"),
+    ("“%1” cannot be opened: it is damaged, or not an audio file", "打不开“%1”：它坏了，或者不是音频"),
+    ("“%1” cannot be opened: it is damaged, or not a PDF", "打不开“%1”：它坏了，或者不是 PDF"),
+    ("“%1” cannot be opened: it is damaged, or not a database", "打不开“%1”：它坏了，或者不是数据库"),
+    ("“%1” cannot be opened: it is damaged, or not a font", "打不开“%1”：它坏了，或者不是字体"),
+    ("“%1” is too large to preview", "“%1”太大，没法预览"),
+    ("“%1” takes too long to open", "打开“%1”要太久，先停了"),
+    ("Bennu was updated. Restart it to show previews.", "Bennu 更新过了，重新打开它才能预览。"),
+    ("Previews are not working right now: %1", "现在没法预览：%1"),
     // 就地改文章
     ("Edit (Ctrl+E)", "编辑（Ctrl+E）"),
     ("Save (Ctrl+S)", "保存（Ctrl+S）"),
@@ -43,7 +54,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("This file can't be edited here: writing it back as %1 would change parts you haven't touched.", "这个文件不能在这里改：按 %1 写回去，没动过的地方也会变。"),
     ("“%1” can't be written in %2.", "“%1”写不进 %2 编码的文件。"),
     // 图片与动图
-    ("Image preview has invalid dimensions", "图像预览尺寸无效"),
     ("Animated image preview has invalid dimensions", "动态图像预览尺寸无效"),
     ("Animated image preview has no frames", "动态图像预览没有可用帧"),
     ("This GIF has too many frames to inspect safely", "这个 GIF 帧数太多，没法预览"),
@@ -110,7 +120,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Could not load more text preview: %1", "无法继续加载文本预览：%1"),
     ("Table", "表格"),
-    ("Could not read this font: %1", "无法读取这个字体：%1"),
     ("TrueType outlines", "TrueType 轮廓"),
     ("PostScript outlines", "PostScript 轮廓"),
     ("Variable", "可变字体"),

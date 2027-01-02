@@ -218,7 +218,7 @@ impl PreviewEngine {
         height: u32,
     ) -> Task<PreviewMessage> {
         if width == 0 || height == 0 {
-            return self.open_image_preview_error_window();
+            return self.open_image_preview_window_with_default_size();
         }
         self.update_preview_window(
             PreviewWindowProfile::Image,
@@ -245,10 +245,6 @@ impl PreviewEngine {
             default_preview_size(PreviewWindowProfile::Image),
         )
         .1
-    }
-
-    pub(crate) fn open_image_preview_error_window(&mut self) -> Task<PreviewMessage> {
-        self.open_image_preview_window_with_default_size()
     }
 
     /// 按这一档、这个内容区尺寸呈现预览窗口：已开着就原地改档、改大小并聚焦，没开就新开。尺寸先按屏幕

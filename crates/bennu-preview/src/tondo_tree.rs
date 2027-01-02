@@ -23,6 +23,7 @@ use crate::formatting::{format_file_size, format_system_time, short_time};
 use crate::preview::{ArchiveSummary, PreviewSize, PreviewTreeEntry};
 use crate::preview_message::PreviewMessage;
 use crate::tondo_panel::PreviewHost;
+use crate::tondo_text_bar::bottom_words;
 
 const ROW_HEIGHT: f32 = 28.0;
 const ICON: f32 = 16.0;
@@ -161,7 +162,7 @@ pub(crate) fn folder_tree<H: PreviewHost>(
 ) -> Element<H> {
     let total = folder_total(folder.summary());
     if folder.entries().is_empty() {
-        return column![nothing_inside(tr!("Empty directory")), total_line(total)].into();
+        return column![nothing_inside(tr!("Empty directory")), bottom_words(total)].into();
     }
     let mut lines = Vec::new();
     folder_lines(
@@ -234,12 +235,6 @@ fn nothing_inside<H: PreviewHost>(words: String) -> Element<H> {
         .into()
 }
 
-fn total_line<H: PreviewHost>(line: String) -> Element<H> {
-    container(text(line).size(TextSize::Caption).tone(Tone::Muted))
-        .padding(Edges::symmetric(2.0, INSET))
-        .into()
-}
-
 /// 树占满，底下一行总计。
 fn with_total<H: PreviewHost>(tree: List<H>, total: String) -> Element<H> {
     column![
@@ -247,9 +242,8 @@ fn with_total<H: PreviewHost>(tree: List<H>, total: String) -> Element<H> {
             .padding(Edges::symmetric(0.0, INSET))
             .width(fill())
             .height(fill()),
-        total_line(total),
+        bottom_words(total),
     ]
-    .gap(GAP)
     .into()
 }
 
@@ -306,7 +300,8 @@ fn archive_total(summary: &ArchiveSummary) -> String {
         parts.push(tr!("%1 folders", summary.folders));
     }
     parts.push(tr!("%1 unpacked", format_file_size(summary.unpacked_bytes)));
-    if summary.unpacked_bytes > 0 && summary.archive_bytes > 0 {
+    // 几个小文件打成的包常比里面的东西还大，没什么好说的。
+    if (1..summary.unpacked_bytes).contains(&summary.archive_bytes) {
         let percent =
             (summary.archive_bytes as f64 / summary.unpacked_bytes as f64 * 100.0).round();
         parts.push(tr!("packed to %1%", percent));

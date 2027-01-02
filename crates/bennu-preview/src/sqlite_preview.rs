@@ -8,6 +8,8 @@ use sandboxed_decoding::protocol::{SqliteCell, SqliteRows};
 use sandboxed_decoding::{DecoderPool, SourceFile};
 use tondo_ui::Records;
 
+use crate::unreadable::MediaSort;
+
 pub(crate) use sandboxed_decoding::protocol::SqliteTableSummary;
 
 #[derive(Debug, Clone)]
@@ -51,7 +53,7 @@ pub(crate) async fn load_sqlite_preview(path: PathBuf) -> Result<SqliteDatabaseP
     let tables = DecoderPool::shared()
         .sqlite_tables(&open(&path)?)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| MediaSort::Database.not_decoded(&path, &error))?;
     Ok(SqliteDatabasePreview { tables })
 }
 

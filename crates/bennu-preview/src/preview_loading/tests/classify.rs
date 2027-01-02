@@ -148,7 +148,7 @@ async fn ambiguous_ts_opens_as_video_or_text_by_content() {
     // 内容是 MPEG-TS：交给视频加载（这几个包只有同步字节，ffprobe 读不出画面就报视频错误；
     // 没装 ffmpeg 时是安装提示），不是文本加载的「二进制数据」。
     match open(recording.clone(), default_rules()).await {
-        Err(error) => assert!(error.contains("video file"), "{error}"),
+        Err(error) => assert!(error.contains("not a video"), "{error}"),
         Ok(content) => assert!(
             matches!(content, PreviewContent::ToolRequired { .. }),
             "{content:?}"

@@ -25,6 +25,7 @@ use crate::preview_config::{
 };
 use crate::sqlite_preview::load_sqlite_preview;
 use crate::text_preview_loading::{load_initial_text_preview, TextOpening};
+use crate::unreadable::MediaSort;
 use crate::video_preview::{
     find_external_subtitles, probe_video_preview, subtitle_choices, VideoProbeError,
 };
@@ -283,6 +284,7 @@ async fn load_audio_preview(path: PathBuf) -> Result<PreviewContent, String> {
             path,
             tool: ExternalTool::Ffmpeg,
         }),
+        Err(AudioProbeError::Broken(reason)) => Err(MediaSort::Audio.broken(&path, reason)),
         Err(AudioProbeError::Failed(reason)) => {
             Err(tr!("Could not read this audio file: %1", reason))
         }
@@ -316,6 +318,7 @@ async fn load_video_preview(path: PathBuf) -> Result<PreviewContent, String> {
             path,
             tool: ExternalTool::Ffmpeg,
         }),
+        Err(VideoProbeError::Broken(reason)) => Err(MediaSort::Video.broken(&path, reason)),
         Err(VideoProbeError::Failed(reason)) => {
             Err(tr!("Could not read this video file: %1", reason))
         }

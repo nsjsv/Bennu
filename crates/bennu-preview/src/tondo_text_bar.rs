@@ -169,9 +169,14 @@ pub(crate) fn status_bar<H: PreviewHost>(host: &H, document: &TextPreviewDocumen
             .collect()
     })
     .gap(2.0);
+    bottom_bar(bar)
+}
+
+/// 内容底下的一条：上面一道线隔开，里面的东西上下居中、左右离边。
+fn bottom_bar<H: PreviewHost>(content: impl Into<Element<H>>) -> Element<H> {
     column![
         rule(),
-        container(bar)
+        container(content)
             .padding(Edges::symmetric(0.0, BAR_INSET))
             .align_y(Align::Center)
             .width(fill())
@@ -179,6 +184,14 @@ pub(crate) fn status_bar<H: PreviewHost>(host: &H, document: &TextPreviewDocumen
     ]
     .width(fill())
     .into()
+}
+
+/// 只写着一句的底条，字和 [`status_bar`] 里第一项的字对齐。
+pub(crate) fn bottom_words<H: PreviewHost>(words: String) -> Element<H> {
+    bottom_bar(
+        container(text(words).size(TextSize::Caption).tone(Tone::Muted))
+            .padding(Edges::symmetric(ITEM_PADDING.0, ITEM_PADDING.1)),
+    )
 }
 
 fn folded_item<H: PreviewHost>(

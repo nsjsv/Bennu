@@ -221,22 +221,13 @@ impl PreviewHost {
                 return Task::preview(host.engine.start_animated_image_preview(path))
                     .map(Message::Preview);
             }
-            Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
-            Ok(_) => {
-                return host
-                    .fail_image_preview_dimensions(
-                        path,
-                        bennu_localization::tr!("Image preview has invalid dimensions"),
-                    )
-                    .map(Message::Preview)
-            }
+            Ok(ImageProbe { width, height, .. }) => (width, height),
             Err(ImageProbeError::FfmpegMissing) => {
                 return Task::preview(host.engine.show_image_tool_required(path))
                     .map(Message::Preview)
             }
             Err(ImageProbeError::Failed(error)) => {
-                return host
-                    .fail_image_preview_dimensions(path, error)
+                return Task::preview(host.engine.fail_image_preview(path, error))
                     .map(Message::Preview)
             }
         };
@@ -313,22 +304,6 @@ impl PreviewHost {
         }
         let pump = Task::batch(spawn_thumbnail_tasks(request_window, session));
         Task::batch([window_command, pump, original_command(None, store)])
-    }
-
-    /// 尺寸无效/读取失败的统一出口：主软件另弹全局错误 Toast，portal
-    /// 无全局通知域，降级为日志 + 关闭会话（窗口此时尚未开启）。
-    fn fail_image_preview_dimensions(
-        &mut self,
-        path: PathBuf,
-        error: String,
-    ) -> Task<PreviewMessage> {
-        tracing::warn!(
-            target: "portal::preview",
-            path = ?path,
-            error = %error,
-            "image preview dimensions failed"
-        );
-        self.close_preview_session()
     }
 
     /// 引擎不处理变体的宿主路由（视图/滚动/宿主簿记留在宿主侧的部分）。

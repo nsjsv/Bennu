@@ -185,7 +185,7 @@ fn sources_are_grouped_with_size_and_most_common_formats_first() {
     assert_eq!(images.total_bytes, 150);
     assert_eq!(images.format_summary(", "), "JPG, HEIC, PNG…");
     assert!(state.video.is_none());
-    assert_eq!(state.source_count(), 6);
+    assert_eq!(state.sources().len(), 6);
     assert_eq!(
         state
             .audio

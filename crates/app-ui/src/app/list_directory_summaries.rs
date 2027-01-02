@@ -9,7 +9,7 @@ use super::FileBrowser;
 use crate::commands::load_list_directory_summary_command;
 use crate::formatting::item_count_label;
 use crate::model::{
-    BrowserPaneId, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
+    BrowserPaneId, BrowserViewMode, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
     ListDirectorySummaryLoadRequest, Message, PathBatch, RecursiveTotalSize, SelectionEditEffect,
 };
 use crate::thumbnail_cache::ColumnViewport;
@@ -154,10 +154,24 @@ impl FileBrowser {
             .filter_map(|pane| {
                 let pane_view = self.pane_view(pane.id)?;
                 let totals = self.displayed_directory_totals(pane.id);
+                // 一共多大只数看着的这个文件夹。多栏里选中一个压缩包，最深的那一栏是它里面；列表里有展开的文件夹，
+                // 选中的可能在它里面：都和选中的比不着。
+                let unfolded = pane_view.view_mode == BrowserViewMode::List
+                    && (pane_view.expanded_directories.values())
+                        .any(|directory| directory.status.has_listing());
+                let chosen = pane_view.selected_paths.iter().next();
+                let comparable = chosen.is_none_or(|chosen| {
+                    let directory = pane_view.address_bar_directory();
+                    !unfolded
+                        && directory.is_some_and(|directory| {
+                            chosen != directory && chosen.starts_with(directory)
+                        })
+                });
                 Some(crate::selection_summary::PaneStatusStripEntry {
                     selection: self.pane_selection_summary(pane_view),
                     visible_files_total_size_bytes: totals
-                        .and_then(|totals| totals.visible_files_bytes),
+                        .and_then(|totals| totals.visible_files_bytes)
+                        .filter(|_| comparable),
                     hidden_entry_count: totals.map(|totals| totals.hidden_entries),
                 })
             })
@@ -288,7 +302,6 @@ fn collect_list_directory_paths(
 #[cfg(test)]
 mod tests {
     use crate::app::finished_operation::FinishedOperation;
-    use crate::model::BrowserViewMode;
     use std::path::PathBuf;
 
     use file_core::{EntryMetadata, FileKind, SortDirection, SortField};

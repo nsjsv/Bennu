@@ -18,6 +18,7 @@ use bennu_preview::info_overlay::InfoRow;
 use bennu_preview::system_icon::SystemIcon;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
+use bennu_ui_types::image::Handle;
 use file_core::{ChosenIcon, FileKind, FolderEmblem, FolderStyle, Tag, TagColor, VolumeUsage};
 
 use super::page::Note;
@@ -50,6 +51,8 @@ pub(crate) struct PropertiesSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 struct Heading {
     icon: EntryIcon,
+    /// 主窗口手上有它的缩略图时画缩略图。
+    thumbnail: Option<Handle>,
     /// 文件夹设的样式：改了当场看得到。
     style: Option<FolderStyle>,
     title: String,
@@ -136,10 +139,14 @@ impl PropertiesSnapshot {
     /// 属性窗口开着（有属性状态）时那一份。
     pub(crate) fn of(browser: &FileBrowser) -> Option<Self> {
         let properties = browser.properties.as_ref()?;
-        Some(Self::from_state(
-            properties,
-            browser.user_config().file_icon_style,
-        ))
+        let mut snapshot = Self::from_state(properties, browser.user_config().file_icon_style);
+        if let (Some(heading), Some(path)) =
+            (&mut snapshot.heading, properties.targets.single_path())
+        {
+            let ready = browser.thumbnail_cache.smallest_ready_for_source(path);
+            heading.thumbnail = ready.map(|ready| ready.handle.clone());
+        }
+        Some(snapshot)
     }
 
     fn from_state(properties: &FilePropertiesState, icons: FileIconStyle) -> Self {
@@ -196,6 +203,7 @@ impl PropertiesSnapshot {
         let kind = single.details.kind();
         self.heading = Some(Heading {
             icon: path_entry_icon(icons, kind, &single.location.join(&single.name)),
+            thumbnail: None,
             style: single.folder_style.as_ref().ok().cloned(),
             title: display_name(&single.name),
             subtitle: heading_subtitle(single),
@@ -254,6 +262,7 @@ impl PropertiesSnapshot {
                     instead: FileIcon::FILE,
                 },
             },
+            thumbnail: None,
             style: None,
             title: item_count_label(aggregate.target_count),
             subtitle: aggregate_type_label(aggregate),

@@ -25,7 +25,7 @@ use super::action_file::parse_action_file;
 use super::definition::{ActionDefinition, ActionId, ActionStep};
 use super::library::read_trusted_text;
 use super::template::RunValues;
-use crate::model::SettingsCategory;
+use crate::tondo_windows::SettingsDestination;
 
 /// 正在编辑哪个文件。
 #[derive(Debug, Clone)]
@@ -69,7 +69,7 @@ pub(crate) struct ActionEditor {
     pub(crate) status: EditorStatus,
     /// 返回或切换分类时有未保存的修改：要去哪，等用户选“放弃”还是“继续编辑”。
     /// 返回动作列表就是去“动作”分类。
-    pub(crate) leaving: Option<SettingsCategory>,
+    pub(crate) leaving: Option<SettingsDestination>,
     /// 预览里 `{date}` 用的值，打开时取一次。
     pub(crate) run_values: RunValues,
 }
@@ -283,8 +283,9 @@ impl ActionEditor {
     }
 
     /// 问“放弃修改？”的时候用户点了保存，而且存好了：接着去原来要去的地方。
-    pub(crate) fn saved_on_the_way_out(&self) -> Option<SettingsCategory> {
+    pub(crate) fn saved_on_the_way_out(&self) -> Option<SettingsDestination> {
         self.leaving
+            .clone()
             .filter(|_| matches!(self.status, EditorStatus::Saved) && !self.has_unsaved_changes())
     }
 

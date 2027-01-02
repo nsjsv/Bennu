@@ -12,7 +12,9 @@ use crate::app::FileBrowser;
 use crate::formatting::format_system_time;
 use crate::model::{ApplicationLogLevel, Message, SettingsSubpage};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{dependent, group, inset, link, notice, setting, Choices, Note};
+use crate::tondo_windows::page::{
+    dependent, group, inset, link, notice, setting, trailing_setting, Choices, Note,
+};
 
 /// 品牌名，不翻译。
 const APP_DISPLAY_NAME: &str = "Bennu";
@@ -74,7 +76,7 @@ impl AboutPage {
             update(UpdateMessage::CheckRequested),
         );
         let toggle = update(UpdateMessage::AutomaticToggled);
-        let automatic = setting(
+        let automatic = trailing_setting(
             tr!("Check for updates automatically"),
             Some(Note::Hint(tr!(
                 "Once a day. Only reads the latest version number from GitHub."

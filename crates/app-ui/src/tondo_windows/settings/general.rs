@@ -11,7 +11,9 @@ use crate::config::{
 };
 use crate::model::Message;
 use crate::tondo_windows::app::{InputField, WindowsApp};
-use crate::tondo_windows::page::{dependent, group, setting, unfolding, Choices, Note};
+use crate::tondo_windows::page::{
+    dependent, group, setting, trailing_setting, unfolding, Choices, Note,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GeneralPage {
@@ -142,7 +144,7 @@ impl GeneralPage {
                     Some(tr!("Graphics")),
                     vec![
                         self.gpu_use_row(),
-                        setting(
+                        trailing_setting(
                             tr!("Discrete GPU"),
                             None,
                             switch(String::new(), discrete).on_toggle(

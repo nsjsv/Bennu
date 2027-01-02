@@ -27,7 +27,7 @@ use super::over_files::held_up;
 use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
-use crate::app::asks::{admin_open_label, read_failure_lines};
+use crate::app::asks::{enter_again_label, read_failure_lines};
 use crate::app::folder_photos::folder_photo_edge;
 use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
@@ -35,8 +35,8 @@ use crate::formatting::{empty_location, hidden_items_label, EmptyLocation};
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
-    FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, RememberedPlace,
-    SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
+    FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, ReadFailureReason,
+    RememberedPlace, SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
@@ -114,21 +114,34 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         let nothing = no_entries(pane).on_focus(pane_focused(pane));
         let mut lines = read_failure_lines(&failure.reason).into_iter();
         let why = lines.next().expect("总说得出为什么进不去");
-        let lock = shell.pictures.symbol(IconSymbol::Lock);
-        let mut below: Vec<Element<MainShell>> = lines.map(blank_line).collect();
-        // 问的那一下点了取消，这里还进得去。
         let directory = (tab.location.directory()).or(tab.location.administrator_directory());
-        below.extend(directory.map(|directory| {
-            let opened = AdminFolderMessage::Opened(directory.to_path_buf());
-            button(admin_open_label(&failure.reason))
+        let (symbol, again) = match &failure.reason {
+            ReadFailureReason::Unreadable(_) => (
+                IconSymbol::TriangleAlert,
+                Some(Message::PaneReloadRequested(pane)),
+            ),
+            // 问的那一下点了取消，这里还进得去。
+            ReadFailureReason::PermissionDenied
+            | ReadFailureReason::NotAuthorized
+            | ReadFailureReason::AdministratorFailed(_) => {
+                let opened = directory.map(|directory| {
+                    Message::AdminFolder(AdminFolderMessage::Opened(directory.to_path_buf()))
+                });
+                (IconSymbol::Lock, opened)
+            }
+        };
+        let mut below: Vec<Element<MainShell>> = lines.map(blank_line).collect();
+        below.extend(again.map(|again| {
+            button(enter_again_label(&failure.reason))
                 .on_press(move |shell: &mut MainShell| {
                     // 打开的是拿着键盘的那个窗格。
                     shell.dispatch(Message::PaneFocused(pane));
-                    shell.dispatch(Message::AdminFolder(opened.clone()));
+                    shell.dispatch(again.clone());
                 })
                 .into()
         }));
-        return noted(nothing.into(), blank(lock, why, below));
+        let symbol = shell.pictures.symbol(symbol);
+        return noted(nothing.into(), blank(symbol, why, below));
     }
     let place = tab.seen_places.list(&tab.location);
     let list = match tab.view_mode() {

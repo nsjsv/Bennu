@@ -557,18 +557,11 @@ impl ConvertState {
         }
     }
 
-    pub(crate) fn source_count(&self) -> usize {
-        self.image
-            .as_ref()
-            .map_or(0, |section| section.sources.paths.len())
-            + self
-                .video
-                .as_ref()
-                .map_or(0, |section| section.sources.paths.len())
-            + self
-                .audio
-                .as_ref()
-                .map_or(0, |section| section.sources.paths.len())
+    pub(crate) fn sources(&self) -> Vec<&PathBuf> {
+        let images = self.image.iter().flat_map(|image| &image.sources.paths);
+        let videos = self.video.iter().flat_map(|video| &video.sources.paths);
+        let audios = self.audio.iter().flat_map(|audio| &audio.sources.paths);
+        images.chain(videos).chain(audios).collect()
     }
 
     pub(crate) fn apply(&mut self, edit: ConvertEdit) {
@@ -666,7 +659,7 @@ impl ConvertState {
 
     pub(crate) fn requests(&self) -> Result<Vec<ConversionRequest>, ConvertInputError> {
         let plan = self.plan()?;
-        let mut requests = Vec::with_capacity(self.source_count());
+        let mut requests = Vec::new();
         for (sources, settings) in plan.groups {
             requests.extend(
                 sources

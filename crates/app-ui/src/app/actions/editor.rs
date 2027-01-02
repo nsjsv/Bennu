@@ -12,6 +12,7 @@ use crate::actions::editor::{
 use crate::actions::{ensure_action_folder, ActionId, ActionStep, RunValues};
 use crate::app::FileBrowser;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
+use crate::tondo_windows::SettingsDestination;
 use file_operations::QueuedFileOperation;
 
 #[derive(Debug, Clone)]
@@ -93,7 +94,7 @@ impl FileBrowser {
                 match editor.saved_on_the_way_out() {
                     Some(destination) => {
                         self.settings_subpage = None;
-                        self.select_settings_category(destination)
+                        self.open_settings_page(destination)
                     }
                     None => Task::none(),
                 }
@@ -123,12 +124,14 @@ impl FileBrowser {
                 ])
             }
             EditorMessage::LeaveConfirmed => {
-                let Some(destination) = self.action_editor().and_then(|editor| editor.leaving)
+                let Some(destination) = self
+                    .action_editor()
+                    .and_then(|editor| editor.leaving.clone())
                 else {
                     return Task::none();
                 };
                 self.settings_subpage = None;
-                self.select_settings_category(destination)
+                self.open_settings_page(destination)
             }
             EditorMessage::LeaveCanceled => {
                 if let Some(editor) = self.action_editor_mut() {
@@ -157,11 +160,11 @@ impl FileBrowser {
     /// 记下要去哪，先不走，等用户选“放弃”或“继续编辑”。
     pub(in crate::app) fn action_editor_holds_back(
         &mut self,
-        destination: SettingsCategory,
+        destination: &SettingsDestination,
     ) -> bool {
         match self.action_editor_mut() {
             Some(editor) if editor.has_unsaved_changes() => {
-                editor.leaving = Some(destination);
+                editor.leaving = Some(destination.clone());
                 true
             }
             _ => false,

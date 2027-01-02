@@ -65,6 +65,25 @@ fn browser_showing(path: &Path, discovery: DirectoryDiscovery) -> FileBrowser {
     browser
 }
 
+/// 展开 `folder`（多栏里是打开它那一栏），已经读完了。
+fn unfold(browser: &mut FileBrowser, folder: &Path, discovery: DirectoryDiscovery) {
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.tab_mut().expanded_directories.insert(
+        folder.to_path_buf(),
+        ExpandedDirectory {
+            entries: listing.display_entries,
+            listing_source: Some(listing.source),
+            status: ExpandedDirectoryStatus::Loaded,
+            load_generation: 0,
+            load_cancel: None,
+            directory_order_phase: DirectoryOrderPhase::Ready {
+                field: file_core::SortField::Name,
+                direction: file_core::SortDirection::Ascending,
+            },
+        },
+    );
+}
+
 /// 状态栏显示的（统计在后台数，这里当场数完再看）。
 fn status(browser: &mut FileBrowser) -> (Option<u64>, Option<usize>) {
     browser.count_directory_totals_now();
@@ -89,6 +108,36 @@ async fn totals_wait_for_every_file_size_then_sum_the_visible_files() {
     // 补信息的结果作为消息到达时文件信息版本号加一（`accept_directory_metadata_resolution`）。
     browser.entry_metadata_revision += 1;
     assert_eq!(status(&mut browser), (Some(3 + 5), Some(1)));
+}
+
+/// 多栏里选中一个压缩包，最深的那一栏是它里面；列表里有展开的文件夹，选中的可能在它里面：一共多大和选中的比不着，
+/// 不写。
+#[tokio::test]
+async fn the_total_is_left_out_when_what_is_chosen_lies_outside_the_folder_shown() {
+    let directory = tempfile::tempdir().unwrap();
+    write_fixture(directory.path());
+    let discovery = discover(directory.path()).await;
+    resolve_all(&discovery).await;
+    let mut browser = browser_showing(directory.path(), discovery);
+    browser
+        .tab_mut()
+        .selected_paths
+        .extend([directory.path().join("a.txt")]);
+    assert_eq!(status(&mut browser).0, Some(3 + 5));
+    browser.tab_mut().selected_paths = [directory.path().to_path_buf()].into_iter().collect();
+    assert_eq!(status(&mut browser).0, None);
+
+    let sub = directory.path().join("sub");
+    std::fs::write(sub.join("large.bin"), [0; 50]).unwrap();
+    let inside = discover(&sub).await;
+    resolve_all(&inside).await;
+    let tab = browser.tab_mut();
+    tab.choose_view_mode(BrowserViewMode::List);
+    tab.selected_paths = [sub.join("large.bin")].into_iter().collect();
+    unfold(&mut browser, &sub, inside);
+    assert_eq!(status(&mut browser).0, None);
+    browser.tab_mut().selected_paths.clear();
+    assert_eq!(status(&mut browser).0, Some(3 + 5), "没选时照样写一共多大");
 }
 
 /// 底栏的选中统计按输入记住：选中文件的大小还没补齐时跟着文件信息版本号重算。
@@ -177,23 +226,7 @@ async fn columns_report_the_deepest_open_column() {
     let mut browser = browser_showing(root.path(), root_discovery);
     browser.tab_mut().choose_view_mode(BrowserViewMode::Columns);
     browser.tab_mut().deepest_open_column_directory = Some(column.clone());
-    browser.tab_mut().expanded_directories.insert(
-        column,
-        ExpandedDirectory {
-            entries: crate::model::PrebuiltDirectoryDiscovery::build(column_discovery.clone())
-                .display_entries,
-            listing_source: Some(
-                crate::model::PrebuiltDirectoryDiscovery::build(column_discovery).source,
-            ),
-            status: ExpandedDirectoryStatus::Loaded,
-            load_generation: 0,
-            load_cancel: None,
-            directory_order_phase: DirectoryOrderPhase::Ready {
-                field: file_core::SortField::Name,
-                direction: file_core::SortDirection::Ascending,
-            },
-        },
-    );
+    unfold(&mut browser, &column, column_discovery);
 
     assert_eq!(status(&mut browser), (Some(256), Some(0)));
 }

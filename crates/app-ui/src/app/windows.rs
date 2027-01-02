@@ -9,7 +9,7 @@ use super::Modal;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
 use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::{
-    SettingPlace, SettingsWindow, SideWindow, SoughtSetting, TondoWindows, WindowsSnapshot,
+    SettingsDestination, SettingsWindow, SideWindow, SoughtSetting, TondoWindows, WindowsSnapshot,
     SETTINGS_WINDOW_KEY,
 };
 use crate::ui_request::UiRequest;
@@ -91,9 +91,15 @@ impl FileBrowser {
     }
 
     pub(super) fn select_settings_category(&mut self, category: SettingsCategory) -> Task<Message> {
-        if self.action_editor_holds_back(category) {
+        self.open_settings_page(category.into())
+    }
+
+    /// 换到一类；说了里面的一处就滚到那里、亮一下。正编辑着没保存的动作时先问，答了放弃再去。
+    pub(super) fn open_settings_page(&mut self, destination: SettingsDestination) -> Task<Message> {
+        if self.action_editor_holds_back(&destination) {
             return Task::none();
         }
+        let SettingsDestination { category, place } = destination;
         self.shortcut_capture = None;
         self.search_service.cancel_force_restart_confirmation();
         self.search_service.cancel_turn_off();
@@ -103,22 +109,9 @@ impl FileBrowser {
         }
         self.selected_settings_category = category;
         self.settings_subpage = None;
-        self.sought_setting = None;
-        self.refresh_visible_settings_page()
-    }
-
-    /// 跳到一类里的一处：那一页滚到它那里、亮一下。正编辑着没保存的动作时先问，不跳。
-    pub(super) fn seek_setting(
-        &mut self,
-        category: SettingsCategory,
-        place: SettingPlace,
-    ) -> Task<Message> {
         let turn = self.sought_setting.as_ref().map_or(0, |last| last.turn + 1);
-        let shown = self.select_settings_category(category);
-        if self.settings_subpage.is_none() {
-            self.sought_setting = Some(SoughtSetting { place, turn });
-        }
-        shown
+        self.sought_setting = place.map(|place| SoughtSetting { place, turn });
+        self.refresh_visible_settings_page()
     }
 
     pub(super) fn select_settings_subpage(&mut self, subpage: SettingsSubpage) -> Task<Message> {
@@ -128,7 +121,7 @@ impl FileBrowser {
 
     pub(super) fn close_settings_subpage(&mut self) -> Task<Message> {
         // 编辑页是“动作”分类下的二级页：返回就是回到动作列表。
-        if self.action_editor_holds_back(SettingsCategory::Actions) {
+        if self.action_editor_holds_back(&SettingsCategory::Actions.into()) {
             return Task::none();
         }
         self.settings_subpage = None;

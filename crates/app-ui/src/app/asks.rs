@@ -270,7 +270,7 @@ pub(crate) fn admin_open(prompt: &AdminOpenPrompt) -> Ask {
         answers: vec![
             cancel(dismissed.clone()),
             answer(
-                admin_open_label(&prompt.reason),
+                enter_again_label(&prompt.reason),
                 AnswerLook::Suggested,
                 Message::AdminFolder(AdminFolderMessage::Opened(prompt.directory.clone())),
             ),
@@ -280,12 +280,12 @@ pub(crate) fn admin_open(prompt: &AdminOpenPrompt) -> Ask {
 }
 
 /// 进不去时那个按钮写什么。
-pub(crate) fn admin_open_label(reason: &ReadFailureReason) -> String {
+pub(crate) fn enter_again_label(reason: &ReadFailureReason) -> String {
     match reason {
         ReadFailureReason::PermissionDenied => tr!("Open as Administrator"),
-        ReadFailureReason::NotAuthorized | ReadFailureReason::AdministratorFailed(_) => {
-            tr!("Retry")
-        }
+        ReadFailureReason::NotAuthorized
+        | ReadFailureReason::AdministratorFailed(_)
+        | ReadFailureReason::Unreadable(_) => tr!("Retry"),
     }
 }
 
@@ -300,6 +300,7 @@ pub(crate) fn read_failure_lines(reason: &ReadFailureReason) -> Vec<String> {
         ReadFailureReason::AdministratorFailed(reason) => {
             vec![tr!("Could not open as administrator: %1", reason)]
         }
+        ReadFailureReason::Unreadable(reason) => vec![reason.clone()],
     }
 }
 
@@ -357,6 +358,16 @@ pub(crate) fn into_subtitle(subject: &str, directory: &Path) -> String {
         format_middle_ellipsized_text(subject, SUBTITLE_NAME_MAX_CHARS),
         format_middle_ellipsized_text(&path_name(directory), SUBTITLE_NAME_MAX_CHARS)
     )
+}
+
+/// 框里说的是哪几个：一个就写名字，多了写几个。
+pub(crate) fn sources_subject(sources: &[impl AsRef<Path>]) -> String {
+    match sources {
+        [source] => {
+            format_middle_ellipsized_text(&path_name(source.as_ref()), SUBTITLE_NAME_MAX_CHARS)
+        }
+        sources => tr!("%1 items", sources.len()),
+    }
 }
 
 /// 路径最后一段；根目录这类没有名字的用整个路径。

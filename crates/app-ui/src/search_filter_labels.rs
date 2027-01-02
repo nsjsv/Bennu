@@ -117,12 +117,13 @@ pub(crate) fn types_label(
 
 /// 「任意时间」或「修改于近 7 天」。
 pub(crate) fn time_label(filters: &SearchFilterPresetState) -> String {
-    if filters.date_preset == SearchDatePreset::Any {
-        return filters.date_preset.label();
-    }
     let preset = filters.date_preset.label();
+    if filters.date_preset == SearchDatePreset::Any {
+        return preset;
+    }
     match filters.date_field {
-        SearchDateField::Modified => tr!("Modified · %1", preset),
+        // 多半就是它，按钮上不写：英文里写了，这一排放不下结果数，列表跟着往下跳一行。
+        SearchDateField::Modified => preset,
         SearchDateField::Created => tr!("Created · %1", preset),
         SearchDateField::Accessed => tr!("Accessed · %1", preset),
     }

@@ -1,14 +1,15 @@
-//! 设置窗口分类栏顶上的搜索：打了字，分类换成搜到的那几项，还按分类排，分类带着图标，底下一条条是它里面的设置。
+//! 设置窗口分类栏顶上的搜索：打了字，分类换成搜到的那几项，还按分类放，分类带着图标，底下一条条是它里面的设置；名字
+//! 对得上的在前，只是别的叫法对得上的在后。
 //! 点一条跳到那一页、那一行（[`crate::app::FileBrowser::seek_setting`]），回车跳第一条。
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    container, fill, nav, nav_entry, text, text_input, Align, Edges, Element, NavEntry, NavMark,
-    TextSize, Tone,
+    column, container, fill, icon, item, nav_sizes, paragraph, row, swap, text, text_input, Align,
+    Corner, Edges, Element, TextSize, Tone,
 };
 
 use super::chrome::RAIL;
-use super::names::{matching_settings, SettingPlace};
+use super::names::{matching_settings, Nearness, SettingPlace, SettingsDestination};
 use super::SettingsSnapshot;
 use crate::app::toolbar_palette::entry_matches;
 use crate::model::{Message, SettingsCategory};
@@ -36,18 +37,22 @@ impl SettingsSearch {
         let needle = self.words.trim().to_lowercase();
         let settings = matching_settings(&self.words);
         let categories = RAIL.iter().copied().flatten().copied();
-        categories
-            .map(|category| {
-                let inside = settings.iter().filter(|each| each.category == category);
-                FoundCategory {
-                    category,
-                    places: inside.map(|each| each.place.clone()).collect(),
-                }
-            })
-            .filter(|found| {
-                !found.places.is_empty() || entry_matches(&found.category.label(), &needle)
-            })
-            .collect()
+        let found = categories.filter_map(|category| {
+            let inside = settings
+                .iter()
+                .filter(|(_, each)| each.category == category);
+            let named = entry_matches(&category.label(), &needle).then_some(Nearness::Named);
+            let nearest = inside
+                .clone()
+                .map(|(nearness, _)| *nearness)
+                .chain(named)
+                .min()?;
+            let places = inside.map(|(_, each)| each.place.clone()).collect();
+            Some((nearest, FoundCategory { category, places }))
+        });
+        let mut found: Vec<_> = found.collect();
+        found.sort_by_key(|(nearest, _)| *nearest);
+        found.into_iter().map(|(_, found)| found).collect()
     }
 
     /// 回车跳到哪：头一条设置；只对上了分类的名字就是那一类。
@@ -76,7 +81,7 @@ pub(super) fn field(app: &WindowsApp) -> Element<WindowsApp> {
             }
         })
         .width(fill());
-    // 空着时 Esc 照常关窗口。
+    // 空着时 Esc 和别的输入框一样先离开它，再按一下关窗口。
     match search.searching() {
         true => field.on_cancel(|app: &mut WindowsApp| app.settings_search.words.clear()),
         false => field,
@@ -100,31 +105,62 @@ pub(super) fn results(app: &WindowsApp, settings: &SettingsSnapshot) -> Element<
         Some(sought) => Found::Setting(settings.category, sought.place.clone()),
         None => Found::Category(settings.category),
     };
-    let mut listed = nav(here).width(fill());
-    for FoundCategory { category, places } in found {
-        let heading = nav_entry(
-            category.label(),
-            app.symbol(category.icon()),
-            Found::Category(category),
-        );
+    let listed = found.into_iter().map(|FoundCategory { category, places }| {
+        let heading = icon(app.symbol(category.icon())).size(nav_sizes::ICON);
+        let heading = row![heading, text(category.label())].gap(nav_sizes::ICON_GAP);
+        let heading = found_row(heading, nav_sizes::INSET, Found::Category(category), &here);
         let places = places.into_iter().map(|place| {
-            let name = place.name().to_owned();
-            nav_entry(name, NavMark::Blank, Found::Setting(category, place))
+            // 分类栏窄，长名字（英文的）折行：截掉后半句分不出是哪一条。
+            let name = paragraph(place.name().to_owned()).selectable(false);
+            found_row(
+                name,
+                nav_sizes::LABEL,
+                Found::Setting(category, place),
+                &here,
+            )
         });
-        let entries: Vec<NavEntry<WindowsApp, Found>> =
-            std::iter::once(heading).chain(places).collect();
-        listed = listed.section("", entries);
-    }
-    listed
-        .on_select(|app: &mut WindowsApp, found| app.go_to(found))
+        let rows = std::iter::once(heading).chain(places).collect();
+        column(rows).gap(nav_sizes::ROW_GAP).into()
+    });
+    container(column(listed.collect()).gap(nav_sizes::QUIET_GAP))
+        .padding(Edges {
+            top: nav_sizes::TOP,
+            ..Edges::ZERO
+        })
         .into()
+}
+
+/// 搜到的一行，字离左边 `inset`；正看着的那一处垫着选中的底。再点一次也跳：滚走了、淡掉了的重新来。
+fn found_row(
+    name: impl Into<Element<WindowsApp>>,
+    inset: f32,
+    found: Found,
+    here: &Found,
+) -> Element<WindowsApp> {
+    let is_here = found == *here;
+    let face = container(name)
+        .padding(Edges {
+            left: inset,
+            ..Edges::symmetric(7.0, nav_sizes::INSET)
+        })
+        .corner(Corner::Control)
+        .width(fill());
+    let face = match is_here {
+        true => face.background(Tone::AccentSoft),
+        false => face,
+    };
+    let row = item(face).on_press(move |app: &mut WindowsApp| app.go_to(found.clone()));
+    swap(Element::from(row).key(is_here)).crossfading().into()
 }
 
 impl WindowsApp {
     fn go_to(&self, found: Found) {
         self.send(match found {
             Found::Category(category) => Message::SettingsCategorySelected(category),
-            Found::Setting(category, place) => Message::SettingSought(category, place),
+            Found::Setting(category, place) => Message::SettingSought(SettingsDestination {
+                category,
+                place: Some(place),
+            }),
         });
     }
 

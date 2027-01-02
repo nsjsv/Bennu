@@ -1,9 +1,11 @@
 //! 界面线程上的 Tondo 应用：状态是主窗口交来的快照，操作造主窗口的 [`Message`] 送回去。开着哪些窗口照快照报，
 //! 窗口管理器要关、按 Esc 都只告诉主窗口，等它交来的快照里没有了才关。
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bennu_tondo::launch_tokens::LaunchTokens;
+use bennu_tondo::thumbnails::decode;
 use tokio::sync::mpsc;
 use tondo::{Key, KeyInput, Modifiers, WindowState};
 use tondo_ui::{
@@ -160,6 +162,20 @@ impl WindowsApp {
             settings_search: SettingsSearch::default(),
             lifted_button: None,
         }
+    }
+
+    /// 在后台解 `path` 这张缩略图，解好了交回界面线程。
+    pub(super) fn decode_apart(
+        &self,
+        path: PathBuf,
+        decoded: impl FnOnce(&mut Self, Option<tondo::Image>) + Send + 'static,
+    ) {
+        let link = self.link.lock().expect("拿着锁时不会出错，见 `started`");
+        let handle = link.handle.clone().expect("画界面时框架已经开始跑了");
+        self.executor.spawn_blocking(move || {
+            let image = decode(&path);
+            handle.update(move |app| decoded(app, image));
+        });
     }
 
     pub(super) fn show(&mut self, snapshot: WindowsSnapshot) {

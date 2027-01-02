@@ -10,10 +10,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Loading preview...", "正在加载预览..."),
     (
         "Preview is only available for directories, archives, audio files, images, and text files",
-        "仅支持预览文件夹、归档、音频、图像和文本文件",
+        "仅支持预览文件夹、压缩包、音频、图像和文本文件",
     ),
     ("Empty directory", "空文件夹"),
-    ("Empty archive", "空归档"),
+    ("Empty archive", "空的压缩包"),
     ("Could not load: %1", "无法加载：%1"),
     ("Pin", "固定"),
     ("Unpin", "取消固定"),

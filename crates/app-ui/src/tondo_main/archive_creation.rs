@@ -15,7 +15,7 @@ use crate::app::archive_creation::{
     ARCHIVE_VOLUME_CHOICES,
 };
 use crate::app::archive_password::ArchivePasswordDraft;
-use crate::app::asks::{into_subtitle, path_name};
+use crate::app::asks::{into_subtitle, path_name, sources_subject};
 use crate::model::Message;
 
 pub(super) const WIDTH: f32 = 480.0;
@@ -186,10 +186,5 @@ fn password(state: &ArchiveCreationState) -> Element<MainShell> {
 }
 
 fn sources_into_target(state: &ArchiveCreationState) -> String {
-    let sources = match state.sources() {
-        [] => tr!("No selected items"),
-        [source] => path_name(source),
-        sources => tr!("%1 items", sources.len()),
-    };
-    into_subtitle(&sources, state.target_directory())
+    into_subtitle(&sources_subject(state.sources()), state.target_directory())
 }

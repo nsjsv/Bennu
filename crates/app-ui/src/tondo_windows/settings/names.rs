@@ -32,6 +32,22 @@ pub(crate) struct SettingName {
     pub(crate) also: String,
 }
 
+/// 要去设置的哪里：一类，或者里面的一处。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SettingsDestination {
+    pub(crate) category: SettingsCategory,
+    pub(crate) place: Option<SettingPlace>,
+}
+
+impl From<SettingsCategory> for SettingsDestination {
+    fn from(category: SettingsCategory) -> Self {
+        Self {
+            category,
+            place: None,
+        }
+    }
+}
+
 /// 设置里正找着的那一处。又找一次（同一页里的另一行、同一行再来一遍）`turn` 就换一个，那一页重新来过。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SoughtSetting {
@@ -56,14 +72,32 @@ impl SettingName {
         }
     }
 
-    /// `needle` 是去掉头尾空白、变成小写的。别的叫法从词头认（拼音也是）：一两个字母不该把半页都列出来。
-    fn matches(&self, needle: &str) -> bool {
-        entry_matches(self.place.name(), needle)
-            || self
-                .also
-                .split(' ')
-                .any(|other| name_matches(other, needle))
+    /// 对得上时是怎么对上的。`needle` 是去掉头尾空白、变成小写的。别的叫法、名字中间的拼音从词头认，中间的要两个字母起：一两个
+    /// 字母不该把半页都列出来。
+    fn nearness(&self, needle: &str) -> Option<Nearness> {
+        let name = self.place.name();
+        let mut others = self.also.split(' ');
+        if entry_matches(name, needle) {
+            Some(Nearness::Named)
+        } else if others.any(|other| name_matches(other, needle)) {
+            Some(Nearness::AlsoCalled)
+        } else {
+            let mut tails = name.char_indices().skip(1).map(|(at, _)| &name[at..]);
+            (needle.len() > 1 && tails.any(|tail| name_matches(tail, needle)))
+                .then_some(Nearness::Inside)
+        }
     }
+}
+
+/// 打的字和一项设置多近，近的在前。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Nearness {
+    /// 就是它的名字。
+    Named,
+    /// 是它别的叫法。
+    AlsoCalled,
+    /// 是名字中间几个字的拼音。
+    Inside,
 }
 
 /// 各页里的设置，照分类栏和页里的先后。
@@ -336,8 +370,8 @@ pub(crate) fn setting_names() -> Vec<SettingName> {
     names
 }
 
-/// 名字、别的叫法里有 `words` 的，照设置里的先后。快捷键那一页的每个命令也算：搜「复制」能找到改它的键的那一行。
-pub(crate) fn matching_settings(words: &str) -> Vec<SettingName> {
+/// 名字、别的叫法里有 `words` 的，对得近的在前，一样近的照设置里的先后。快捷键那一页的每个命令也算：搜「复制」能找到改它的键的那一行。
+pub(crate) fn matching_settings(words: &str) -> Vec<(Nearness, SettingName)> {
     let needle = words.trim().to_lowercase();
     let commands = ShortcutAction::all().iter().map(|action| {
         let key = action.config_key().replace('_', " ");
@@ -350,6 +384,10 @@ pub(crate) fn matching_settings(words: &str) -> Vec<SettingName> {
         .rposition(|name| name.category == SettingsCategory::Shortcuts)
         .expect("快捷键那一类有自己的一项");
     names.splice(after + 1..after + 1, commands);
-    names.retain(|name| name.matches(&needle));
-    names
+    let near = names
+        .into_iter()
+        .filter_map(|name| Some((name.nearness(&needle)?, name)));
+    let mut near: Vec<_> = near.collect();
+    near.sort_by_key(|(nearness, _)| *nearness);
+    near
 }

@@ -16,6 +16,7 @@ use crate::super_box::{
 use crate::terminal_panel::session::SessionId;
 use crate::tondo_windows::setting_names;
 use crate::ui_request::ClipboardTarget;
+use crate::tondo_windows::SettingsDestination;
 use file_operations::QueuedFileOperation;
 
 #[derive(Debug, Clone)]
@@ -499,7 +500,9 @@ impl FileBrowser {
                 self.select_settings_category(category),
             ]),
             BoxTarget::Setting(category, place) => {
-                Task::batch([self.open_settings(), self.seek_setting(category, place)])
+                let place = Some(place);
+                let page = SettingsDestination { category, place };
+                Task::batch([self.open_settings(), self.open_settings_page(page)])
             }
             BoxTarget::Folder(path) => self.navigate_to(path, NavigationMode::RecordHistory),
             BoxTarget::SmartFolder(query) => self.open_smart_folder(&query),

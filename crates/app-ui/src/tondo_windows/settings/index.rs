@@ -15,7 +15,7 @@ use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::{IndexPower, Message, SearchPathEntryKind};
 use crate::tondo_windows::app::{InputField, WindowsApp};
 use crate::tondo_windows::page::{
-    described_group, group, inset, notice, setting, trailing_setting, wide_setting, Note,
+    described_group, group, inset, notice, trailing_setting, wide_setting, Note,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,7 +112,7 @@ impl IndexPage {
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        let switch_row = setting(
+        let switch_row = trailing_setting(
             tr!("Enable Indexing"),
             self.switch_note.clone(),
             switch(String::new(), self.on).on_toggle(|app: &mut WindowsApp, _| {
@@ -143,7 +143,7 @@ impl IndexPage {
         groups.push(busiest_group(&details.busiest));
         let contents = match details.contents {
             None => notice(Note::Hint(tr!("Loading index settings..."))),
-            Some(enabled) => setting(
+            Some(enabled) => trailing_setting(
                 tr!("Index File Contents"),
                 Some(Note::Hint(tr!(
                     "Maximum content extraction: %1",

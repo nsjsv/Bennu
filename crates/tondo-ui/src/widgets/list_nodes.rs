@@ -39,13 +39,17 @@ impl<S: 'static> List<S> {
             Rows::Items(build) => twig(build(app, index)),
             Rows::Table(table) => {
                 let branching = branching(&table.columns);
-                let cells = (0..table.columns.len())
-                    .map(|column| match column == branching {
-                        true => twig((table.cell)(app, index, column)),
-                        false => (table.cell)(app, index, column),
-                    })
-                    .collect();
-                detail_row(table.columns.clone(), cells)
+                let cells = table.columns.iter().enumerate();
+                let cells = cells.map(|(column, head)| {
+                    let content = (table.cell)(app, index, column);
+                    let cell = match column == branching {
+                        true => twig(content),
+                        false => content,
+                    };
+                    // 多出一列、换了先后时各格还是各自的：按位置认，新的一列会接着写旁边那一列的字。
+                    cell.key(&head.title)
+                });
+                detail_row(table.columns.clone(), cells.collect())
             }
         };
         let entry = Entry {

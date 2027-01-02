@@ -26,7 +26,7 @@ mod transfer;
 use bennu_state::StoredWindowSize;
 
 pub(super) use chrome::MIN_SIZE;
-pub(crate) use names::{setting_names, SettingPlace, SoughtSetting};
+pub(crate) use names::{setting_names, SettingPlace, SettingsDestination, SoughtSetting};
 pub(super) use snapshot::SettingsSnapshot;
 
 /// 记住的窗口大小里设置窗口用的名字。

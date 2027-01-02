@@ -8,6 +8,7 @@ use crate::app::actions::RunPlan;
 use crate::config::{self, UiLanguage};
 use crate::model::BrowserLocation;
 use crate::app::task_driving_tests::drive;
+use crate::tondo_windows::{SettingPlace, SettingsDestination};
 
 fn sources(folder: &Path) -> ActionSources {
     ActionSources {
@@ -119,9 +120,15 @@ async fn an_edit_keeps_the_comments_and_leaving_with_changes_asks_first() {
 
     edit(&mut browser, DraftEdit::Name("打成 zip".to_owned())).await;
     drop(browser.update(Message::SettingsSubpageClosed));
-    assert_eq!(editor(&browser).leaving, Some(SettingsCategory::Actions));
+    assert_eq!(
+        editor(&browser).leaving,
+        Some(SettingsCategory::Actions.into())
+    );
     drop(browser.update(Message::SettingsCategorySelected(SettingsCategory::General)));
-    assert_eq!(editor(&browser).leaving, Some(SettingsCategory::General));
+    assert_eq!(
+        editor(&browser).leaving,
+        Some(SettingsCategory::General.into())
+    );
     assert_eq!(
         browser.selected_settings_category,
         SettingsCategory::Actions
@@ -149,15 +156,19 @@ async fn discarding_goes_where_the_user_was_heading() {
     let mut browser = browser_with_actions(&folder);
     open_commented(&mut browser, &folder).await;
     edit(&mut browser, DraftEdit::StepAdded).await;
-    drop(browser.update(Message::SettingsCategorySelected(
-        SettingsCategory::Shortcuts,
-    )));
+    let corners = SettingPlace::Row("Rounded corners".to_owned());
+    drop(browser.update(Message::SettingSought(SettingsDestination {
+        category: SettingsCategory::Appearance,
+        place: Some(corners.clone()),
+    })));
     send(&mut browser, EditorMessage::LeaveConfirmed).await;
     assert!(browser.settings_subpage.is_none());
     assert_eq!(
         browser.selected_settings_category,
-        SettingsCategory::Shortcuts
+        SettingsCategory::Appearance
     );
+    let sought = browser.sought_setting.as_ref().map(|sought| &sought.place);
+    assert_eq!(sought, Some(&corners), "搜到的那一行也还记得");
     assert_eq!(
         std::fs::read_to_string(folder.join("打包.toml")).unwrap(),
         COMMENTED

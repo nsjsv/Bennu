@@ -127,7 +127,7 @@ impl TransferPage {
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        let mut rows = vec![setting(
+        let mut rows = vec![trailing_setting(
             tr!("Receive files"),
             Some(Note::Hint(tr!(
                 "When off, other devices cannot find this computer. You can still send files."
@@ -174,7 +174,7 @@ impl TransferPage {
             ))
         });
         rows.push(unfolding(
-            setting(
+            trailing_setting(
                 tr!("Require PIN to receive"),
                 None,
                 switch(String::new(), self.pin.is_some()).on_toggle(|app: &mut WindowsApp, _| {

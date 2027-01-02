@@ -21,6 +21,8 @@ type Sought<S> = Rc<dyn Fn(&S) -> bool>;
 pub struct Spotlight<S: 'static> {
     content: Content<S>,
     sought: Sought<S>,
+    /// 底的上下各比内容多出多少（逻辑像素）。
+    spill: f32,
     state: Light,
 }
 
@@ -45,7 +47,16 @@ pub fn spotlight<S: 'static>(
     Spotlight {
         content: Content::new(content),
         sought: Rc::new(sought),
+        spill: 0.0,
         state: Light::Unasked,
+    }
+}
+
+impl<S: 'static> Spotlight<S> {
+    /// 内容自己上下不留白时（一组，头一行就是小标题），底往上下各多垫 `spill`，不贴着字。
+    pub fn spill(mut self, spill: f32) -> Self {
+        self.spill = spill;
+        self
     }
 }
 
@@ -54,6 +65,7 @@ impl<S: 'static> Widget<S> for Spotlight<S> {
         let incoming: Spotlight<S> = newer(newer_widget);
         self.content = incoming.content;
         self.sought = incoming.sought;
+        self.spill = incoming.spill;
         Change::NONE
     }
 
@@ -89,7 +101,18 @@ impl<S: 'static> Widget<S> for Spotlight<S> {
         let soft = cx.theme.palette.accent_soft;
         let alpha = soft.a * f32::from(*painted) / 255.0;
         let radius = cx.px(cx.theme.radius.row);
-        painter.fill_rounded_rect(cx.bounds, radius, soft.with_alpha(alpha));
+        let spill = cx.px(self.spill).round() as i32;
+        let wash = Rect::new(
+            cx.bounds.x,
+            cx.bounds.y - spill,
+            cx.bounds.width,
+            cx.bounds.height + 2 * spill,
+        );
+        painter.fill_rounded_rect(wash, radius, soft.with_alpha(alpha));
+    }
+
+    fn reach(&self) -> f32 {
+        self.spill
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

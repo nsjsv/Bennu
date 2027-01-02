@@ -366,6 +366,8 @@ pub(crate) enum Message {
     Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
     /// 别的程序拖来放下的文件，地址解好了。
     DroppedPathsRead(FileDropTarget, Result<Vec<PathBuf>, String>),
+    /// 这个窗格看着的地方读不了，按了「重试」。
+    PaneReloadRequested(BrowserPaneId),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
     PaneFocused(BrowserPaneId),
     /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。
@@ -585,7 +587,7 @@ pub(crate) enum Message {
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
     /// 搜到了，跳到这一类里的这一处。
-    SettingSought(SettingsCategory, crate::tondo_windows::SettingPlace),
+    SettingSought(crate::tondo_windows::SettingsDestination),
     /// 用 Tondo 画的窗口被关掉了：窗口管理器的关闭、它自己的关闭按钮。
     SideWindowClosed(crate::tondo_windows::SideWindow),
     /// 用 Tondo 画的窗口里控件没用掉的键（Esc、快捷键）。

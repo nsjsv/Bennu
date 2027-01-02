@@ -6,7 +6,7 @@ use file_search::{SearchPathPreferences, VersionedSearchPathPreferences};
 
 use super::*;
 use crate::model::{SearchEndpointState, SearchServiceDiagnostic, SearchServiceDiagnosticKind};
-use crate::tondo_windows::{setting_names, SettingPlace, SoughtSetting};
+use crate::tondo_windows::{setting_names, SettingPlace, SettingsDestination, SoughtSetting};
 
 /// 名单里的每一处在它那一页上都真有，跳过去会亮。
 #[test]
@@ -92,20 +92,49 @@ fn enter_goes_to_the_first_match_and_a_click_to_that_one() {
     window.sent();
     window.key(Key::Enter, None, Modifiers::default());
     let sent = window.sent();
-    let sought = |name: &str| SettingPlace::Row(name.to_owned());
+    let sought = |name: &str| SettingsDestination {
+        category: SettingsCategory::Appearance,
+        place: Some(SettingPlace::Row(name.to_owned())),
+    };
     assert!(
-        matches!(sent.as_slice(), [Message::SettingSought(SettingsCategory::Appearance, place)]
-            if *place == sought("Interface font")),
+        matches!(sent.as_slice(), [Message::SettingSought(to)] if *to == sought("Interface font")),
         "{sent:?}"
     );
     let spot = window.words("Text size");
     window.click(spot);
     let sent = window.sent();
     assert!(
-        matches!(sent.as_slice(), [Message::SettingSought(SettingsCategory::Appearance, place)]
-            if *place == sought("Text size")),
+        matches!(sent.as_slice(), [Message::SettingSought(to)] if *to == sought("Text size")),
         "{sent:?}"
     );
+}
+
+/// 正看着的那一条再点一次也跳：滚走了、亮过了的重新来。
+#[test]
+fn the_setting_already_shown_can_be_sought_again() {
+    let mut browser = browser_on(SettingsCategory::Appearance);
+    let place = SettingPlace::Row("Text size".to_owned());
+    browser.sought_setting = Some(SoughtSetting { place, turn: 0 });
+    let mut window = open(&browser);
+    type_in_search(&mut window, "font");
+    window.sent();
+    let spot = window.words("Text size");
+    window.click(spot);
+    assert!(matches!(
+        window.sent().as_slice(),
+        [Message::SettingSought(..)]
+    ));
+}
+
+/// 名字就是它的排在前面，只是别的叫法对得上的在后。
+#[test]
+fn a_setting_by_that_name_comes_before_ones_also_called_that() {
+    let named: Vec<_> = super::super::names::matching_settings("font")
+        .into_iter()
+        .map(|(_, name)| name.place.name().to_owned())
+        .collect();
+    let place = |name: &str| named.iter().position(|each| each == name);
+    assert!(place("Interface font") < place("Text size"), "{named:?}");
 }
 
 /// 打着字时 Esc 只把字清掉，分类回来；再按一下才是关窗口。
@@ -133,7 +162,7 @@ fn other_names_and_shortcut_commands_are_found_too() {
     let found = |words: &str| {
         super::super::names::matching_settings(words)
             .into_iter()
-            .map(|name| (name.category, name.place.name().to_owned()))
+            .map(|(_, name)| (name.category, name.place.name().to_owned()))
             .collect::<Vec<_>>()
     };
     assert!(found("夜间").contains(&(SettingsCategory::Appearance, "Mode".to_owned())));

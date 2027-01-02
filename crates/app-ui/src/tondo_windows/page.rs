@@ -7,7 +7,7 @@ use tondo::{Color, FontWeight};
 use tondo_ui::{
     choice_row, column, container, dots, gathering, icon, icon_button, item, row, rule, segmented,
     select, space, spotlight, swap, text, tooltip, unfold, Align, Dot, Edges, Element, Icon,
-    TextSize, Tone,
+    Spotlight, TextSize, Tone,
 };
 
 use super::app::WindowsApp;
@@ -87,17 +87,21 @@ pub(super) fn described_group(title: String, caption: String, entries: Vec<Item>
     named_group(title, group)
 }
 
+/// 一组亮起来时底往上下多垫多少：小标题自己不留白。
+const GROUP_LIGHT_SPILL: f32 = 6.0;
+
 /// 一组、一行按名字认；设置里搜到、跳过来的正是它时亮一下。
 fn named_group(title: String, group: Item) -> Item {
-    lit_when_sought(SettingPlace::Group(title.clone()), group).key(title)
+    let lit = lit_when_sought(SettingPlace::Group(title.clone()), group);
+    Item::from(lit.spill(GROUP_LIGHT_SPILL)).key(title)
 }
 
 pub(super) fn named_row(title: String, line: impl Into<Item>) -> Item {
-    lit_when_sought(SettingPlace::Row(title.clone()), line).key(title)
+    Item::from(lit_when_sought(SettingPlace::Row(title.clone()), line)).key(title)
 }
 
-fn lit_when_sought(place: SettingPlace, content: impl Into<Item>) -> Item {
-    spotlight(content, move |app: &WindowsApp| app.seeks(&place)).into()
+fn lit_when_sought(place: SettingPlace, content: impl Into<Item>) -> Spotlight<WindowsApp> {
+    spotlight(content, move |app: &WindowsApp| app.seeks(&place))
 }
 
 /// 标题下面一项项往下排，项和项之间一条细线，和字一样缩进。项按名字认，多了少了一项时撑开、收起，说明那段也是。
@@ -173,9 +177,9 @@ fn label_over(title: String, note: Option<Item>) -> Item {
         .into()
 }
 
-/// 一行：名字、可选的说明，右边控件。
+/// 一行：名字、可选的说明，右边控件占那一栏。开关用 [`trailing_setting`]：名字、说明不用给空着的那一栏让地方。
 pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item>) -> Item {
-    // 控件靠右：下拉框、输入框占满那一栏，开关、分段这些贴着右边。
+    // 控件靠右：下拉框、输入框占满那一栏，分段这些贴着右边。
     let line = row![
         label(title.clone(), note),
         space(16, 0),
@@ -198,7 +202,7 @@ pub(super) fn wide_setting(title: String, note: Option<Note>, control: impl Into
     named_row(title, lines.padding(row_edges(8.0)).width(tondo_ui::fill()))
 }
 
-/// 控件按自己的宽贴在右边、名字占剩下的一行（几个键、几个图标按钮）：不受右边那一栏的宽限制。
+/// 控件按自己的宽贴在右边、名字占剩下的一行（开关、几个键、几个图标按钮）：不受右边那一栏的宽限制。
 pub(super) fn trailing_setting(
     title: String,
     note: Option<Note>,

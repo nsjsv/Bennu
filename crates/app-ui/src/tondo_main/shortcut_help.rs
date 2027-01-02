@@ -54,6 +54,13 @@ pub(super) fn shortcut_help(shell: &MainShell, help: &ShortcutHelp) -> Element<M
         })
         .width(fill());
     let filtering = !help.query.trim().is_empty();
+    // 打着字时 Esc 只清掉字，空着时才关掉这一页。
+    let filter = match filtering {
+        true => filter.on_cancel(|shell: &mut MainShell| {
+            shell.dispatch(send(ShortcutHelpMessage::Filtered(String::new())));
+        }),
+        false => filter,
+    };
     let listed = match filtering {
         true => found(sections, &help.query),
         false => all(sections),
@@ -125,20 +132,27 @@ fn section_title(title: String) -> Element<MainShell> {
 fn help_row(help: HelpRow) -> Element<MainShell> {
     // 说明长了折行，不截掉。
     let label = paragraph(help.label).selectable(false).width(fill());
-    let keys: Element<MainShell> = match help.keys {
+    let (keys, align): (Element<MainShell>, _) = match help.keys {
         HelpKeys::Pressed(ways) => {
             let crowded = ways.iter().map(Vec::len).sum::<usize>() > LINE_CAPS;
             let ways = ways.into_iter().map(caps).collect();
             match crowded {
-                true => column(ways).gap(CAP_GAP).align(Align::End).into(),
-                false => row(ways).gap(WAY_GAP).into(),
+                // 说明挨着头一行，不然看着像头一行是上一条的。
+                true => (
+                    column(ways).gap(CAP_GAP).align(Align::End).into(),
+                    Align::Start,
+                ),
+                false => (row(ways).gap(WAY_GAP).into(), Align::Center),
             }
         }
-        HelpKeys::Written(words) => text(words).size(TextSize::Caption).tone(Tone::Muted).into(),
+        HelpKeys::Written(words) => (
+            text(words).size(TextSize::Caption).tone(Tone::Muted).into(),
+            Align::Center,
+        ),
     };
     row![label, keys]
         .gap(12.0)
-        .align(Align::Center)
+        .align(align)
         .width(fill())
         .into()
 }

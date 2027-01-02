@@ -404,6 +404,13 @@ impl ThumbnailCache {
             .max_by_key(|entry| entry.max_edge)
     }
 
+    /// 同一源路径下已就绪的最小一档：只画图标那么大，不为它解一张大的。
+    pub(crate) fn smallest_ready_for_source(&self, source: &Path) -> Option<&ThumbnailHandleEntry> {
+        let keys = &self.ready_sources.get(source)?.keys;
+        let ready = keys.iter().filter_map(|key| self.ready.get(key));
+        ready.min_by_key(|entry| entry.max_edge)
+    }
+
     /// 这样做没做成：查缓存没有的也算。
     pub(crate) fn mark_failure(&mut self, key: ThumbnailKey, policy: ThumbnailLoadPolicy) {
         let at = Instant::now();

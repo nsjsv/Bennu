@@ -4,8 +4,8 @@ use bennu_preview::folder_looks::emblem_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::{FolderEmblem, FolderStyleEdit, TagColor};
 use tondo_ui::{
-    button, chip, column, icon_button, mixed_chip, progress, progress_ring, reveal, row, select,
-    text, tooltip, wrap, Align, Element, TextSize, Tone,
+    button, chip, column, icon_button, image, mixed_chip, progress, progress_ring, reveal, row,
+    select, swap, text, tooltip, wrap, Align, Corner, Element, Fit, TextSize, Tone,
 };
 
 use super::{Group, Heading, PropertiesSnapshot, Row};
@@ -73,10 +73,22 @@ impl PropertiesSnapshot {
     }
 }
 
-/// 大图标、名字（长了折行，能选）、一行灰字。
+/// 大图标（图片、视频是它的缩略图）、名字（长了折行，能选）、一行灰字。
 fn heading_view(app: &WindowsApp, heading: &Heading) -> Item {
+    let thumbnail = heading.thumbnail.as_ref();
+    let thumbnail = thumbnail.and_then(|handle| app.file_thumbnail(handle));
+    let is_thumbnail = thumbnail.is_some();
+    let picture: Element<WindowsApp> = match thumbnail {
+        Some(thumbnail) => image(thumbnail)
+            .fit(Fit::Cover)
+            .corner(Corner::Tip)
+            .width(HEADING_ICON)
+            .height(HEADING_ICON)
+            .into(),
+        None => app.styled_entry_icon(heading.icon, heading.style.as_ref(), HEADING_ICON),
+    };
     row![
-        app.styled_entry_icon(heading.icon, heading.style.as_ref(), HEADING_ICON),
+        swap(picture.key(is_thumbnail)).crossfading(),
         column![
             tondo_ui::paragraph(heading.title.clone()).size(TextSize::Title),
             text(heading.subtitle.clone())

@@ -13,7 +13,7 @@ use crate::model::{
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{group, setting, Choices};
+use crate::tondo_windows::page::{group, setting, trailing_setting, Choices};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayPage {
@@ -134,7 +134,7 @@ impl DisplayPage {
                 group(
                     Some(tr!("File display")),
                     vec![
-                        setting(
+                        trailing_setting(
                             tr!("Show Hidden Files"),
                             None,
                             switch(String::new(), self.hidden).on_toggle(
@@ -143,7 +143,7 @@ impl DisplayPage {
                                 },
                             ),
                         ),
-                        setting(
+                        trailing_setting(
                             tr!("Show Recursive Folder Size In List View"),
                             None,
                             switch(String::new(), self.recursive_size).on_toggle(

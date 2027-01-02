@@ -81,7 +81,12 @@ pub(super) fn gallery(
     let item = shell.browser.gallery_item(pane);
     let shown = match item {
         Some(item) => looked_at(shell, pane, item),
-        None => space(fill(), fill()).into(),
+        None => {
+            let focuses = focuses(pane);
+            gestures(space(fill(), fill()))
+                .on_press(move |shell: &mut MainShell, _, _| focuses(shell))
+                .into()
+        }
     };
     let both = column![swap(shown.key(item.is_some())).crossfading(), film];
     stage(both.width(fill()).height(fill()))

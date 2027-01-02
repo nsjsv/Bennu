@@ -1,4 +1,4 @@
-//! 工具窗口：格式转换、归档、校验、批量重命名、高级新建。
+//! 工具窗口：格式转换、压缩、校验、批量重命名、高级新建。
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 格式转换
@@ -211,10 +211,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("End at", "结束时间"),
     ("Audio · Sound", "音频 · 声音"),
     ("Audio · Container", "音频 · 封装"),
-    // 归档
-    ("Archive", "归档"),
-    ("Archive name", "归档名称"),
-    ("Compression", "压缩"),
+    // 压缩、解压
+    ("Archive", "压缩包"),
+    ("Archive name", "压缩包名称"),
+    ("Compression", "压缩程度"),
     ("No compression", "不压缩"),
     ("Fast", "快速"),
     ("Balanced", "均衡"),
@@ -223,7 +223,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Optional password", "可选密码"),
     (
         "tar archives do not support passwords.",
-        "tar 归档不支持密码。",
+        "tar 压缩包不支持密码。",
     ),
     ("Needs %1", "需要 %1"),
     ("Split", "分卷"),
@@ -235,7 +235,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "ZIP passwords can only use up to 99 English letters, digits and symbols. 7z takes any.",
         "zip 的密码只能用英文字母、数字和符号，最多 99 个；要用中文密码就选 7z。",
     ),
-    ("tar archives cannot be split.", "tar 归档不能分卷。"),
+    ("tar archives cannot be split.", "tar 压缩包不能分卷。"),
     (
         "zip and 7z need 7-Zip. Install it with: %1",
         "zip 和 7z 需要 7-Zip。用这条命令安装：%1",
@@ -247,23 +247,25 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Checking...", "正在检查..."),
     ("Create", "创建"),
     ("Extract", "解压"),
-    ("No selected items", "没有已选择的项目"),
     // 对话框标题下的一行：操作对象、放到哪。
     ("%1, into %2", "%1，放到 %2"),
     ("Creates %1", "将创建 %1"),
     (
         "That archive already exists. Choose another name.",
-        "该归档已存在，请使用其他名称。",
+        "已经有同名的压缩包了，换个名字。",
     ),
-    ("Could not check archive target: %1", "无法检查归档目标：%1"),
-    ("Enter an archive name.", "请输入归档名称。"),
+    (
+        "Could not check archive target: %1",
+        "无法检查压缩包放在哪：%1",
+    ),
+    ("Enter an archive name.", "请输入压缩包名称。"),
     (
         "\".\" and \"..\" cannot be used as names.",
         "“.”和“..”不能用作名称。",
     ),
     (
         "Archive name cannot contain path separators.",
-        "归档名称不能包含路径分隔符。",
+        "压缩包名称里不能有“/”。",
     ),
     (
         "Names cannot contain NUL characters.",
@@ -272,11 +274,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Checking password...", "正在检查密码..."),
     (
         "Enter the archive password to continue.",
-        "请输入归档密码以继续。",
+        "输入压缩包的密码再继续。",
     ),
-    ("Enter the archive password.", "请输入归档密码。"),
+    ("Enter the archive password.", "请输入压缩包的密码。"),
     ("Incorrect password. Try again.", "密码不正确，请重试。"),
-    ("Checking archive...", "正在检查归档..."),
+    ("Checking archive...", "正在检查压缩包..."),
     ("Opening...", "正在打开..."),
     // 校验
     ("File Checksum", "文件校验"),

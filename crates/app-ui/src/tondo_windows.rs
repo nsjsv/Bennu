@@ -39,7 +39,8 @@ use crate::model::Message;
 pub(crate) use app::SideWindow;
 use app::WindowsApp;
 pub(crate) use settings::{
-    setting_names, SettingPlace, SettingsWindow, SoughtSetting, SETTINGS_WINDOW_KEY,
+    setting_names, SettingPlace, SettingsDestination, SettingsWindow, SoughtSetting,
+    SETTINGS_WINDOW_KEY,
 };
 pub(crate) use snapshot::WindowsSnapshot;
 

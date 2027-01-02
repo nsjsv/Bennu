@@ -10,7 +10,9 @@ use crate::app::FileBrowser;
 use crate::config::{PreviewAutoClose, PreviewFileSizeKind, PreviewSizeLimitKind};
 use crate::model::{Message, SettingsReset};
 use crate::tondo_windows::app::{InputField, WindowsApp};
-use crate::tondo_windows::page::{group, inset, link, notice, setting, unfolding, Note};
+use crate::tondo_windows::page::{
+    group, inset, link, notice, setting, trailing_setting, unfolding, Note,
+};
 
 /// 收着时每类露出几个后缀，余下的只说个数。
 const COLLAPSED_EXTENSIONS: usize = 4;
@@ -140,7 +142,7 @@ impl PreviewPage {
                 group(Some(tr!("Size limits")), limits),
                 group(
                     Some(tr!("Network")),
-                    vec![setting(
+                    vec![trailing_setting(
                         tr!("Remote List Thumbnails"),
                         Some(Note::Hint(tr!(
                         "When enabled, images and videos on remote locations may use more data."
@@ -183,14 +185,14 @@ fn auto_close_rows(auto_close: PreviewAutoClose) -> Vec<Element<WindowsApp>> {
         }),
     };
     vec![
-        setting(
+        trailing_setting(
             tr!("Close when it loses focus"),
             Some(Note::Hint(tr!(
                 "Turn off if moving the mouse away closes the preview"
             ))),
             focus_loss,
         ),
-        setting(
+        trailing_setting(
             tr!("Close when another file is selected"),
             None,
             file_switch,

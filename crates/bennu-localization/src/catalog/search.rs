@@ -50,7 +50,6 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("%1, %2", "%1、%2"),
     ("Custom extensions", "自定义后缀"),
     ("Custom extensions…", "自定义后缀…"),
-    ("Modified · %1", "修改于%1"),
     ("Created · %1", "创建于%1"),
     ("Accessed · %1", "访问于%1"),
     ("“%1” no longer exists", "“%1”已不存在"),

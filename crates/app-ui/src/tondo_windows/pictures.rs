@@ -1,8 +1,12 @@
 //! 各窗口用到的图：图标和主窗口同一套；配色缩略图、程序图标、二维码在快照换上时把没见过的解析一下，用过的留着
 //! （翻回来不用再解析）。
 
+use std::cell::RefCell;
+
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::thumbnails::{Lookup, Thumbnails};
+use bennu_ui_types::image::Handle;
 use file_core::{ChosenIcon, FolderStyle};
 use tondo_ui::{icon, space, Element, Icon, Tone};
 
@@ -18,6 +22,8 @@ pub(super) struct Pictures {
     app_icon: Option<tondo::Image>,
     /// 二维码：按链接认。
     qr_codes: Vec<(String, tondo::Svg)>,
+    /// 属性窗口顶上那个文件的缩略图：第一次要画时在后台解。
+    file_thumbnails: RefCell<Thumbnails>,
 }
 
 impl Pictures {
@@ -83,6 +89,21 @@ impl WindowsApp {
         self.pictures
             .icons
             .styled_entry_icon(icon, style, self.snapshot.dark, size)
+    }
+
+    /// 缩略图缓存里做好的一张；还没解好、解不了时没有。
+    pub(super) fn file_thumbnail(&self, handle: &Handle) -> Option<tondo::Image> {
+        let lookup = self.pictures.file_thumbnails.borrow_mut().lookup(handle);
+        match lookup {
+            Lookup::Ready(image) => Some(image),
+            Lookup::NotYet => None,
+            Lookup::Decode { id, path } => {
+                self.decode_apart(path, move |app, image| {
+                    app.pictures.file_thumbnails.get_mut().decoded(id, image);
+                });
+                None
+            }
+        }
     }
 
     /// 「选择图标」里的一格；解不了的画一个灰的图片图标。

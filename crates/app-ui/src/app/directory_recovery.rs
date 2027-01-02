@@ -53,7 +53,14 @@ impl FileBrowser {
             }
             DirectoryLoadFailure::ReadFailed { message } => {
                 self.finish_failed_directory_load(request.pane_id);
-                self.show_global_error_from(GlobalErrorSource::DirectoryLoad, message);
+                let pane = self.pane_by_id_mut(request.pane_id);
+                let tab = pane.expect("刚看过它正读着").tab_mut();
+                // 一项都没有的地方把原因写在正中：只弹一条，消失以后看着像是空的。重读没读成的，原来列着的留着。
+                if tab.entries.is_empty() {
+                    tab.fail_to_read_here(ReadFailureReason::Unreadable(message));
+                } else {
+                    self.show_global_error_from(GlobalErrorSource::DirectoryLoad, message);
+                }
                 Task::none()
             }
         }
@@ -629,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_read_failure_still_uses_global_error_channel() {
+    fn a_folder_that_cannot_be_read_says_why_where_its_items_would_be() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         let locked_directory = PathBuf::from("/workspace/locked");
         browser.tab_mut().location = BrowserLocation::Directory(locked_directory.clone());
@@ -645,13 +652,17 @@ mod tests {
                 generation: 3,
             },
             DirectoryLoadFailure::ReadFailed {
-                message: "permission denied".to_owned(),
+                message: "it is damaged".to_owned(),
             },
         ));
 
         assert!(!browser.tab().directory_collection_phase.is_discovering());
-        assert_eq!(browser.current_error(), Some("permission denied"));
-        assert_eq!(recorded_global_error_count(), 1);
+        let failure = browser.tab().read_failure.as_ref();
+        assert_eq!(
+            failure.map(|failure| &failure.reason),
+            Some(&ReadFailureReason::Unreadable("it is damaged".to_owned()))
+        );
+        assert_eq!(browser.current_error(), None);
     }
 
     fn unavailable_failure(path: &Path) -> DirectoryLoadFailure {

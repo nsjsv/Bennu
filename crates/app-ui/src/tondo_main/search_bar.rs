@@ -137,7 +137,7 @@ pub(super) fn search_bar(
     );
     if search.is_filtered() {
         parts.push(
-            button(tr!("Reset filters"))
+            button(tr!("Reset"))
                 .plain()
                 .on_press(move |shell: &mut MainShell| {
                     act(shell, pane, Message::SearchFiltersReset)

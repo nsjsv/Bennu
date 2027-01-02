@@ -343,6 +343,7 @@ impl FileBrowser {
             }
             Message::Dropped(target, dropped, origin) => self.accept_drop(target, dropped, origin),
             Message::DroppedPathsRead(target, read) => self.accept_dropped_paths(target, read),
+            Message::PaneReloadRequested(pane_id) => self.reload_pane(pane_id),
             Message::PaneFocused(pane_id) => {
                 self.activate_pane(pane_id);
                 Task::none()
@@ -702,7 +703,7 @@ impl FileBrowser {
                 Task::none()
             }
             Message::SettingsCategorySelected(category) => self.select_settings_category(category),
-            Message::SettingSought(category, place) => self.seek_setting(category, place),
+            Message::SettingSought(destination) => self.open_settings_page(destination),
             Message::SideWindowClosed(window) => self.close_side_window(window),
             Message::SideWindowKey(window, press) => self.side_window_key(window, press),
             Message::SettingsSubpageOpened(subpage) => self.select_settings_subpage(subpage),

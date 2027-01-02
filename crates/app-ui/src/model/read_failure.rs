@@ -16,4 +16,6 @@ pub(crate) enum ReadFailureReason {
     NotAuthorized,
     /// 以管理员身份读不了，带原因（系统没有 GVfs 的 admin 后端等）。
     AdministratorFailed(String),
+    /// 别的原因读不了，带一句原因：压缩包坏了、网络断了。
+    Unreadable(String),
 }

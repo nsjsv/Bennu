@@ -18,7 +18,7 @@ use crate::model::{
     SettingsReset, CONTEXT_MENU_SETTINGS_PAGES,
 };
 use crate::tondo_windows::app::{LiftedButton, WindowsApp};
-use crate::tondo_windows::page::{group, inset, setting, Choices, Note};
+use crate::tondo_windows::page::{group, inset, setting, trailing_setting, Choices, Note};
 
 /// 菜单多宽、一项多高、菜单底下的影子多软（逻辑像素，影子和弹出的菜单一样）。
 const MENU_WIDTH: f32 = 360.0;
@@ -123,7 +123,7 @@ impl ContextMenusPage {
         let mut preview: Vec<Element<WindowsApp>> = Vec::new();
         let mut parts: Vec<Element<WindowsApp>> = Vec::new();
         if let Some(buttons) = &self.buttons {
-            top.push(setting(
+            top.push(trailing_setting(
                 tr!("Show names under the buttons"),
                 None,
                 switch(String::new(), self.faces.named).on_toggle(|app: &mut WindowsApp, named| {

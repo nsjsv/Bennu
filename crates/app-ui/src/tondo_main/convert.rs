@@ -14,6 +14,7 @@ use tondo_ui::{
 
 use super::dialogs::{error, field, framed_scrolling};
 use super::{convert_advanced, convert_presets as presets, convert_video, MainShell};
+use crate::app::asks::sources_subject;
 use crate::app::convert::ConvertMessage;
 use crate::model::{
     extra_args_message, AudioConvertOptions, AudioEdit, ConvertEdit, ConvertInputError,
@@ -78,7 +79,7 @@ fn main_page(shell: &MainShell, state: &ConvertState) -> Element<MainShell> {
     );
     framed_scrolling(
         tr!("Convert Format"),
-        Some(tr!("%1 items", state.source_count())),
+        Some(sources_subject(&state.sources())),
         body,
         vec![super::dialogs::cancel(), submit_button(ready)],
     )

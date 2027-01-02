@@ -16,7 +16,9 @@ use crate::app::font_settings::{FontRole, InstalledFontList};
 use crate::app::FileBrowser;
 use crate::model::{Message, WindowControlKind, WindowControlSide, WindowControlsConfig};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{field_line, group, inset, named_row, setting, Choices, Note};
+use crate::tondo_windows::page::{
+    field_line, group, inset, named_row, setting, trailing_setting, Choices, Note,
+};
 
 /// 配色缩略图多大（逻辑像素）：一个迷你窗口。
 const THUMBNAIL: (f32, f32) = (96.0, 64.0);
@@ -148,7 +150,7 @@ impl TitleBar {
         .gap(16.0)
         .align(Align::Center);
         let shown = |kind: WindowControlKind, visible: bool| {
-            setting(
+            trailing_setting(
                 kind.label(),
                 None,
                 switch(String::new(), visible).on_toggle(move |app: &mut WindowsApp, _| {
@@ -368,7 +370,7 @@ impl AppearancePage {
                             None,
                             self.sidebar.segmented(Message::SidebarStyleSelected),
                         ),
-                        setting(
+                        trailing_setting(
                             tr!("Hand Pointer Over Clickable Items"),
                             Some(Note::Hint(tr!("When off, only links show the hand"))),
                             switch(String::new(), hand_pointer).on_toggle(
@@ -377,7 +379,7 @@ impl AppearancePage {
                                 },
                             ),
                         ),
-                        setting(
+                        trailing_setting(
                             tr!("Animations"),
                             Some(Note::Hint(tr!(
                                 "Always off when the system turns animations off"

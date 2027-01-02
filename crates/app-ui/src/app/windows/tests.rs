@@ -6,6 +6,7 @@ use crate::model::{
     BrowserLocation, BrowserPaneId, ListSelection, Message, PreviewMessage, PreviewSize,
     PreviewState, PreviewWindowProfile, SettingsCategory, SettingsSubpage,
 };
+use crate::tondo_windows::SettingPlace;
 use bennu_preview::engine::{preview_window_size_for_content, PreviewLoadSurface};
 use bennu_preview::preview_config::PreviewAutoClose;
 use bennu_preview::preview_message::ImageStep;
@@ -344,7 +345,10 @@ fn seeking_a_setting_again_on_the_same_page_is_a_new_turn() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let seek = |browser: &mut FileBrowser| {
         let place = SettingPlace::Row("Mode".to_owned());
-        drop(browser.seek_setting(SettingsCategory::Appearance, place));
+        drop(browser.open_settings_page(SettingsDestination {
+            category: SettingsCategory::Appearance,
+            place: Some(place),
+        }));
         browser.sought_setting.clone().expect("跳过去了").turn
     };
     let first = seek(&mut browser);

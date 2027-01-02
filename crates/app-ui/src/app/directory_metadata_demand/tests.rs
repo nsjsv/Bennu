@@ -795,3 +795,26 @@ async fn select_all_demands_every_selected_entry() {
 
     assert!(filesystem_demand_exists(&browser, index));
 }
+
+/// 勾上一列，写它要的当场去读，不等滚一下。
+#[tokio::test]
+async fn showing_the_owner_column_reads_who_owns_what_is_in_sight() {
+    let options = ScanOptions::default();
+    let (directory, discovery) = discovered_fixture(3, options.clone()).await;
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+    browser.options = options;
+    browser.tab_mut().location = BrowserLocation::Directory(directory.path().to_path_buf());
+    let request = browser.next_directory_load_request(directory.path().to_path_buf());
+    drop(browser.accept_directory_discovery(
+        request,
+        crate::model::PrebuiltDirectoryDiscovery::build(discovery),
+    ));
+    let owners_wanted = |browser: &FileBrowser| {
+        let mut wanted = browser.directory_metadata_in_flight.iter();
+        wanted.any(|key| key.requirement == DirectoryMetadataRequirement::IdentityNames)
+    };
+    assert!(!owners_wanted(&browser));
+    drop(browser.update(Message::ListColumnVisibilityToggled(ListColumnKind::Owner)));
+    assert!(owners_wanted(&browser));
+}

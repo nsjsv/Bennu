@@ -5,14 +5,14 @@ use bennu_theme::entry_badges::EntryBadge;
 use file_core::git_status::GitTone;
 use file_core::{DirectoryEntry, TagColor};
 use tondo::FontWeight;
-use tondo_ui::{faded, swap, text, Align, Element, TextSize};
+use tondo_ui::{faded, swap, text, Align, Element, TextSize, TextSizes};
 
 use super::MainShell;
 use crate::app::git_status::GitMark;
 use crate::model::FileEntryContentModifier;
 
-/// git 标记占的宽（逻辑像素）：一个字宽，字母宽窄不同时后面的标签圆点也对得齐。
-const GIT_MARK_WIDTH: f32 = 14.0;
+/// git 标记占的宽（字号的几倍）：一个字宽，字母宽窄不同时后面的标签圆点也对得齐。
+const GIT_MARK_WIDTH: f32 = 14.0 / 13.5;
 
 /// 轻重用标签的同一套颜色：冲突红、没暂存橙、没跟踪蓝、全暂存绿，深浅主题都看得清。
 fn tone_color(tone: GitTone) -> TagColor {
@@ -41,7 +41,7 @@ pub(super) fn git_mark(
             .weight(FontWeight::Bold)
             .color(color)
             .align(Align::Center)
-            .width(GIT_MARK_WIDTH)
+            .width(GIT_MARK_WIDTH * TextSizes::default().of(size))
             .into(),
     )
 }
@@ -76,4 +76,30 @@ pub(super) fn faded_entry(
         .file_entry_content_modifier(entry.path())
         .opacity();
     faded(content, opacity).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FontWeight, TextSize, TextSizes, GIT_MARK_WIDTH};
+
+    /// 分栏放大以后字跟着大，格子也要跟着宽，不然字母放不下，成了省略号。
+    #[test]
+    fn every_git_letter_fits_its_place_at_every_size() {
+        let mut shaping = tondo::TextSystem::new();
+        let sizes = TextSizes::default();
+        for size in [
+            TextSize::Caption,
+            TextSize::Body,
+            TextSize::Heading,
+            TextSize::Title,
+            TextSize::Headline,
+            TextSize::Display,
+        ] {
+            let size = sizes.of(size);
+            for letter in ["A", "M", "R", "D", "C", "U"] {
+                let width = shaping.line(letter, size, FontWeight::Bold).width();
+                assert!(width <= GIT_MARK_WIDTH * size, "{letter} 在 {size} 号");
+            }
+        }
+    }
 }

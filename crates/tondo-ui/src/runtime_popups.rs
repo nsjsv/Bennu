@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use tondo::{Damage, PaintTarget};
+use tondo::{Backdrop, Damage, PaintTarget};
 
 use super::{Common, Pane, MENU_GAP};
 use crate::tree::{NodeId, Surface};
@@ -52,8 +52,11 @@ impl<A: App> Pane<A> {
     }
 
     /// 现在开着的弹出面，交给平台的样子（[`tondo::Application::popups`]）。平台的缩放是屏幕的，不含应用的
-    /// 放大 `zoom`。
-    pub(super) fn popup_list(&self, zoom: f32) -> Vec<tondo::Popup> {
+    /// 放大 `zoom`；`radius` 是菜单的圆角（逻辑像素）。
+    ///
+    /// 合成器的模糊只能开、关，不能跟着菜单淡：整块都出来了才要，淡掉一点就不要了。换的时候菜单的底是实的，看不出来。
+    pub(super) fn popup_list(&self, zoom: f32, radius: f32) -> Vec<tondo::Popup> {
+        let blurs = self.backdrop.shown(self.window_state) == Backdrop::Blurred;
         self.tree
             .popups()
             .iter()
@@ -74,8 +77,10 @@ impl<A: App> Pane<A> {
                     },
                     size: popup.size,
                     body: popup.body,
+                    radius: radius * popup.scale,
                     scale: f64::from(popup.scale / zoom),
                     closing: !self.tree.contains(popup.float),
+                    blur_behind: blurs && self.tree.widget(popup.float).is_fully_out(),
                 }
             })
             .collect()

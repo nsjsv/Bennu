@@ -50,10 +50,14 @@ pub struct Popup {
     pub size: Size,
     /// 菜单本身在表面上的那一块：合成器按它摆位置，只有它收指针。
     pub body: Rect,
+    /// 菜单本身的圆角半径。
+    pub radius: f32,
     /// 按多大的缩放画：`size`、`body` 按它算，`anchor`、`offset` 按父面的缩放算。
     pub scale: f64,
     /// 收起中：还在淡出，指针穿过去落到底下的面上。收起中的不会再开回来，淡完就不报了。
     pub closing: bool,
+    /// 请合成器把菜单本身那一块后面模糊掉：菜单半透明，而且整块都出来了。
+    pub blur_behind: bool,
 }
 
 /// 指针的样子：CSS 的那一整套，光标主题、合成器（cursor-shape-v1）都按这套名字找。

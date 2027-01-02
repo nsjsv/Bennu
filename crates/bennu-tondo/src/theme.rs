@@ -145,11 +145,12 @@ fn legible(palette: &Palette) -> Palette {
         window,
         sheet,
         rail,
+        menu,
     } = palette.grounds(Backdrop::Blurred);
     let behind = [Color::hex(0xffffff), Color::hex(0x000000)];
     let shown = |ground: Color| behind.map(|behind| behind.over(ground));
-    let [[a, b], [c, d], [e, f]] = [shown(window), shown(rail), shown(sheet)];
-    let everywhere = [a, b, c, d, e, f];
+    let [[a, b], [c, d], [e, f], [g, h]] = [window, rail, sheet, menu].map(shown);
+    let everywhere = [a, b, c, d, e, f, g, h];
 
     let text = readable(palette.text, &everywhere, TEXT_CONTRAST);
     let accent = readable(palette.accent, &[e, f], MARK_CONTRAST);
@@ -300,21 +301,24 @@ mod tests {
             .collect()
     }
 
-    /// 透明窗口的窗口底、悬浮的侧栏、内容那张纸，后面分别是一片白、一片黑时露出来的样子。
-    fn every_ground(palette: &Palette) -> [Color; 6] {
+    /// 透明窗口的窗口底、悬浮的侧栏、内容那张纸、菜单，后面分别是一片白、一片黑时露出来的样子。
+    fn every_ground(palette: &Palette) -> [Color; 8] {
         let Grounds {
             window,
             sheet,
             rail,
+            menu,
         } = palette.grounds(Backdrop::Blurred);
         let (white, black) = (Color::hex(0xffffff), Color::hex(0x000000));
         [
             white.over(window),
             white.over(rail),
             white.over(sheet),
+            white.over(menu),
             black.over(window),
             black.over(rail),
             black.over(sheet),
+            black.over(menu),
         ]
     }
 

@@ -9,7 +9,7 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use tondo::{
-    Activation, Backdrop, Color, Damage, Decorated, FrameContext, FrameStyle, InputEvent,
+    Activation, Backdrop, Color, Damage, Decorated, FrameContext, FrameStyle, InputEvent, Rect,
     Rendering, Resize, Screen, Size, WindowAction, WindowId, WindowState,
 };
 use wayland_client::protocol::wl_output::WlOutput;
@@ -602,11 +602,15 @@ impl Client {
         }
         let surface = top.window.wl_surface().clone();
         let wanted = top.backdrop();
+        let margin = top.decoration.margin() as i32;
+        let (width, height) = top.scaling.logical_size();
+        let content = Rect::new(margin, margin, width as i32, height as i32);
         let geometry = SurfaceGeometry {
-            margin: top.decoration.margin(),
-            content: top.scaling.logical_size(),
-            corner: top.decoration.corner(&top.frame_style),
-            input_reach: RESIZE_REACH,
+            surface: (content.right() + margin, content.bottom() + margin),
+            content,
+            radius: top.decoration.radius(&top.frame_style),
+            // 再外面的阴影点了穿过去。
+            input: content.inset(-(RESIZE_REACH as i32).min(margin)),
         };
         top.regions
             .apply(wanted, geometry, &surface, &self.compositor);

@@ -41,6 +41,10 @@ impl Appear {
         self.shown.set_target(0.0);
     }
 
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.shown.target() == 0.0
+    }
+
     pub(crate) fn step(&mut self, seconds: f64) {
         self.shown.step(seconds);
     }

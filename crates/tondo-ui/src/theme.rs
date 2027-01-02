@@ -124,6 +124,8 @@ pub struct Grounds {
     pub sheet: Color,
     /// 悬浮的侧栏（[`Tone::Rail`]）。
     pub rail: Color,
+    /// 弹出的菜单：自己一块面，和窗口底一样透。
+    pub menu: Color,
 }
 
 /// 只定亮度和彩度的颜色，色相用的时候给。
@@ -178,12 +180,13 @@ impl Palette {
         self.code.hue(hue)
     }
 
-    /// 窗口底、内容那张纸、悬浮的侧栏在 `backdrop` 的窗口里是什么颜色。
+    /// 几种底在 `backdrop` 的窗口里是什么颜色。
     pub fn grounds(&self, backdrop: Backdrop) -> Grounds {
         let solid = Grounds {
             window: self.window,
             sheet: self.card,
             rail: self.tone(Tone::Rail),
+            menu: self.popover,
         };
         match backdrop {
             Backdrop::Opaque => solid,
@@ -191,6 +194,7 @@ impl Palette {
                 window: solid.window.with_alpha(1.0 - self.see_through),
                 sheet: solid.sheet.with_alpha(1.0 - self.see_through * SHEET_SHARE),
                 rail: solid.rail.with_alpha(1.0 - self.see_through),
+                menu: solid.menu.with_alpha(1.0 - self.see_through),
             },
         }
     }

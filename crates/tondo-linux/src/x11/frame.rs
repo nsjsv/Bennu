@@ -6,7 +6,7 @@
 //! 少一样就不留外圈，内容贴满窗口，边上往里一小条拖着改大小。建窗口时看一次：混合器半路开、关的，新开的窗口
 //! 跟上。
 
-use tondo::{Backdrop, Color, Decorated, FrameStyle, Size};
+use tondo::{rounded_region, Backdrop, Color, Decorated, FrameStyle, Rect, Size};
 use x11rb::errors::ReplyOrIdError;
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -18,6 +18,15 @@ use crate::decoration::{Decoration, Edge, Look, Zone, RESIZE_REACH};
 
 /// `_MOTIF_WM_HINTS` 里「只说装饰」的那一位，装饰给 0：窗口管理器不画标题栏和边。
 const MOTIF_DECORATIONS: u32 = 1 << 1;
+
+/// `rect` 去掉圆角的那块，写成窗口属性要的样子（x、y、宽、高各一组）。
+pub(crate) fn region_cardinals(rect: Rect, radius: f32) -> Vec<u32> {
+    rounded_region(rect, radius)
+        .iter()
+        .flat_map(|part| [part.x, part.y, part.width, part.height])
+        .map(|value| value as u32)
+        .collect()
+}
 
 pub(crate) struct WindowFrame {
     pub(crate) decoration: Decoration,
@@ -186,17 +195,9 @@ impl Client {
                 )?
             }
         };
-        // 内容去掉四个圆角的那块：横竖两条（x、y、宽、高各一组）。
-        let corner = self.to_physical(top.frame.decoration.corner(&self.app.frame_style()));
+        let radius = top.frame.decoration.radius(&self.app.frame_style()) * self.scale as f32;
         let (width, height) = (content.0 as i32, content.1 as i32);
-        let cross: Vec<u32> = [
-            [margin, margin + corner, width, height - 2 * corner],
-            [margin + corner, margin, width - 2 * corner, height],
-        ]
-        .iter()
-        .flatten()
-        .map(|value| (*value).max(0) as u32)
-        .collect();
+        let inside = region_cardinals(Rect::new(margin, margin, width, height), radius);
         for (property, wanted) in [
             (atoms._NET_WM_OPAQUE_REGION, backdrop == Backdrop::Opaque),
             (
@@ -210,7 +211,7 @@ impl Client {
                     xid,
                     property,
                     AtomEnum::CARDINAL,
-                    &cross,
+                    &inside,
                 )?,
                 false => conn.delete_property(xid, property)?,
             };

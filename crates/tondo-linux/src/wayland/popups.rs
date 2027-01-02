@@ -8,11 +8,10 @@
 //! - 按窗口的缩放画；四周画影子的那一圈不收指针，指针穿到窗口上（菜单外面按一下就收起）。
 //! - 收起中的（还在淡出）整块都不收指针：刚点完一项接着点底下的东西，不会被它挡住。
 
-use smithay_client_toolkit::compositor::{CompositorState, Region};
 use smithay_client_toolkit::delegate_xdg_popup;
 use smithay_client_toolkit::shell::xdg::popup::{Popup as XdgPopup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
-use tondo::{Backdrop, Damage, InputEvent, Popup, PopupSide, WindowId};
+use tondo::{Backdrop, Damage, InputEvent, Popup, PopupSide, Rect, WindowId};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle};
@@ -24,6 +23,7 @@ use wayland_protocols::xdg::shell::client::xdg_positioner::{
 };
 
 use super::output::{Output, Presented};
+use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::window::Client;
 
 /// 一个窗口开着的弹出面。
@@ -39,6 +39,8 @@ struct PopupSurface {
     spec: Popup,
     /// 上次交给合成器的样子。
     placement: Placement,
+    /// 挂在下面的面上，要先收。
+    regions: SurfaceRegions,
     /// 画布和交画面的：显卡的面挂在下面的面上，要先收。
     output: Output,
     popup: XdgPopup,
@@ -46,6 +48,29 @@ struct PopupSurface {
     /// 合成器说它该按多大缩放画。
     scale_watch: Option<WpFractionalScaleV1>,
     configured: bool,
+}
+
+impl PopupSurface {
+    /// 只有菜单本身那一块收指针，收起中的整块都不收；后面要不要模糊。
+    fn regions_wanted(&self) -> (Backdrop, SurfaceGeometry) {
+        let [x, y, width, height] = self.placement.body;
+        let body = Rect::new(x, y, width, height);
+        let geometry = SurfaceGeometry {
+            surface: self.placement.size,
+            content: body,
+            radius: self.spec.radius / self.spec.scale as f32,
+            input: match self.spec.closing {
+                true => Rect::default(),
+                false => body,
+            },
+        };
+        // 菜单四周画影子的那一圈是透明的。
+        let backdrop = match self.spec.blur_behind {
+            true => Backdrop::Blurred,
+            false => Backdrop::Translucent,
+        };
+        (backdrop, geometry)
+    }
 }
 
 impl Drop for PopupSurface {
@@ -122,13 +147,6 @@ impl Client {
         }
         let popups = &mut self.windows[index].popups;
         for (open, spec) in popups.open.iter_mut().zip(&wanted) {
-            if spec.closing && !open.spec.closing {
-                if let Ok(region) = Region::new(&self.compositor) {
-                    open.popup
-                        .wl_surface()
-                        .set_input_region(Some(region.wl_region()));
-                }
-            }
             if spec.size != open.spec.size {
                 open.output.resize(spec.size.width, spec.size.height);
             }
@@ -167,7 +185,6 @@ impl Client {
         const TOKEN: u32 = 0;
         open.popup
             .reposition(&placement.positioner(&self.xdg_shell), TOKEN);
-        placement.take_pointer(&open.popup, &self.compositor);
         if let Some(viewport) = &open.viewport {
             viewport.set_destination(placement.size.0, placement.size.1);
         }
@@ -196,7 +213,7 @@ impl Client {
             &self.xdg_shell,
         )
         .ok()?;
-        placement.take_pointer(&popup, &self.compositor);
+        let regions = SurfaceRegions::new(self.effects.as_ref(), &self.queue, popup.wl_surface());
         let size = (placement.size.0 as u32, placement.size.1 as u32);
         let viewport = top
             .scaling
@@ -216,6 +233,7 @@ impl Client {
         Some(PopupSurface {
             spec: spec.clone(),
             placement,
+            regions,
             output,
             popup,
             viewport,
@@ -260,15 +278,16 @@ impl Client {
                 self.app.paint_popup(window, popup, target, &mut damage);
                 damage
             });
+            let surface = open.popup.wl_surface().clone();
+            let (backdrop, geometry) = open.regions_wanted();
+            let regions = &mut open.regions;
+            if regions.apply(backdrop, geometry, &surface, &self.compositor) {
+                open.output.invalidate();
+            }
             if damage.is_empty() && !open.output.has_unsent() {
                 continue;
             }
-            let surface = open.popup.wl_surface().clone();
-            // 菜单四周画影子的那一圈是透明的。
-            match open
-                .output
-                .present(&damage, &surface, Backdrop::Translucent, None)
-            {
+            match open.output.present(&damage, &surface, backdrop, None) {
                 Ok(frame) => presented.extend(frame),
                 Err(error) => broken = Some(error),
             }
@@ -335,16 +354,6 @@ impl Placement {
         positioner
     }
 
-    /// 只有菜单本身那一块收指针。
-    fn take_pointer(&self, popup: &XdgPopup, compositor: &CompositorState) {
-        let [x, y, width, height] = self.body;
-        if let Ok(region) = Region::new(compositor) {
-            region.add(x, y, width, height);
-            popup
-                .wl_surface()
-                .set_input_region(Some(region.wl_region()));
-        }
-    }
 }
 
 /// 每块弹出面在合成器看来的样子：锚点、错开按父面的缩放换算，大小按自己的。

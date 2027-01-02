@@ -17,6 +17,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
+use super::frame::region_cardinals;
 use super::output::{Drawable, Output};
 
 /// 弹出面要收的事件。
@@ -49,6 +50,8 @@ struct PopupWindow {
     output: Output,
     spot: Spot,
     exposed: bool,
+    /// 告诉过混合器要模糊后面的哪一块。
+    blurred: Option<(Rect, f32)>,
 }
 
 /// 弹出面摆在屏幕上的哪。
@@ -147,10 +150,14 @@ impl Client {
                 self.move_popup(index, position, spec)?;
             }
             self.windows[index].popups.open[position].spec = spec.clone();
+            self.announce_popup_blur(index, position)?;
         }
         for spec in &wanted[kept..] {
             let open = self.create_popup(index, spec)?;
-            self.windows[index].popups.open.push(open);
+            let popups = &mut self.windows[index].popups.open;
+            popups.push(open);
+            let position = popups.len() - 1;
+            self.announce_popup_blur(index, position)?;
         }
         self.sync_grab(index)
     }
@@ -275,6 +282,31 @@ impl Client {
         Ok(())
     }
 
+    /// 请混合器模糊菜单后面，或者不用了。
+    fn announce_popup_blur(&mut self, index: usize, position: usize) -> Result<(), ReplyOrIdError> {
+        let open = &mut self.windows[index].popups.open[position];
+        let (spec, (left, top)) = (&open.spec, open.spot.origin);
+        let wanted = spec
+            .blur_behind
+            .then(|| (spec.body.translate(-left, -top), spec.radius));
+        if open.blurred == wanted {
+            return Ok(());
+        }
+        open.blurred = wanted;
+        let property = self.atoms._KDE_NET_WM_BLUR_BEHIND_REGION;
+        match wanted {
+            Some((body, radius)) => self.conn.change_property32(
+                PropMode::REPLACE,
+                open.xid,
+                property,
+                AtomEnum::CARDINAL,
+                &region_cardinals(body, radius),
+            )?,
+            None => self.conn.delete_property(open.xid, property)?,
+        };
+        Ok(())
+    }
+
     fn popup_placed(&mut self, window: WindowId, id: u64, (x, y): (i32, i32)) {
         self.dispatch_input(window, InputEvent::PopupPlaced { id, x, y });
     }
@@ -326,6 +358,7 @@ impl Client {
             output,
             spot,
             exposed: true,
+            blurred: None,
         })
     }
 
@@ -479,8 +512,10 @@ mod tests {
                 height: 320,
             },
             body: Rect::new(10, 10, 200, 300),
+            radius: 12.0,
             scale: 1.0,
             closing: false,
+            blur_behind: false,
         }
     }
 

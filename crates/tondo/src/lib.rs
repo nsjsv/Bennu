@@ -44,6 +44,7 @@ pub use app::{
 pub use blur::{blur_reach, BlurPlan, Frost, Wash};
 pub use canvas::Canvas;
 pub use color::Color;
+pub use corner::rounded_region;
 pub use damage::Damage;
 pub use file_addresses::FileAddresses;
 pub use frame::{Decorated, Frame, FrameGeometry, FrameStyle};

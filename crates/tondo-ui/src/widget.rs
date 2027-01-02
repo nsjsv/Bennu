@@ -683,6 +683,11 @@ pub trait Widget<S: 'static>: AsAny {
     /// 原来的面上画，[`Widget::animate`] 说停了再拿掉；这期间不收事件、不排版。
     fn animate_out(&mut self) {}
 
+    /// 弹出的菜单画出来的样子整块都在了：停在该在的地方，底一点不淡。
+    fn is_fully_out(&self) -> bool {
+        true
+    }
+
     fn pointer_shape(&self) -> PointerShape {
         PointerShape::Default
     }

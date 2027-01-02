@@ -20,8 +20,6 @@ const INSET_REACH: f64 = 4.0;
 const CORNER_REACH: f64 = 20.0;
 /// 窗口没聚焦时阴影淡一些，一眼看得出哪个是当前窗口。
 const INACTIVE_SHADOW: f32 = 0.55;
-/// 圆角从离角多少倍半径处开始弯（和框架的平滑圆角一致），不透明区域、模糊区域要让开这一块。
-const CORNER_EXTENT: f32 = 1.6;
 
 /// 拖哪条边、哪个角改大小。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,11 +101,11 @@ impl Decoration {
         }
     }
 
-    /// 圆角让开的那一块有多大（逻辑像素）；不画外框时内容是直角，是 0。
-    pub(crate) fn corner(&self, style: &FrameStyle) -> u32 {
+    /// 内容的圆角半径（逻辑像素）；不画外框时内容是直角，是 0。
+    pub(crate) fn radius(&self, style: &FrameStyle) -> f32 {
         match self.margin() {
-            0 => 0,
-            _ => (style.radius * CORNER_EXTENT).ceil() as u32,
+            0 => 0.0,
+            _ => style.radius,
         }
     }
 

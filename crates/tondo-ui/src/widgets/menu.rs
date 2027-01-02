@@ -85,6 +85,12 @@ pub(crate) struct MenuPanel<S: 'static> {
     width: f32,
     appear: Appear,
     painted: Appearance,
+    /// 半透明的底透出来几成：整块都出来、后面糊好了才慢慢透。淡入淡出的半路后面还没糊，底是实的，不然后面的字
+    /// 清清楚楚和菜单的字叠在一起。
+    sheer: Appear,
+    painted_sheer: Appearance,
+    /// 从旁边滑过来多远（物理像素，上次排版的）。
+    slide: f32,
     /// 高亮：和窗口的悬停底是同一套（[`crate::glow`]，2026-12-14 用户：「高光应该和主体使用一个。倒是可以从
     /// 圈选的当前项分裂出来」「我想的是从圈选的项分裂」）。开菜单的控件（下拉框、输入框）开着菜单时一直被窗口
     /// 的悬停底包着，菜单里的高光从它那里分出来、回到它那里；开它的控件没有悬停底（右键菜单）时在原地淡入。
@@ -188,6 +194,9 @@ fn panel<S: 'static>(
         width: MIN_WIDTH,
         appear,
         painted: Appearance::HIDDEN,
+        sheer: Appear::hidden(),
+        painted_sheer: Appearance::HIDDEN,
+        slide: 0.0,
         glow: Glow::new(),
         opener: None,
         placed: false,
@@ -418,6 +427,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             }
         }
         self.row_radius = cx.px(cx.theme().radius.inner);
+        self.slide = cx.px(SLIDE);
         self.placed = cx.popup_placed();
         self.opener = cx.opener_spot();
         let launched = self.launch.filter(|_| self.placed);
@@ -462,7 +472,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             return;
         }
         let alpha = self.painted.opacity();
-        let bounds = cx.bounds.translate(0, self.painted.offset(cx.px(SLIDE)));
+        let bounds = cx.bounds.translate(0, self.painted.offset(self.slide));
         if cx.composited {
             let radius = cx.px(cx.theme.radius.popover);
             let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
@@ -473,7 +483,9 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 cx.px(SHADOW_SIGMA),
                 shadow,
             );
-            painter.fill_rounded_rect(bounds, radius, palette.popover.with_alpha(alpha));
+            let see_through = (1.0 - cx.grounds.menu.a) * self.painted_sheer.opacity();
+            let ground = cx.grounds.menu.with_alpha((1.0 - see_through) * alpha);
+            painter.fill_rounded_rect(bounds, radius, ground);
         }
         let Some((_, lines)) = &self.shaped else {
             return;
@@ -732,11 +744,17 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
+        // 上一帧整块都画出来了，合成器那时开始糊它后面。
+        if self.is_fully_out() && !self.appear.is_leaving() {
+            self.sheer.come();
+        }
         self.appear.step(seconds);
+        self.sheer.step(seconds);
         self.glow.step(seconds);
-        let look = (self.appear.look(), self.glow.look());
-        let mut change = Change::paint_if(&(self.painted, self.painted_glow), &look);
-        (self.painted, self.painted_glow) = look;
+        let look = (self.appear.look(), self.sheer.look(), self.glow.look());
+        let painted = (self.painted, self.painted_sheer, self.painted_glow);
+        let mut change = Change::paint_if(&painted, &look);
+        (self.painted, self.painted_sheer, self.painted_glow) = look;
         change |= self.dots.step(seconds) | self.tip.step(seconds);
         // 行是自己画的：滚到新的位置要重排（记下挪了多少）、重画。
         let scrolled = self.scroller.animate(seconds);
@@ -746,6 +764,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         Animation {
             change,
             running: !self.appear.is_settled()
+                || !self.sheer.is_settled()
                 || self.glow.is_running()
                 || scrolled.running
                 || !self.dots.is_settled()
@@ -756,6 +775,11 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
 
     fn animate_out(&mut self) {
         self.appear.leave();
+        self.sheer = Appear::hidden();
+    }
+
+    fn is_fully_out(&self) -> bool {
+        self.painted.opacity() == 1.0 && self.painted.offset(self.slide) == 0
     }
 }
 

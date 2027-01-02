@@ -565,7 +565,8 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn popups(&self, window: WindowId) -> Vec<tondo::Popup> {
-        self.pane(window).popup_list(self.common.zoom)
+        let radius = self.common.shared.theme.radius.popover;
+        self.pane(window).popup_list(self.common.zoom, radius)
     }
 
     fn paint_popup(

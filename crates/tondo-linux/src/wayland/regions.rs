@@ -2,7 +2,7 @@
 //! 阴影点了穿过去）、要它把后面模糊掉的部分（ext-background-effect）。
 
 use smithay_client_toolkit::compositor::{CompositorState, Region};
-use tondo::Backdrop;
+use tondo::{rounded_region, Backdrop, Rect};
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
@@ -13,33 +13,20 @@ use wayland_protocols::ext::background_effect::v1::client::ext_background_effect
 
 use super::window::Client;
 
-/// 表面上内容在哪（逻辑像素）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 表面上哪一块是内容（窗口的内容、菜单本身），哪一块接输入（逻辑像素）。
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SurfaceGeometry {
-    /// 内容外面的外框宽度；0 = 不画外框，内容贴满表面。
-    pub(crate) margin: u32,
-    pub(crate) content: (u32, u32),
-    /// 圆角让开的那一块边长；0 = 直角。
-    pub(crate) corner: u32,
-    /// 内容外面多宽一圈接输入（拖着改大小）。
-    pub(crate) input_reach: u32,
+    pub(crate) surface: (i32, i32),
+    pub(crate) content: Rect,
+    /// 内容的圆角半径；0 = 直角。
+    pub(crate) radius: f32,
+    /// 空的时候整块都不接，点了穿过去。
+    pub(crate) input: Rect,
 }
 
 impl SurfaceGeometry {
-    /// 内容去掉四个圆角的那块：横竖两条拼起来。
-    fn content_rects(self) -> Vec<[i32; 4]> {
-        let (margin, corner) = (self.margin as i32, self.corner as i32);
-        let (width, height) = (self.content.0 as i32, self.content.1 as i32);
-        vec![
-            [margin, margin + corner, width, height - 2 * corner],
-            [margin + corner, margin, width - 2 * corner, height],
-        ]
-    }
-
-    fn surface_rect(self) -> [i32; 4] {
-        let [width, height] =
-            [self.content.0, self.content.1].map(|length| (length + 2 * self.margin) as i32);
-        [0, 0, width, height]
+    fn surface_rect(self) -> Rect {
+        Rect::new(0, 0, self.surface.0, self.surface.1)
     }
 }
 
@@ -107,55 +94,42 @@ impl SurfaceRegions {
         }
     }
 
-    /// 按窗口底和几何设三块区域，都随下一次提交画面生效。和上次一样就不发。
+    /// 按底和几何设三块区域，都随下一次提交画面生效，返回变没变。
     pub(crate) fn apply(
         &mut self,
         backdrop: Backdrop,
         geometry: SurfaceGeometry,
         surface: &WlSurface,
         compositor: &CompositorState,
-    ) {
+    ) -> bool {
         if self.applied == Some((backdrop, geometry)) {
-            return;
+            return false;
         }
         self.applied = Some((backdrop, geometry));
-        let region_of = |rects: Vec<[i32; 4]>| {
+        let region_of = |parts: &[Rect]| {
             let region = Region::new(compositor).ok()?;
-            for [x, y, width, height] in rects {
-                region.add(x, y, width, height);
+            for part in parts {
+                region.add(part.x, part.y, part.width, part.height);
             }
             Some(region)
         };
+        let content = rounded_region(geometry.content, geometry.radius);
         let opaque = (backdrop == Backdrop::Opaque)
-            .then(|| region_of(geometry.content_rects()))
+            .then(|| region_of(&content))
             .flatten();
         surface.set_opaque_region(opaque.as_ref().map(Region::wl_region));
-        let input = (geometry.margin > 0)
-            .then(|| {
-                let region = Region::new(compositor).ok()?;
-                let reach = geometry.input_reach.min(geometry.margin) as i32;
-                let start = geometry.margin as i32 - reach;
-                region.add(
-                    start,
-                    start,
-                    geometry.content.0 as i32 + 2 * reach,
-                    geometry.content.1 as i32 + 2 * reach,
-                );
-                Some(region)
-            })
-            .flatten();
+        let input = region_of(&[geometry.input]);
         surface.set_input_region(input.as_ref().map(Region::wl_region));
         if let Some((effect, blurred)) = &self.effect {
             let blur = (backdrop == Backdrop::Blurred)
-                .then(|| {
-                    region_of(match blurred {
-                        BlurredPart::Content => geometry.content_rects(),
-                        BlurredPart::Surface => vec![geometry.surface_rect()],
-                    })
+                .then(|| match blurred {
+                    BlurredPart::Content => region_of(&content),
+                    BlurredPart::Surface => region_of(&[geometry.surface_rect()]),
                 })
                 .flatten();
             effect.set_blur_region(blur.as_ref().map(Region::wl_region));
         }
+        true
     }
 }
 
@@ -185,18 +159,17 @@ mod tests {
     #[test]
     fn the_whole_surface_covers_the_content_whichever_origin_it_is_read_from() {
         for margin in [0, 28] {
+            let content = Rect::new(margin, margin, 1180, 760);
             let geometry = SurfaceGeometry {
-                margin,
-                content: (1180, 760),
-                corner: 20,
-                input_reach: 8,
+                surface: (1180 + 2 * margin, 760 + 2 * margin),
+                content,
+                radius: 20.0,
+                input: content,
             };
-            let [x, y, width, height] = geometry.surface_rect();
-            for origin in [0, margin as i32] {
-                let (left, top) = ((x - origin).max(0), (y - origin).max(0));
-                let right = (x - origin + width).min(1180);
-                let bottom = (y - origin + height).min(760);
-                assert_eq!([left, top, right, bottom], [0, 0, 1180, 760]);
+            for origin in [(0, 0), (content.x, content.y)] {
+                let read = geometry.surface_rect().translate(-origin.0, -origin.1);
+                let window = content.translate(-content.x, -content.y);
+                assert_eq!(read.intersect(window), window);
             }
         }
     }

@@ -257,9 +257,25 @@ impl RoundedShape {
     }
 }
 
+/// 半径 `radius` 的圆角矩形里盖得满满的像素，用一叠矩形拼出来：第几行起让开几列，上下左右对称。告诉合成器哪里要
+/// 模糊、哪里不透明时用，圆角外面一点都不沾。
+pub fn rounded_region(rect: Rect, radius: f32) -> Vec<Rect> {
+    let shape = RoundedShape::new(rect, radius, 0.0);
+    let mut nested: Vec<Rect> = Vec::new();
+    for row in 0..=shape.extent.ceil() as i32 {
+        let (start, end, _) = shape.row_interior(rect.y + row);
+        let part = Rect::from_edges(start, rect.y + row, end, rect.bottom() - row);
+        let wider = nested.last().is_none_or(|outer| part.width > outer.width);
+        if wider && !part.is_empty() {
+            nested.push(part);
+        }
+    }
+    nested
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{RoundedShape, CIRCLE_DIAGONAL_INSET};
+    use super::{rounded_region, RoundedShape, CIRCLE_DIAGONAL_INSET};
     use crate::Rect;
 
     #[test]
@@ -275,6 +291,35 @@ mod tests {
         assert!(card.exponent > 2.0);
         let dip = card.extent * (1.0 - 2f32.powf(-1.0 / card.exponent));
         assert!((dip - 20.0 * CIRCLE_DIAGONAL_INSET).abs() < 1e-3, "{dip}");
+    }
+
+    /// 拼出来的正好是盖满的那些像素：少了角上有一块没糊，多了糊到圆角外面。
+    #[test]
+    fn the_region_is_every_pixel_the_rounded_rect_covers_whole() {
+        let sizes = [
+            (400, 300, 20.0),
+            (220, 90, 12.0),
+            (180, 40, 20.0),
+            (90, 60, 0.0),
+        ];
+        for (width, height, radius) in sizes {
+            let rect = Rect::new(7, 11, width, height);
+            let shape = RoundedShape::new(rect, radius, 0.0);
+            let region = rounded_region(rect, radius);
+            for y in 0..height + 22 {
+                for x in 0..width + 14 {
+                    let pixel = Rect::new(x, y, 1, 1);
+                    let inside = region.iter().any(|part| part.intersects(pixel));
+                    let covered = shape.coverage(x, y);
+                    let right = if inside {
+                        covered > 0.99
+                    } else {
+                        covered < 1.0
+                    };
+                    assert!(right, "圆角 {radius} 的 ({x}, {y})：{inside} {covered}");
+                }
+            }
+        }
     }
 
     #[test]

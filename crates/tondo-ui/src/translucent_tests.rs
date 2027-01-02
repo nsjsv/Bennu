@@ -1,12 +1,15 @@
 //! 透明的窗口：窗口底、内容那张纸透多少，浮层里的滚动区不会打出洞，淡入时半透明的底不叠两层。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{Axis, Backdrop, Color, InputEvent, WindowState};
+use tondo::{
+    Application, Axis, Backdrop, Color, InputEvent, Key, KeyInput, Modifiers, PointerButton,
+    WindowState,
+};
 
 use super::harness::Harness;
 use crate::{
-    column, container, dialog, fill, row, scroll, space, split, swap, text, App, Corner, Element,
-    Grounds, Palette, Theme, Tone, Window, WindowId, MAIN_WINDOW,
+    column, container, context_menu, dialog, fill, menu_item, row, scroll, space, split, swap,
+    text, App, Corner, Element, Grounds, Palette, Theme, Tone, Window, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 400;
@@ -121,7 +124,7 @@ fn content_fading_in_leaves_the_sheet_as_see_through_as_before() {
     assert!(frames > 3, "没有淡入");
 }
 
-/// 后面是最亮的白、最暗的黑时，窗口底、纸、悬浮的侧栏上的字也看得清：正文 4.5:1，次要的字 3:1。
+/// 后面是最亮的白、最暗的黑时，窗口底、纸、悬浮的侧栏、菜单上的字也看得清：正文 4.5:1，次要的字 3:1。
 #[test]
 fn text_reads_well_whatever_is_behind_the_window() {
     for theme in [Theme::dark(), Theme::light()] {
@@ -137,20 +140,23 @@ fn text_reads_well_whatever_is_behind_the_window() {
 }
 
 /// 透明窗口的几种底，后面分别是最亮的白、最暗的黑时露出来的样子。
-fn grounds_over_anything(palette: &Palette) -> [Color; 6] {
+fn grounds_over_anything(palette: &Palette) -> [Color; 8] {
     let Grounds {
         window,
         sheet,
         rail,
+        menu,
     } = palette.grounds(Backdrop::Blurred);
     let (white, black) = (Color::hex(0xffffff), Color::hex(0x000000));
     [
         white.over(window),
         white.over(sheet),
         white.over(rail),
+        white.over(menu),
         black.over(window),
         black.over(sheet),
         black.over(rail),
+        black.over(menu),
     ]
 }
 
@@ -198,4 +204,105 @@ fn a_floating_rail_is_more_see_through_than_the_sheet_it_floats_on() {
         inside < corner && corner < 255,
         "里面 {inside}，角外 {corner}"
     );
+}
+
+/// 在 `backdrop` 的窗口里开着一个右键菜单。
+struct Desk(Backdrop);
+
+impl App for Desk {
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new(MAIN_WINDOW, "").backdrop(self.0)]
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        context_menu(container(space(fill(), fill())), |_: &Desk| {
+            vec![menu_item("打开").on_press(|_: &mut Desk| {})]
+        })
+        .into()
+    }
+}
+
+/// 右键，画出第一帧。
+fn desk_with_a_menu(backdrop: Backdrop) -> Harness<Desk> {
+    let mut harness = Harness::new(Desk(backdrop), WIDTH, HEIGHT);
+    harness.settle();
+    harness.point_at(None, 80.0, 60.0);
+    harness.send(InputEvent::PointerPressed {
+        x: 80.0,
+        y: 60.0,
+        button: PointerButton::Secondary,
+    });
+    harness.frame();
+    harness
+}
+
+/// 菜单的底多不透明（上边的内边距里，没有字、没有高亮），要不要合成器糊它后面；菜单没了是 `None`。
+fn menu_ground(harness: &Harness<Desk>) -> Option<(u8, bool)> {
+    let popups = harness.runtime.popups(MAIN_WINDOW);
+    let menu = popups.first()?;
+    let (x, y) = (menu.body.x + menu.body.width / 2, menu.body.y + 7);
+    Some((harness.popup_pixel(menu.id, x, y)[3], menu.blur_behind))
+}
+
+/// 菜单跟着它的窗口透，后面请合成器糊；用户关了特效，菜单和窗口一起变成不透明，再打开又变回来。
+#[test]
+fn a_menu_is_as_see_through_as_its_window() {
+    let mut harness = desk_with_a_menu(Backdrop::Blurred);
+    harness.settle();
+    let solid = 1.0 - Theme::default().palette.see_through;
+    let clear = Some(((solid * 255.0).round() as u8, true));
+    assert_eq!(menu_ground(&harness), clear);
+    let usual = WindowState::default();
+    harness.send(InputEvent::WindowState(WindowState {
+        can_blur: false,
+        ..usual
+    }));
+    harness.settle();
+    assert_eq!(menu_ground(&harness), Some((255, false)));
+    harness.send(InputEvent::WindowState(usual));
+    harness.settle();
+    assert_eq!(menu_ground(&harness), clear);
+}
+
+/// 合成器的模糊只能开、关：没糊的每一帧（淡入、淡出的半路）菜单的底和不透明窗口里的一样实，后面的字不会清清楚楚透上来；
+/// 糊好了才慢慢透。
+#[test]
+fn a_menu_lets_nothing_through_until_it_is_blurred_behind() {
+    let mut glass = desk_with_a_menu(Backdrop::Blurred);
+    let mut solid = desk_with_a_menu(Backdrop::Opaque);
+    let (mut sharp, mut first_blurred) = (0, None);
+    let compare = |glass: &Harness<Desk>, solid: &Harness<Desk>| {
+        let (shown, opaque) = (menu_ground(glass), menu_ground(solid));
+        match (shown, opaque) {
+            (Some((alpha, false)), Some((expected, _))) => assert_eq!(alpha, expected),
+            (Some((alpha, true)), _) => return Some(alpha),
+            (None, _) | (_, None) => assert_eq!(shown, None),
+        }
+        None
+    };
+    while glass.wants_frame() {
+        match compare(&glass, &solid) {
+            Some(alpha) => first_blurred = first_blurred.or(Some(alpha)),
+            None => sharp += 1,
+        }
+        glass.frame();
+        solid.frame();
+    }
+    assert!(sharp > 3, "没有淡入");
+    assert_eq!(first_blurred, Some(255), "刚糊好时还是实的");
+    for harness in [&mut glass, &mut solid] {
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Escape,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        harness.frame();
+    }
+    sharp = 0;
+    while menu_ground(&glass).is_some() {
+        sharp += i32::from(compare(&glass, &solid).is_none());
+        glass.frame();
+        solid.frame();
+    }
+    assert!(sharp > 3, "没有淡出");
 }

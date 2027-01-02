@@ -5,16 +5,17 @@ use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::keyboard::Key;
 use tondo_ui::{
-    button, checkbox, column, container, dialog, fill, gathering, item, paragraph, reveal, row,
-    scroll, space, swap, text, Align, Corner, Edges, Element, Length, TextSize, Tone,
+    button, checkbox, column, container, dialog, fill, gathering, item, paragraph, pile, reveal,
+    row, scroll, space, swap, text, Align, Corner, Edges, Element, Length, TextSize, Tone,
 };
 
+use super::file_cards::{self, Face};
 use super::keys::key_pressed;
 use super::{
     archive_creation, batch_rename, checksum, convert, launcher_editor, new_folders, open_with,
     secrets, shortcut_help, MainShell,
 };
-use crate::app::asks::{self, AnswerLook, Ask, AskBody};
+use crate::app::asks::{self, AnswerLook, Ask, AskBody, AskedFile, AskedFiles};
 use crate::app::Modal;
 pub(super) use crate::dialog_parts::{actions, hint};
 use crate::incoming_question_view::{incoming_question, QUESTION_WIDTH};
@@ -31,6 +32,11 @@ use crate::view::{
 const WIDTH: f32 = 440.0;
 const CONFLICT_WIDTH: f32 = 560.0;
 const CONFLICT_ICON: f32 = 48.0;
+/// 问到的文件画多大。
+const ASKED_FACE: Face = Face {
+    side: 48.0,
+    icon: 48.0,
+};
 
 pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
@@ -74,12 +80,12 @@ fn asking<'a>(
     modal: Modal<'a>,
 ) -> Option<(Element<MainShell>, f32, Message)> {
     Some(match modal {
-        Modal::Destructive(confirmation) => ask(asks::destructive(confirmation)),
-        Modal::ManyOpenings(openings) => ask(asks::many_openings(openings)),
-        Modal::RunProgram(program) => ask(asks::run_program(program)),
-        Modal::AdminOpen(prompt) => ask(asks::admin_open(prompt)),
-        Modal::FileDrop(prompt) => ask(asks::file_drop(prompt)),
-        Modal::SpaceShortage(prompt) => ask(asks::space_shortage(prompt)),
+        Modal::Destructive(confirmation) => ask(shell, asks::destructive(confirmation)),
+        Modal::ManyOpenings(openings) => ask(shell, asks::many_openings(openings)),
+        Modal::RunProgram(program) => ask(shell, asks::run_program(program)),
+        Modal::AdminOpen(prompt) => ask(shell, asks::admin_open(prompt)),
+        Modal::FileDrop(prompt) => ask(shell, asks::file_drop(prompt)),
+        Modal::SpaceShortage(prompt) => ask(shell, asks::space_shortage(prompt)),
         Modal::TransferConflict(state) => (
             transfer_conflict(shell, state)?,
             CONFLICT_WIDTH,
@@ -110,7 +116,7 @@ fn asking<'a>(
             WIDTH,
             Message::DismissFloating,
         ),
-        Modal::TagDeletion(deletion) => ask(asks::tag_deletion(deletion)),
+        Modal::TagDeletion(deletion) => ask(shell, asks::tag_deletion(deletion)),
         // 从工具栏下面弹出来的（`tag_editor`）。
         Modal::TagEditor(_) => return None,
         Modal::BatchRename(state) => (
@@ -196,8 +202,9 @@ fn restart_notice() -> Element<MainShell> {
 }
 
 /// 只问一句、几个按钮的框。删掉回不来的那种回车不按红按钮。
-fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
-    let mut heading = vec![Element::from(text(ask.title).size(TextSize::Title))];
+fn ask(shell: &MainShell, ask: Ask) -> (Element<MainShell>, f32, Message) {
+    let title = paragraph(ask.title).size(TextSize::Title).selectable(false);
+    let mut heading = vec![Element::from(title)];
     if let Some(subtitle) = ask.subtitle {
         heading.push(
             text(subtitle)
@@ -208,6 +215,16 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
     }
     let body: Element<MainShell> = match ask.body {
         AskBody::Text(body) => hint(body),
+        AskBody::Files(files, note) => {
+            let names = asked_names(&files);
+            let words = heading.into_iter().chain(names).chain([hint(note)]);
+            let words = tondo_ui::column(words.collect()).gap(8.0).width(fill());
+            heading = Vec::new();
+            let asked = asked_picture(shell, &files)
+                .into_iter()
+                .chain([words.into()]);
+            row(asked.collect()).gap(16.0).into()
+        }
         AskBody::Hints(lines) => tondo_ui::column(lines.into_iter().map(hint).collect())
             .gap(6.0)
             .into(),
@@ -266,6 +283,37 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
     .gap(10.0)
     .into();
     (content, WIDTH, ask.dismiss)
+}
+
+/// 问到的文件叠成一摞，第一个在最上面；已经不在列表里的不画。
+fn asked_picture(shell: &MainShell, files: &AskedFiles) -> Option<Element<MainShell>> {
+    let listed = files.first.iter().rev();
+    let listed: Vec<_> = listed
+        .filter_map(|file| shell.browser.entry_for_path(&file.path))
+        .collect();
+    match listed.as_slice() {
+        [] => None,
+        [only] => Some(file_cards::picture(shell, only, ASKED_FACE)),
+        several => {
+            let cards = several.iter();
+            let cards = cards.map(|item| file_cards::card(shell, item, ASKED_FACE.side));
+            Some(pile(cards.collect()).into())
+        }
+    }
+}
+
+/// 不止一个时一行写一个名字，没写出来的说还有几个。
+fn asked_names(files: &AskedFiles) -> Option<Element<MainShell>> {
+    if files.first.len() < 2 {
+        return None;
+    }
+    let name = |file: &AskedFile| text(file.name.as_str()).elide_middle().width(fill()).into();
+    let others = (files.others > 0).then(|| {
+        let others = text(tr!("and %1 more", files.others));
+        others.size(TextSize::Caption).tone(Tone::Muted).into()
+    });
+    let names = files.first.iter().map(name).chain(others);
+    Some(column(names.collect()).gap(2.0).width(fill()).into())
 }
 
 /// 复制、移动时同名的：留哪个，还有几个，后面的照这样办不办。
@@ -480,18 +528,18 @@ mod tests {
         runtime
     }
 
-    /// 「此操作无法撤销」在句尾：一行放不下就折行，不省略。
+    /// 问删不删在标题句尾，「找不回来」在说明句尾：一行放不下就折行，不省略。
     #[test]
     fn a_question_longer_than_the_dialog_wraps_to_its_end() {
         let mut shell = shell();
         shell.browser.destructive_action_confirmation = Some(
-            crate::model::DestructiveActionConfirmation::DeleteUntrashable {
-                paths: vec!["/etc/hosts".into()],
+            crate::model::DestructiveActionConfirmation::DeleteAsAdministrator {
+                paths: vec!["/etc/a-name-too-long-for-one-line-of-the-title.conf".into()],
             },
         );
         let words = painted(shell).bounds_of::<tondo_ui::TextBlock>(MAIN_WINDOW);
-        assert_eq!(words.len(), 1);
-        assert!(words[0].height > 30, "{words:?}");
+        assert_eq!(words.len(), 2);
+        assert!(words.iter().all(|line| line.height > 30), "{words:?}");
     }
 
     /// 拖进来问移动还是复制：两个选项一样宽，铺满框，右边和取消按钮对齐。

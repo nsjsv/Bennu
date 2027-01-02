@@ -28,6 +28,7 @@ use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
+use crate::app::folder_photos::folder_photo_edge;
 use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
 use crate::formatting::{empty_location, EmptyLocation};
@@ -763,13 +764,30 @@ pub(super) fn entry_icon(
     side: f32,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
-    shell.pictures.entry_picture(
-        entry,
-        thumbnail,
-        browser.user_config().file_icon_style,
-        browser.is_dark(),
-        side,
-    )
+    let (icons, dark) = (browser.user_config().file_icon_style, browser.is_dark());
+    (shell.pictures).entry_picture(entry, thumbnail, icons, dark, side)
+}
+
+/// 一行一行写字的以外，条目画的样子：图标够大的文件夹露出里面的照片。
+pub(super) fn peeking_icon(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    thumbnail: Option<Image>,
+    side: f32,
+) -> Element<MainShell> {
+    let covered = thumbnail.is_some();
+    let icon = entry_icon(shell, entry, thumbnail, side);
+    let folder = entry.followed_kind() == FileKind::Directory;
+    let Some(edge) = folder_photo_edge(side).filter(|_| folder) else {
+        return icon;
+    };
+    let photos = match covered {
+        true => Vec::new(),
+        false => shell.folder_photos(entry.path(), edge),
+    };
+    let browser = &shell.browser;
+    let (icons, dark) = (browser.user_config().file_icon_style, browser.is_dark());
+    (shell.pictures).folder_with_photos(entry, icon, photos, icons, dark, side)
 }
 
 /// 文件名旁的标签圆点，没有标签时没有。

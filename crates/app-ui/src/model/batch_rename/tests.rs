@@ -382,7 +382,7 @@ fn batch_rename_disabled_rule_is_skipped_by_pipeline() {
 #[test]
 fn batch_rename_rule_removal_and_selection_followups() {
     let mut state = state_for_names(&["a.txt", "b.txt"]);
-    let first = add_rule(&mut state, BatchRenameRuleKind::Replace);
+    let first = state.selected_rule.expect("一打开就有一条，点开着");
     let second = add_rule(&mut state, BatchRenameRuleKind::Sequence);
 
     assert_eq!(state.selected_rule, Some(second));

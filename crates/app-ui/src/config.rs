@@ -147,6 +147,11 @@ impl UserConfig {
         self.icons_view_density.icon_grid_size()
     }
 
+    /// 大图里图标多大（逻辑像素）：格子的六成，旁边留白。
+    pub(crate) fn icons_icon_side(&self) -> f32 {
+        (self.icons_icon_edge() as f32 * 0.6).round()
+    }
+
     /// 平铺里图标多大（逻辑像素，默认 48）、读多大的缩略图（高分屏上也够清楚）。
     pub(crate) fn tile_icon(&self) -> (f32, u32) {
         let edge = self.tiles_view_density.icon_grid_size();

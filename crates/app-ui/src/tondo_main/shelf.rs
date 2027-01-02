@@ -1,37 +1,29 @@
 //! 书架：侧栏顶上左边的一小块。空着时是一个托盘；拖着文件时亮起来、拉开写着「放到书架」；放上来的叠成一摞，后面写几个。点它
 //! 在下面列出来，按住能整摞拖走。
 
-use bennu_preview::entry_icons::file_entry_icon;
 use bennu_theme::icons::IconSymbol;
 use file_core::DirectoryEntry;
 use tondo_ui::{
     button, column, come_and_go, container, drop_area, fill, fluid, gathering, icon, icon_button,
-    image, item, paragraph, pile, popover, row, scroll, space, swap, text, tooltip, Align, Corner,
-    Edges, Element, Fit, Length, TextSize, Tone, CONTROL_HEIGHT,
+    item, paragraph, pile, popover, row, scroll, space, swap, text, tooltip, Align, Corner, Edges,
+    Element, Length, TextSize, Tone, CONTROL_HEIGHT,
 };
 
+use super::file_cards::{card, picture, Face};
 use super::MainShell;
 use crate::app::shelf::{Shelf, ShelfMessage};
 use crate::app::FileBrowser;
 use crate::model::{FileDropTarget, Message};
 use crate::search_result_text::location_text;
-use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 
 /// 托盘、一摞里的一张各占多大，离左边多远（逻辑像素）：正中和下面侧栏各项的图标在一条竖线上。
 const CARD: f32 = 26.0;
 const INSET: f32 = tondo_ui::nav_sizes::AXIS - CARD / 2.0;
 const TRAY: f32 = 20.0;
-/// 卡片上的缩略图四边留一圈白，像洗出来的照片；类型图标再小一点。
-const CARD_FACE: Face = Face {
-    side: 22.0,
-    icon: 18.0,
-};
 const ROW_FACE: Face = Face {
     side: 32.0,
     icon: 24.0,
 };
-/// 卡片的影子多散，浅浅一层，只为分得清叠着的两张。
-const CARD_SHADOW: f32 = 2.0;
 const LABEL_GAP: f32 = 8.0;
 /// 后面写着字时离右边多远：字比图标轻，近一点看着两头才一样。
 const LABEL_INSET: f32 = 10.0;
@@ -44,13 +36,6 @@ const AWAITING_WIDTH: f32 = 124.0;
 const LIST_WIDTH: f32 = 320.0;
 const LIST_MAX_HEIGHT: f32 = 320.0;
 const EMPTY_HINT_WIDTH: f32 = 220.0;
-
-/// 一个文件的样子占多大见方，画类型图标时图标多大（逻辑像素）。
-#[derive(Clone, Copy)]
-struct Face {
-    side: f32,
-    icon: f32,
-}
 
 fn awaits_drop(shell: &MainShell) -> bool {
     let takes = |origin| shell.browser.shelf_takes(origin).files;
@@ -116,18 +101,8 @@ fn face(shell: &MainShell, shelf: &Shelf, awaiting: bool) -> Element<MainShell> 
                 true => std::slice::from_ref(last),
                 false => piled,
             };
-            let card = |item: &DirectoryEntry| {
-                let card = container(picture(shell, item, CARD_FACE))
-                    .center()
-                    .background(Tone::Popover)
-                    .corner(Corner::Tip)
-                    .border(Tone::Outline, 1.0)
-                    .shadow(CARD_SHADOW)
-                    .width(CARD)
-                    .height(CARD);
-                Element::from(card).key(item.path())
-            };
-            pile(shown.iter().map(card).collect()).into()
+            let cards = shown.iter().map(|item| card(shell, item, CARD));
+            pile(cards.collect()).into()
         }
     };
     let mark = swap(Element::key(mark, items.is_empty())).fading_in();
@@ -161,38 +136,6 @@ fn face(shell: &MainShell, shelf: &Shelf, awaiting: bool) -> Element<MainShell> 
         .width(width)
         .height(CONTROL_HEIGHT)
         .into()
-}
-
-/// 图片、视频是它的缩略图，裁成方的铺满；还没做好的、别的文件是类型图标。
-fn picture(shell: &MainShell, item: &DirectoryEntry, face: Face) -> Element<MainShell> {
-    let browser = &shell.browser;
-    let thumbnail = shell.entry_thumbnail(item, LIST_THUMBNAIL_EDGE);
-    let is_thumbnail = thumbnail.is_some();
-    let picture = match thumbnail {
-        Some(thumbnail) => image(thumbnail)
-            .fit(Fit::Cover)
-            .corner(Corner::Tip)
-            .width(face.side)
-            .height(face.side)
-            .into(),
-        None => {
-            let icon = shell.pictures.styled_entry_icon(
-                file_entry_icon(browser.user_config().file_icon_style, item),
-                item.folder_style(),
-                browser.is_dark(),
-                face.icon,
-            );
-            container(icon)
-                .center()
-                .width(face.side)
-                .height(face.side)
-                .into()
-        }
-    };
-    let picture = swap(Element::key(picture, is_thumbnail))
-        .crossfading()
-        .into();
-    shell.pictures.with_link_badge(picture, item, face.side)
 }
 
 fn empty_hint(shell: &MainShell) -> Element<MainShell> {

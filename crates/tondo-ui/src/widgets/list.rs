@@ -270,6 +270,14 @@ impl<S: 'static> Widget<S> for List<S> {
             change |= Change::ANIMATE;
         }
         self.look = incoming.look;
+        let (from, to) = (self.cursor_key(), incoming.cursor_key());
+        let replaced = from.is_some() && to.is_some() && from != to;
+        // 看着的那一项没了，后面的补到了它那一格（删掉）：中间隔着组名时，补上来的在看得见的底边下面。
+        let cursor = self.selection.cursor();
+        let in_sight = cursor.is_some_and(|cursor| self.items.contains(&cursor));
+        if replaced && in_sight && self.cursor_due == CursorDue::Shown {
+            self.cursor_due = CursorDue::Moved;
+        }
         if self.selection != incoming.selection {
             let carried = self.carries_selection(&incoming);
             // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。展开、收起了文件夹，
@@ -279,10 +287,8 @@ impl<S: 'static> Widget<S> for List<S> {
             if moved && !(unfolds && carried) && self.cursor_due == CursorDue::Shown {
                 self.cursor_due = CursorDue::Moved;
             }
-            if let (Some(from), Some(to)) = (self.cursor_key(), incoming.cursor_key()) {
-                if from != to {
-                    self.settle_here();
-                }
+            if replaced {
+                self.settle_here();
             }
             match carried {
                 true => self.glows.carry(&self.selection, &incoming.selection),
@@ -420,14 +426,14 @@ impl<S: 'static> Widget<S> for List<S> {
         let frame = self.course.turn_frame(self.frame);
         self.drop_shed_header(cx);
         self.drop_gone_rail(cx);
-        let taken = gutter + self.rail_room(cx, constraints.max);
-        let view_width = (constraints.inside(frame, scale).max.width - taken).max(0.0);
         // 详细列表：上面让出列头；各列加起来比看得见的宽就按各列加起来排，横着滚。
         let header_height = (HEADER_HEIGHT * scale).round();
         let (header_room, columns_width) = match self.table() {
             Some(table) => (header_height, natural_width(&table.columns, scale) as f32),
             None => (0.0, 0.0),
         };
+        let taken = gutter + self.rail_room(cx, constraints.max, gutter + columns_width);
+        let view_width = (constraints.inside(frame, scale).max.width - taken).max(0.0);
         let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
         let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
         let (heading, head) = match self.course {
@@ -482,12 +488,18 @@ impl<S: 'static> Widget<S> for List<S> {
         if rearrangement == Rearrangement::Arrived {
             self.dress.put_on();
         }
-        // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。
+        let visible = (own.height - pinned).max(0.0);
+        // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。原来停在顶上、那一项在头一屏里的还在顶上：
+        // 刚出来的第一个组名不顶到外面去。
         if rearrangement == Rearrangement::Restyled {
             if let Some((index, from_top)) = self.motion.anchor(self.selection.cursor(), &next) {
-                let top = next.rect(index).y;
-                self.scroller
-                    .hold((f64::from(top) - from_top) / f64::from(scale));
+                let item = next.rect(index);
+                let stays = self.motion.was_at_start() && item.bottom() as f32 <= visible;
+                let offset = match stays {
+                    true => 0.0,
+                    false => (f64::from(item.y) - from_top) / f64::from(scale),
+                };
+                self.scroller.hold(offset);
             }
         }
         // 横着的滚动条压在最下面一条上：竖着多滚这么一点，最后一行能滚到它上面。
@@ -496,12 +508,16 @@ impl<S: 'static> Widget<S> for List<S> {
         } else {
             0.0
         };
-        let visible = (own.height - pinned).max(0.0);
         let viewport = f64::from((visible - below) / scale);
         self.resume_place();
         self.scroller.arrange(content, viewport, scale);
         // 胶片条变宽变窄、多了少了：原来在正中的还在正中。
         if was_centred && !self.centred_on_cursor() && self.cursor_due == CursorDue::Shown {
+            self.cursor_due = CursorDue::Arriving;
+        }
+        // 换了顺序，光标那一项去了很远：直接到位，各行从屏幕上原来的地方滑过去。边滚边换的话，原来看得见的刚当成走了的淡掉，
+        // 又滚了回来。
+        if rearrangement == Rearrangement::Reordered && self.cursor_due == CursorDue::Moved {
             self.cursor_due = CursorDue::Arriving;
         }
         if self.show_due_cursor(viewport) {

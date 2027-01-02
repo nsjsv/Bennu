@@ -312,9 +312,13 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
         let sizes: Vec<Extent> = items
             .iter()
             .zip(&arranged.items)
-            .map(|(item, place)| {
+            .zip(self.yields.iter().zip(&natural))
+            .map(|((item, place), (yields, natural))| {
                 let width = place.map_or(0.0, |(_, width)| width);
-                cx.measure(*item, Constraints::new(width, own.height))
+                // 没变窄的照量出来的那样排：正从旁边撑出来的那一段报的是撑到一半的宽，照它收窄，里面的字就省略了。
+                let whole = width == *natural && !matches!(yields, Yields::Rest(_));
+                let room = if whole { f32::INFINITY } else { width };
+                cx.measure(*item, Constraints::new(room, own.height))
             })
             .collect();
         let content = sizes

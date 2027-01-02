@@ -14,8 +14,8 @@ use tondo_ui::{
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
-use super::entry_line::{column_value, facts, marked_icon, name_with_marks, placeholder_line};
-use super::files::{renamable, status_line};
+use super::entry_line::{column_value, facts, name_with_marks, placeholder_line, with_marks};
+use super::files::{peeking_icon, renamable, status_line};
 use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, ListColumnKind, Message};
@@ -144,7 +144,8 @@ fn captioned(
         false => (Tone::Text, Tone::Muted),
     };
     let thumbnail = shell.entry_thumbnail(entry, look.thumbnail_edge);
-    let icon = marked_icon(shell, pane, entry, thumbnail, look.icon_side);
+    let icon = peeking_icon(shell, entry, thumbnail, look.icon_side);
+    let icon = with_marks(shell, pane, entry, icon, look.icon_side);
     let name = paragraph(entry.name().to_string_lossy())
         .max_lines(look.name_lines)
         .whole_when_cut()

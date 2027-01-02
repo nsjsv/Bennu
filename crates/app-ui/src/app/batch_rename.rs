@@ -126,7 +126,7 @@ mod tests {
         browser
     }
 
-    /// 框开着，有一条在开头加字的规则。
+    /// 框开着，加了一条在开头加字的规则。
     async fn browser_inserting(folder: &Path, names: &[&str]) -> (FileBrowser, u64) {
         let mut browser = browser_choosing(folder, names);
         let open = browser.begin_rename_selected();
@@ -135,7 +135,8 @@ mod tests {
         let add = BatchRenameMessage::AddRuleSelected(BatchRenameRuleKind::Insert);
         let add = browser.handle_batch_rename_message(add);
         drive(&mut browser, add).await;
-        let rule = browser.batch_rename.as_ref().unwrap().draft.rules[0].id;
+        let rules = &browser.batch_rename.as_ref().unwrap().draft.rules;
+        let rule = rules.last().unwrap().id;
         (browser, rule)
     }
 

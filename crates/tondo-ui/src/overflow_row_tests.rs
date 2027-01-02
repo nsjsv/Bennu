@@ -4,7 +4,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, Size};
 
 use super::harness::Harness;
 use crate::{
-    choice_row, menu_item, overflow_row, space, text, App, Element, WindowId, Yields, MAIN_WINDOW,
+    choice_row, menu_item, overflow_row, reveal, space, text, App, Element, Text, WindowId, Yields,
+    MAIN_WINDOW,
 };
 
 const HEIGHT: u32 = 400;
@@ -162,4 +163,35 @@ fn the_ground_fades_where_it_was_when_nothing_is_chosen() {
         assert_eq!(grounds(&harness)[..2], [bare; 2]);
     }
     assert_eq!(grounds(&harness)[2], ground);
+}
+
+struct Status {
+    says: bool,
+}
+
+impl App for Status {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let size = self.says.then(|| text("30.6 MiB").into());
+        let items = vec![(reveal(size).into(), Yields::Narrows)];
+        overflow_row(items, space(TILE, TILE), "更多", |_: &Status, _| {
+            Vec::new()
+        })
+        .into()
+    }
+}
+
+/// 一段字从旁边撑出来时一直是整句，只是还有一截没露出来：不先省略、再补全。
+#[test]
+fn words_sliding_in_are_whole_all_the_way() {
+    let mut harness = Harness::new(Status { says: false }, 300, HEIGHT);
+    harness.settle();
+    harness.change(|status| status.says = true);
+    let mut widths = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        let words = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
+        widths.extend(words.first().map(|words| words.width));
+    }
+    widths.dedup();
+    assert_eq!(widths.len(), 1, "{widths:?}");
 }

@@ -1,11 +1,12 @@
-//! 大图在窗口里：文件夹把里面的照片露出来。
+//! 图标够大的几种看法在窗口里：文件夹把里面的照片露出来。
 
 use std::path::Path;
 
 use tondo::Key;
 
-use super::*;
-use crate::model::BrowserViewMode;
+use crate::app::folder_photos::folder_photo_edge;
+use crate::app::gallery::{FILM_ICON, LARGE_ICON};
+use crate::model::{BrowserViewMode, FolderDisplayMessage, Message};
 use crate::thumbnail_cache::ThumbnailCache;
 use crate::tondo_main::preview_window::tests::shell;
 use crate::tondo_main::test_window::Window;
@@ -16,19 +17,23 @@ fn photo(path: &Path) {
         .expect("写照片");
 }
 
-/// `folder` 露着几张照片，还没到齐的算没露。
-fn photos_shown(window: &Window, folder: &Path) -> usize {
-    let edge = folder_photo_edge(window.browser().user_config().icons_icon_edge());
-    let photos = window.runtime.app().folder_photos(folder, edge);
-    let all_here = photos.iter().all(|(_, image)| image.is_some());
-    if all_here {
-        photos.len()
-    } else {
-        0
+/// 图标边长是 `side` 的 `folder` 露着几张照片，还没到齐的、只有别的大小的算没露。
+fn photos_shown(window: &Window, folder: &Path, side: f32) -> usize {
+    let edge = folder_photo_edge(side).expect("这么大的图标露得出照片");
+    let browser = window.browser();
+    let requests = browser.folder_photos.requests(folder, edge);
+    let cache = &browser.thumbnail_cache;
+    let photos = requests.iter().filter(|photo| !cache.has_failed(photo));
+    let sized = photos.clone().count();
+    let made = photos.filter(|photo| cache.ready_for_request(photo).is_some());
+    let shown = window.runtime.app().folder_photos(folder, edge);
+    match made.count() == sized && shown.iter().all(|(_, image)| image.is_some()) {
+        true => shown.len(),
+        false => 0,
     }
 }
 
-/// 有照片的文件夹露出来，坏了的那张不等；没照片的照常。里面又多了照片，刷新一下跟着换。
+/// 有照片的文件夹露出来，坏了的那张不等；没照片的照常。里面又多了照片，刷新一下跟着换。换了看法，新的大小也露。
 #[test]
 fn a_folder_lets_its_photos_look_out() {
     let root = tempfile::tempdir().expect("临时目录");
@@ -50,19 +55,39 @@ fn a_folder_lets_its_photos_look_out() {
     shell.browser.thumbnail_cache = ThumbnailCache::new(cache.path().into());
     let mut window = Window::of(shell, BrowserViewMode::Icons, Vec::new());
     window.open_folder(root.path().into());
-    let wait_for = |window: &mut Window, count| {
+    let wait_for = |window: &mut Window, side, count| {
         let started = std::time::Instant::now();
-        while photos_shown(window, &trip) != count {
+        while photos_shown(window, &trip, side) != count {
             assert!(started.elapsed().as_secs() < 20, "照片一直没露出来");
             window.work_for(std::time::Duration::from_millis(5));
             window.woken();
             window.frame();
         }
     };
-    wait_for(&mut window, 1);
-    assert_eq!(photos_shown(&window, &notes), 0);
+    let side = window.browser().user_config().icons_icon_side();
+    wait_for(&mut window, side, 1);
+    assert_eq!(photos_shown(&window, &notes, side), 0);
 
     photo(&trip.join("3.png"));
     window.key(Key::Function(5));
-    wait_for(&mut window, 2);
+    wait_for(&mut window, side, 2);
+
+    let config = window.browser().user_config();
+    let (tile, content) = (config.tile_icon().0, config.content_icon().0);
+    for (view_mode, side) in [
+        (BrowserViewMode::Tiles, tile),
+        (BrowserViewMode::Content, content),
+        (BrowserViewMode::Gallery, FILM_ICON),
+    ] {
+        window.run(Message::FolderDisplay(FolderDisplayMessage::ViewChosen(
+            view_mode,
+        )));
+        window.frame();
+        wait_for(&mut window, side, 2);
+    }
+    // 画廊里大的那张是它。
+    for _ in [&notes, &trip] {
+        window.key(Key::Right);
+    }
+    wait_for(&mut window, LARGE_ICON, 2);
 }

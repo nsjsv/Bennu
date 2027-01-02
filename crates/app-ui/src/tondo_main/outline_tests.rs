@@ -268,7 +268,8 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
                 run(shell, Message::BatchRename(message));
             }
             let state = shell.browser.batch_rename.as_ref().expect("开着");
-            assert_eq!(state.draft.rules.len(), BatchRenameRuleKind::ALL.len());
+            // 一打开就有一条。
+            assert_eq!(state.draft.rules.len(), 1 + BatchRenameRuleKind::ALL.len());
         }),
         ("地址栏", |shell| {
             let browser = &mut shell.browser;

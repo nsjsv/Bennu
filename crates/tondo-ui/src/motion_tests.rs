@@ -867,3 +867,22 @@ fn rows_removed_by_two_changes_within_one_frame_leave_quietly() {
     }
     tondo::set_reduced_motion(false);
 }
+
+/// 倒序，光标那一项去了最底下：跟着它直接到底，原来看得见的那几行就在原地换了次序，一直看得见，不先淡没了再回来。
+#[test]
+fn rows_around_a_cursor_sent_far_away_never_vanish() {
+    let mut harness = shelf();
+    harness.change(|app| app.selection = Selection::only(3));
+    harness.settle();
+    harness.change(|app| {
+        app.arrange((0..COUNT).rev().collect());
+        app.selection = Selection::only(COUNT as usize - 4);
+    });
+    while harness.wants_frame() {
+        harness.frame();
+        let cells = frame_cells(&harness);
+        let in_view = |cell: &&(Rect, f32)| cell.0.bottom() > 0 && cell.0.y < HEIGHT as i32;
+        let shown: f32 = cells.iter().filter(in_view).map(|(_, shown)| shown).sum();
+        assert!(shown >= 8.0, "看得见的只剩 {shown} 行：{cells:?}");
+    }
+}

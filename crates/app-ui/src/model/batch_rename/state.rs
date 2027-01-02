@@ -39,7 +39,7 @@ impl BatchRenameState {
     pub(crate) fn new(sources: BatchRenameSources) -> Self {
         let draft = BatchRenameDraft::new(sources);
         let revision = next_content_revision();
-        Self {
+        let mut opened = Self {
             preview: draft.preview(),
             draft,
             next_rule_id: 1,
@@ -50,7 +50,10 @@ impl BatchRenameState {
             previewed: revision,
             computing: None,
             apply_when_ready: false,
-        }
+        };
+        // 最常用的先放好，还没填时什么都不改：预览照旧是对的。
+        opened.add_rule(BatchRenameRuleKind::Replace);
+        opened
     }
 
     fn preview_is_current(&self) -> bool {

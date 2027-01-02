@@ -2,9 +2,10 @@
 //! 画的是主窗口里那一份预览（[`super::main_window_preview`]）。
 
 use bennu_preview::preview::ImagePreviewContent;
-use file_core::DirectoryEntry;
+use file_core::{DirectoryEntry, FileKind};
 use thumbnails::{ThumbnailKey, ThumbnailRequest};
 
+use super::folder_photos::folder_photo_edge;
 use super::main_window_preview::PreviewSpot;
 use super::FileBrowser;
 use crate::model::{
@@ -16,6 +17,8 @@ use crate::thumbnail_cache::{ThumbnailPriority, ThumbnailPurpose, PREVIEW_THUMBN
 /// 小图的图标边长、一格的内边距（逻辑像素）。
 pub(crate) const FILM_ICON: f32 = 56.0;
 pub(crate) const FILM_PADDING: f32 = 8.0;
+/// 没有预览可看的（文件夹、不认识的文件）画多大的图标。
+pub(crate) const LARGE_ICON: f32 = 160.0;
 /// 大图下面两行字（名字、类型和大小）连同上下的空一共多高。
 pub(crate) const CAPTION_HEIGHT: f32 = 60.0;
 /// 大图四周的留白。
@@ -31,8 +34,8 @@ const LEAST_EDGE: f32 = 160.0;
 pub(super) struct GalleryPictures {
     /// 会话离开时正看着的原图：一个窗格最多一张。
     kept: Vec<ImagePreviewContent>,
-    /// 要过的那张大缩略图。
-    wanted: Option<ThumbnailKey>,
+    /// 要过的那几张大缩略图。
+    wanted: Vec<ThumbnailKey>,
 }
 
 /// 不是先顶上的缩略图。
@@ -106,31 +109,45 @@ impl FileBrowser {
             .filter(|_| pane_id != self.active_pane_id() || waiting)
     }
 
-    /// 分屏里没在用的画廊不画预览（会话在正用的那个窗格）：看过的画留在手上的那张，没看过的（恢复的会话）画缩略图，给它
-    /// 要一张大的。没有画廊画着的不留。每次更新的出口问一次，换了一项才去要。
+    /// 大的那张要的缩略图。文件夹露出里面的照片；分屏里没在用的画廊不画预览（会话在正用的那个窗格）：看过的画留在手上的
+    /// 那张，没看过的（恢复的会话）画缩略图。没有画廊画着的不留。每次更新的出口问一次，换了才去要。
     pub(super) fn sync_gallery_pictures(&mut self) -> Task<Message> {
         let panes = self.pane_layout.visible_pane_ids();
         let drawn = (panes.iter()).filter_map(|pane| self.kept_gallery_picture(*pane).cloned());
         let drawn = drawn.collect();
         self.gallery_pictures.kept = drawn;
-        let active = self.active_pane_id();
-        let request = (panes.iter())
-            .filter(|pane| **pane != active && self.kept_gallery_picture(**pane).is_none())
+        let requests: Vec<ThumbnailRequest> = (panes.iter())
             .filter(|pane| self.pane_tab(**pane).view_mode() == BrowserViewMode::Gallery)
-            .find_map(|pane| {
-                let entry = self.gallery_entry(*pane)?;
-                ThumbnailRequest::for_entry(entry, PREVIEW_THUMBNAIL_MAX_EDGE)
-            });
-        let wanted = request.as_ref().map(ThumbnailRequest::key);
+            .flat_map(|pane| self.large_picture_requests(*pane))
+            .collect();
+        let wanted: Vec<_> = requests.iter().map(ThumbnailRequest::key).collect();
         if self.gallery_pictures.wanted == wanted {
             return Task::none();
         }
         self.gallery_pictures.wanted = wanted;
-        let Some(request) = request else {
-            return Task::none();
-        };
-        self.enqueue_thumbnail_request(request, ThumbnailPurpose::List, ThumbnailPriority::Visible);
+        for request in requests {
+            self.enqueue_thumbnail_request(
+                request,
+                ThumbnailPurpose::List,
+                ThumbnailPriority::Visible,
+            );
+        }
         self.pump_thumbnail_queue()
+    }
+
+    fn large_picture_requests(&self, pane: BrowserPaneId) -> Vec<ThumbnailRequest> {
+        let Some(entry) = self.gallery_entry(pane) else {
+            return Vec::new();
+        };
+        if entry.followed_kind() == FileKind::Directory {
+            let edge = folder_photo_edge(LARGE_ICON).expect("大的那张露得出照片");
+            return self.folder_photos.requests(entry.path(), edge);
+        }
+        if pane == self.active_pane_id() || self.kept_gallery_picture(pane).is_some() {
+            return Vec::new();
+        }
+        let request = ThumbnailRequest::for_entry(entry, PREVIEW_THUMBNAIL_MAX_EDGE);
+        request.into_iter().collect()
     }
 
     /// 刚换成画廊、外壳还没量时估大图多大：解图、排文档的页宽先按它，量到了再按量的补。

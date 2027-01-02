@@ -16,19 +16,17 @@ use tondo_ui::{
 };
 
 use super::entry_items::{of_entries, pane_shown};
-use super::entry_line::{facts, marked_icon};
-use super::files::{entry_icon, opening, placeholder_icon, renamable, status_line, tag_dots};
+use super::entry_line::{facts, with_marks};
+use super::files::{opening, peeking_icon, placeholder_icon, renamable, status_line, tag_dots};
 use super::menu::with_picture_menu;
 use super::{entry_marks, MainShell};
-use crate::app::gallery::{CAPTION_HEIGHT, FILM_ICON, FILM_PADDING, PICTURE_PADDING};
+use crate::app::gallery::{CAPTION_HEIGHT, FILM_ICON, FILM_PADDING, LARGE_ICON, PICTURE_PADDING};
 use crate::app::FileBrowser;
 use crate::list_cell_text::whole_time;
 use crate::model::{BrowserPaneId, ListColumnKind, Message, PreviewState};
 use crate::thumbnail_cache::{LIST_THUMBNAIL_EDGE, PREVIEW_THUMBNAIL_MAX_EDGE};
 use crate::transfer_placeholder_view::ListTransferRow;
 
-/// 没有预览可看的（文件夹、不认识的文件）画多大的图标。
-const LARGE_ICON: f32 = 160.0;
 /// 新的一项还没读好时，原来那张再留多久才换成新的图标；读得更久的（大文档要先转一遍）多久以后转圈。
 const OLD_PICTURE_STAYS: Duration = Duration::from_millis(200);
 const LOADING_DELAY: Duration = Duration::from_millis(500);
@@ -69,7 +67,8 @@ pub(super) fn film(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell
 
 fn film_cell(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Element<MainShell> {
     let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-    let icon = marked_icon(shell, pane, entry, thumbnail, FILM_ICON);
+    let icon = peeking_icon(shell, entry, thumbnail, FILM_ICON);
+    let icon = with_marks(shell, pane, entry, icon, FILM_ICON);
     entry_marks::faded_entry(shell, entry, centered(icon))
 }
 
@@ -147,7 +146,7 @@ fn still(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Elem
             entry_picture(pane, entry.path(), picture)
         }
         None => {
-            let icon = entry_icon(shell, entry, None, LARGE_ICON);
+            let icon = peeking_icon(shell, entry, None, LARGE_ICON);
             let icon = entry_picture(pane, entry.path(), icon);
             centered(entry_marks::faded_entry(shell, entry, icon))
         }

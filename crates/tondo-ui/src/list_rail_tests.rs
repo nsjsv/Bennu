@@ -6,7 +6,8 @@ use tondo::{InputEvent, PointerButton};
 use super::harness::Harness;
 use crate::widgets::layout::ContainerWidget;
 use crate::{
-    container, fill, list, space, text, App, Element, Selection, Tone, WindowId, MAIN_WINDOW,
+    container, details, fill, list, space, text, App, Column, Element, Selection, Tone, WindowId,
+    MAIN_WINDOW,
 };
 
 /// 300 宽、300 高；每组 10 行、每行 40 高，组名那一行 40 高。组名的上边：A 0、B 440、C 880。栏三格各 20 高，
@@ -130,4 +131,44 @@ fn rows_make_room_for_the_rail_and_take_it_back() {
         "{widening:?}"
     );
     assert_eq!(widening.last(), Some(&whole));
+}
+
+struct Table {
+    column: f32,
+    selection: Selection,
+}
+
+impl App for Table {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let columns = vec![Column::new("名称", self.column).grow()];
+        details(30, 40.0, columns, |_: &Table, _, _| space(10, 10).into())
+            .groups([("A", 10), ("B", 10), ("C", 10)])
+            .group_rail([(0, "A"), (1, "B"), (2, "C")])
+            .selection(self.selection.clone())
+            .on_select(|app: &mut Table, selection| app.selection = selection)
+            .into()
+    }
+}
+
+/// 让出栏那一条各列就要横着滚时没有栏，那里点到的是条目；放得下了栏回来，点它不选条目。
+#[test]
+fn a_table_without_room_to_spare_has_no_rail() {
+    let sheet = Table {
+        column: 280.0,
+        selection: Selection::default(),
+    };
+    let mut harness = Harness::new(sheet, SIDE, SIDE);
+    // 栏在列头下面居中。
+    let middle = f64::from(SIDE) / 2.0 + 14.0;
+    for (column, chosen) in [(280.0, true), (200.0, false), (280.0, true)] {
+        harness.change(|app| {
+            app.column = column;
+            app.selection = Selection::default();
+        });
+        harness.settle();
+        harness.click(RAIL_X, middle);
+        harness.settle();
+        let selection = &harness.runtime.app().selection;
+        assert_eq!(selection.iter().next().is_some(), chosen, "列宽 {column}");
+    }
 }

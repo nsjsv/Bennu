@@ -436,6 +436,11 @@ impl Motion {
         self.placed.iter().any(|placed| placed.key == key)
     }
 
+    /// 上次停在最前面。
+    pub(super) fn was_at_start(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.view.0 <= 0.0)
+    }
+
     /// 换了显示方式时留在原来高度的那一项：`cursor`（看得见的话）或画得最靠上的那一项；给出它现在排第几、
     /// 原来离看得见的那一段顶上多远（物理像素）。
     pub(super) fn anchor(&self, cursor: Option<usize>, next: &Arrangement) -> Option<(usize, f64)> {

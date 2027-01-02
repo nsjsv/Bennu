@@ -1,6 +1,7 @@
 //! 分组时列表右边一列各组的短名（索引栏）：看得见的最上面那组亮着；在上面按下跳到那一组（组名顶到
 //! 最上面），按住上下扫逐组跳，在栏外松开也算完。栏上的指针不落到下面的条目上（不悬停、不选、不拉框），滚轮照常滚
-//! 列表。栏占着右边一条，行、格子排在它左边，不压着字；分组、不分了时栏淡入淡出，行跟着收窄、放宽。栏上不一定每组都有（最前面没有组名的那段文件夹没有），列了两组以上才有栏。
+//! 列表。栏占着右边一条，行、格子排在它左边，不压着字；窄到让出这一条各列就要横着滚时没有栏。分组、不分了、放得下放不下
+//! 变了时栏淡入淡出，行跟着收窄、放宽。栏上不一定每组都有（最前面没有组名的那段文件夹没有），列了两组以上才有栏。
 
 use std::rc::Rc;
 
@@ -29,6 +30,8 @@ pub(super) struct Rail {
     labels: Rc<[(usize, String)]>,
     /// 不分组了，正淡掉：只剩样子，组已经没了。
     leaving: bool,
+    /// 上次排版时放不放得下；没排过的没有。
+    fits: Option<bool>,
     /// 来了几成。
     came: Spring,
     /// 上次排版栏在哪（物理像素，相对列表左上角）。
@@ -42,6 +45,7 @@ impl Rail {
         Self {
             labels: Rc::default(),
             leaving: false,
+            fits: None,
             came: Spring::new(0.0, SpringParams::REARRANGE),
             area: Rect::default(),
             scrubbing: false,
@@ -50,7 +54,23 @@ impl Rail {
 
     /// 栏在用着，点得到。
     pub(super) fn shown(&self) -> bool {
-        self.drawn() && !self.leaving
+        self.drawn() && !self.leaving && self.fits != Some(false)
+    }
+
+    /// 排版时量出来放不放得下。一上来就放不下的不淡，直接没有。返回要不要接着动。
+    fn fit(&mut self, fits: bool) -> bool {
+        let before = self.fits.replace(fits);
+        if self.leaving || before == Some(fits) {
+            return false;
+        }
+        let came = f64::from(u8::from(fits));
+        match before {
+            Some(_) => self.came.set_target(came),
+            None if fits => {}
+            None => self.came.jump_to(came),
+        }
+        self.scrubbing &= fits;
+        !self.came.is_settled()
     }
 
     /// 画着，正淡掉的也算。
@@ -63,10 +83,11 @@ impl Rail {
             let change = Change::layout_if(&self.labels, &incoming.labels);
             self.labels = Rc::clone(&incoming.labels);
             self.leaving = false;
-            self.came.set_target(1.0);
+            self.came
+                .set_target(f64::from(u8::from(self.fits != Some(false))));
             return change | Change::ANIMATE;
         }
-        if !self.shown() {
+        if !self.drawn() || self.leaving {
             return Change::NONE;
         }
         self.leaving = true;
@@ -150,14 +171,18 @@ impl<S: 'static> List<S> {
         column(rows).into()
     }
 
-    /// 栏占着的那一条现在多宽（物理像素）。一行行的跟着栏来去慢慢让；一格格的一下让够，不在半路上换一行几个。
-    pub(super) fn rail_room(&self, cx: &mut LayoutCx<'_, S>, room: Extent) -> f32 {
+    /// 栏占着的那一条现在多宽（物理像素）。一行行的跟着栏来去慢慢让；一格格的一下让够，不在半路上换一行几个。`least` 是条目
+    /// 最少要多宽。
+    pub(super) fn rail_room(&mut self, cx: &mut LayoutCx<'_, S>, room: Extent, least: f32) -> f32 {
         if !self.rail.drawn() {
             return 0.0;
         }
         let node = *cx.children().last().expect("有栏就有它的节点");
         let rail = cx.measure(node, Constraints::new(room.width, room.height));
         let whole = rail.width + (TRAILING + LEADING) * cx.scale();
+        if self.rail.fit(least + whole <= room.width) {
+            cx.animate();
+        }
         let came = match self.cell_width {
             Some(_) => self.rail.came.target(),
             None => self.rail.came.value(),

@@ -1,4 +1,4 @@
-//! 大图里的文件夹露出里面的头几张照片（[`thumbnails::photos_inside`]）。看得见哪些文件夹由缩略图调度算，交到这里记下；
+//! 图标够大时，文件夹露出里面的头几张照片（[`thumbnails::photos_inside`]）。看得见哪些文件夹由缩略图调度算，交到这里记下；
 //! update 出口发出读取，停住了才读。看过的记到离开这里为止，里面的东西变了（和「里面有几项」一起作废）再看一遍。
 
 use std::collections::{HashMap, HashSet};
@@ -17,9 +17,12 @@ use bennu_theme::file_icons::FileIconStyle;
 /// 一趟看几个文件夹：先看完的先露出来，不等一整屏。
 const AT_A_TIME: usize = 16;
 
-/// 大图的图标边长是 `icon_edge` 时，露出来的照片要多大的缩略图：照片约占图标的四成宽，按两倍的屏算。
-pub(crate) fn folder_photo_edge(icon_edge: u32) -> u32 {
-    bennu_theme::icon_grid_geometry::thumbnail_edge(icon_edge) * 2 / 5
+/// 图标再小（逻辑像素），露出来的就看不清是什么了。
+const LEAST_ICON: f32 = 36.0;
+
+/// 图标边长是 `icon_side` 时，露出来的照片要多大的缩略图；图标太小的不露。
+pub(crate) fn folder_photo_edge(icon_side: f32) -> Option<u32> {
+    (icon_side >= LEAST_ICON).then(|| (icon_side * 4.0 / 3.0).round() as u32)
 }
 
 /// 一张照片，和看到时的大小、修改时间。
@@ -115,7 +118,7 @@ impl FolderPhotos {
 }
 
 impl FileBrowser {
-    /// 大图里看得见的 `shown` 里，文件夹要露出来的照片要哪些缩略图；没看过的文件夹记下要看。
+    /// 看得见的 `shown` 里，文件夹要露出来的照片要哪些缩略图；没看过的文件夹记下要看。
     pub(super) fn want_folder_photos(
         &mut self,
         scope: &ThumbnailScope,

@@ -9,7 +9,7 @@ use tondo_ui::{
     button, checkbox, chip, column, container, details, fill, gathering, icon, icon_button, item,
     menu_button, menu_item, reorder, rich_text, row, select, space, span, text, text_area,
     text_input, tooltip, wrap, Align, Column, Corner, Edges, Element, Icon, Length, MenuItem,
-    Select, TextSize, Tone,
+    Select, TextInput, TextSize, Tone,
 };
 
 use super::dialogs::{actions, error, hint};
@@ -192,7 +192,7 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
     let id = rule.id;
     let mut fields = match &rule.params {
         BatchRenameRuleParams::Template(params) => vec![row![
-            field(tr!("Template"), &params.template, move |value| {
+            first_field(id, tr!("Template"), &params.template, move |value| {
                 BatchRenameMessage::TemplateChanged(id, value)
             }),
             tokens(id),
@@ -240,9 +240,12 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
             match params.mode {
                 BatchRenameExtensionMode::Replace => vec![row![
                     mode,
-                    field(tr!("New extension"), &params.replacement, move |value| {
-                        BatchRenameMessage::ExtensionReplacementChanged(id, value)
-                    }),
+                    first_field(
+                        id,
+                        tr!("New extension"),
+                        &params.replacement,
+                        move |value| { BatchRenameMessage::ExtensionReplacementChanged(id, value) }
+                    ),
                 ]
                 .gap(8.0)
                 .align(Align::End)
@@ -254,7 +257,7 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
             }
         }
         BatchRenameRuleParams::Regex(params) => vec![row![
-            field(tr!("Pattern"), &params.pattern, move |value| {
+            first_field(id, tr!("Pattern"), &params.pattern, move |value| {
                 BatchRenameMessage::RegexPatternChanged(id, value)
             }),
             field(tr!("Replacement"), &params.replacement, move |value| {
@@ -296,7 +299,7 @@ fn replace_fields(id: u64, params: &BatchRenameReplaceRule) -> Vec<Element<MainS
         )
         .into(),
         row![
-            field(tr!("Find"), &params.find, move |value| {
+            first_field(id, tr!("Find"), &params.find, move |value| {
                 BatchRenameMessage::ReplaceFindChanged(id, value)
             }),
             field(tr!("With"), &params.replacement, move |value| {
@@ -331,7 +334,7 @@ fn replace_fields(id: u64, params: &BatchRenameReplaceRule) -> Vec<Element<MainS
 }
 
 fn insert_fields(id: u64, params: &BatchRenameInsertRule) -> Vec<Element<MainShell>> {
-    let mut line = vec![field(tr!("Text"), &params.text, move |value| {
+    let mut line = vec![first_field(id, tr!("Text"), &params.text, move |value| {
         BatchRenameMessage::InsertTextChanged(id, value)
     })];
     match params.mode {
@@ -371,11 +374,13 @@ fn insert_fields(id: u64, params: &BatchRenameInsertRule) -> Vec<Element<MainShe
 
 fn slice_fields(id: u64, params: &BatchRenameSliceRule) -> Vec<Element<MainShell>> {
     let from = match params.mode {
-        BatchRenameSliceMode::Position => field(tr!("Start"), &params.start_input, move |value| {
-            BatchRenameMessage::SliceStartChanged(id, value)
-        }),
+        BatchRenameSliceMode::Position => {
+            first_field(id, tr!("Start"), &params.start_input, move |value| {
+                BatchRenameMessage::SliceStartChanged(id, value)
+            })
+        }
         BatchRenameSliceMode::AfterAnchor => {
-            field(tr!("After text"), &params.anchor, move |value| {
+            first_field(id, tr!("After text"), &params.anchor, move |value| {
                 BatchRenameMessage::SliceAnchorChanged(id, value)
             })
         }
@@ -406,7 +411,7 @@ fn remove_fields(id: u64, params: &BatchRenameRemoveRule) -> Vec<Element<MainShe
     match params.mode {
         BatchRenameRemoveMode::TextAndRange => vec![
             mode,
-            field(tr!("Text"), &params.text, move |value| {
+            first_field(id, tr!("Text"), &params.text, move |value| {
                 BatchRenameMessage::RemoveTextChanged(id, value)
             }),
             row![
@@ -445,7 +450,7 @@ fn remove_fields(id: u64, params: &BatchRenameRemoveRule) -> Vec<Element<MainShe
 fn sequence_fields(id: u64, params: &BatchRenameSequenceRule) -> Vec<Element<MainShell>> {
     vec![
         row![
-            field(tr!("Prefix"), &params.prefix, move |value| {
+            first_field(id, tr!("Prefix"), &params.prefix, move |value| {
                 BatchRenameMessage::SequencePrefixChanged(id, value)
             }),
             field(tr!("Start"), &params.start_input, move |value| {
@@ -615,9 +620,30 @@ fn field(
     value: &str,
     changed: impl Fn(String) -> BatchRenameMessage + 'static,
 ) -> Element<MainShell> {
-    let input = text_input(value).on_change(move |shell: &mut MainShell, value| {
+    labeled(label, input(value, changed).into())
+}
+
+/// 规则 `id` 最先要填的那一栏：加了、点开这条规则，光标就在里面。
+fn first_field(
+    id: u64,
+    label: String,
+    value: &str,
+    changed: impl Fn(String) -> BatchRenameMessage + 'static,
+) -> Element<MainShell> {
+    let input = input(value, changed).autofocus();
+    labeled(label, Element::from(input).key(id))
+}
+
+fn input(
+    value: &str,
+    changed: impl Fn(String) -> BatchRenameMessage + 'static,
+) -> TextInput<MainShell> {
+    text_input(value).on_change(move |shell: &mut MainShell, value| {
         shell.dispatch(send(changed(value)));
-    });
+    })
+}
+
+fn labeled(label: String, input: Element<MainShell>) -> Element<MainShell> {
     column![heading(label.clone()), container(input).named(label)]
         .gap(4.0)
         .width(fill())
@@ -683,6 +709,8 @@ fn send(message: BatchRenameMessage) -> Message {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
     use tondo::{InputEvent, Key, KeyInput, Modifiers};
     use tondo_ui::{Button, List, MAIN_WINDOW};
@@ -690,6 +718,55 @@ mod tests {
     use super::super::test_window::{Window, SIZE};
     use super::*;
     use crate::model::BrowserViewMode;
+
+    /// 往焦点所在的地方打一个字母。
+    fn write(window: &mut Window, letter: &str, ctrl: bool) {
+        window.send(InputEvent::Key(KeyInput {
+            key: Key::Other,
+            text: Some(letter.into()),
+            modifiers: Modifiers {
+                ctrl,
+                ..Modifiers::default()
+            },
+        }));
+    }
+
+    fn choose_all(window: &mut Window) {
+        window.key(Key::Down);
+        write(window, "a", true);
+    }
+
+    /// 一打开就有一条替换，光标在「查找」里；再加一条、点回前一条，都接着就能打字。
+    #[test]
+    fn a_rule_can_be_typed_into_right_away() {
+        let entries = ["a.txt", "b.txt"].map(|name| {
+            let path = Path::new("/files").join(name);
+            DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
+        });
+        let mut window = Window::showing(BrowserViewMode::List, entries.to_vec());
+        choose_all(&mut window);
+        window.run(send(BatchRenameMessage::OpenSelected));
+        window.frame();
+        write(&mut window, "a", false);
+        window.run(send(BatchRenameMessage::AddRuleSelected(
+            BatchRenameRuleKind::Insert,
+        )));
+        window.frame();
+        write(&mut window, "b", false);
+        let opened = |window: &Window| window.browser().batch_rename.clone().expect("开着");
+        let first = opened(&window).draft.rules[0].id;
+        window.run(send(BatchRenameMessage::RuleSelected(first)));
+        window.frame();
+        write(&mut window, "c", false);
+
+        let rules = opened(&window).draft.rules;
+        let [BatchRenameRuleParams::Replace(replace), BatchRenameRuleParams::Insert(insert)] =
+            [&rules[0].params, &rules[1].params]
+        else {
+            panic!("先是替换，再是插入");
+        };
+        assert_eq!((replace.find.as_str(), insert.text.as_str()), ("ac", "b"));
+    }
 
     /// 选了多少个、名单贴了多少行都一样：预览和名单在框里自己滚，下面的按钮一直在窗口里点得到。
     #[test]
@@ -701,15 +778,7 @@ mod tests {
             })
             .collect();
         let mut window = Window::showing(BrowserViewMode::List, entries);
-        window.key(Key::Down);
-        window.send(InputEvent::Key(KeyInput {
-            key: Key::Other,
-            text: Some("a".into()),
-            modifiers: Modifiers {
-                ctrl: true,
-                ..Modifiers::default()
-            },
-        }));
+        choose_all(&mut window);
         window.run(send(BatchRenameMessage::OpenSelected));
         window.run(send(BatchRenameMessage::AddRuleSelected(
             BatchRenameRuleKind::List,

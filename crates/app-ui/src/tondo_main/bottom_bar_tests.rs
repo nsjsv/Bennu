@@ -25,7 +25,9 @@ fn window(folder: &Path) -> Window {
     window.open_folder(folder.to_path_buf());
     window.work_until(|browser: &FileBrowser| {
         let status = browser.pane_status_strip_entries()[0];
+        let mut entries = browser.tab().entries.iter();
         status.visible_files_total_size_bytes.is_some()
+            && entries.all(|entry| entry.size_if_resolved().is_some())
     });
     window.settle();
     window

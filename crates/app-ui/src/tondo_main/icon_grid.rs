@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
-use file_core::{DirectoryEntry, FileKind};
+use file_core::DirectoryEntry;
 use tondo_ui::{
     column, container, fill, grid, paragraph, Align, Element, Length, List, TextBlock, TextSize,
     Tone,
@@ -15,9 +15,8 @@ use tondo_ui::{
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
 use super::entry_line::with_marks;
-use super::files::{entry_icon, placeholder_icon, renamable, status_line, tag_dots};
+use super::files::{peeking_icon, placeholder_icon, renamable, status_line, tag_dots};
 use super::{entry_marks, MainShell};
-use crate::app::folder_photos::folder_photo_edge;
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
 use crate::transfer_placeholder_view::ListTransferRow;
@@ -34,7 +33,7 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
     let icon_edge = browser.user_config().icons_icon_edge();
     let thumbnail_edge = bennu_theme::icon_grid_geometry::thumbnail_edge(icon_edge);
     let edge = icon_edge as f32;
-    let icon_side = (edge * 0.6).round();
+    let icon_side = browser.user_config().icons_icon_side();
     let items = browser.list_items(pane);
     let built = Rc::clone(&items);
     let grid = grid(
@@ -101,21 +100,7 @@ fn grid_cell(
     let name = renamable(shell, entry, Align::Center, label(entry.name(), tone));
     let name = part(EntryPart::Name, name);
     let thumbnail = shell.entry_thumbnail(entry, thumbnail_edge);
-    let icon = entry_icon(shell, entry, thumbnail.clone(), icon_side);
-    let icon = match entry.followed_kind() {
-        FileKind::Directory => {
-            let photos = match &thumbnail {
-                Some(_) => Vec::new(),
-                None => shell.folder_photos(entry.path(), folder_photo_edge(edge as u32)),
-            };
-            let (icons, dark) = (
-                shell.browser.user_config().file_icon_style,
-                shell.browser.is_dark(),
-            );
-            (shell.pictures).folder_with_photos(entry, icon, photos, icons, dark, icon_side)
-        }
-        _ => icon,
-    };
+    let icon = peeking_icon(shell, entry, thumbnail.clone(), icon_side);
     let icon = with_marks(shell, pane, entry, icon, icon_side);
     // 名字居中、折好几行，旁边没地方放标记：都叠在图标的角上，标签圆点右上，git 字母左上（左下是剪切、复制的角标）。
     let corner = |across, mark| on_upper_corner(mark, across, thumbnail.as_ref(), icon_side);

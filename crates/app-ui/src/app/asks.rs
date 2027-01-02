@@ -1,7 +1,7 @@
 //! 只问一句、几个按钮的框写什么、按了发什么（删掉回不来的确认、一次开很多个、以管理员身份打开、
 //! 放不下、拖进来是移动还是复制）：界面照它画。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::formatting::format_middle_ellipsized_text;
 use desktop_linux::FileClipboardOperation;
@@ -14,9 +14,14 @@ use super::toolbar::ToolbarMessage;
 use crate::commands::OfferedProgram;
 use crate::formatting::item_count_label;
 use crate::model::{DestructiveActionConfirmation, FileDropPrompt, Message, ReadFailureReason};
+use file_core::TrashRestoreEntry;
 
 /// 副标题里的名字最多这么多字。
 const SUBTITLE_NAME_MAX_CHARS: usize = 32;
+/// 标题里的，标题折得开。
+const TITLE_NAME_MAX_CHARS: usize = 64;
+/// 问到好多个文件时写出几个的名字。
+const NAMED_FILES: usize = 3;
 
 pub(crate) struct Ask {
     pub(crate) title: String,
@@ -31,10 +36,38 @@ pub(crate) struct Ask {
 pub(crate) enum AskBody {
     /// 一句正文。
     Text(String),
+    /// 问的是哪几个文件，再一句说明。
+    Files(AskedFiles, String),
     /// 几行小字说明。
     Hints(Vec<String>),
     /// 几个选项，各带一行说明（拖进来是移动还是复制）。
     Choices(Vec<(String, String, Message)>),
+}
+
+/// 问到的文件：画出来、写名字的那几个，和没写出来的还有几个。
+pub(crate) struct AskedFiles {
+    pub(crate) first: Vec<AskedFile>,
+    pub(crate) others: usize,
+}
+
+pub(crate) struct AskedFile {
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+}
+
+impl AskedFiles {
+    fn of<T>(asked: &[T], file: impl Fn(&T) -> AskedFile) -> Self {
+        let first: Vec<_> = asked.iter().take(NAMED_FILES).map(file).collect();
+        let others = asked.len() - first.len();
+        Self { first, others }
+    }
+
+    fn at(paths: &[PathBuf]) -> Self {
+        Self::of(paths, |path| AskedFile {
+            path: path.clone(),
+            name: path_name(path),
+        })
+    }
 }
 
 pub(crate) struct Answer {
@@ -66,49 +99,39 @@ fn cancel(message: Message) -> Answer {
 }
 
 pub(crate) fn destructive(confirmation: &DestructiveActionConfirmation) -> Ask {
+    use DestructiveActionConfirmation as Asked;
+    let gone = || tr!("This cannot be undone.");
     let (title, body, confirm) = match confirmation {
-        DestructiveActionConfirmation::DeleteTrashEntries { entries } => (
-            tr!("Delete Permanently?"),
+        Asked::DeleteTrashEntries { entries } => {
+            let file = |entry: &TrashRestoreEntry| AskedFile {
+                path: entry.trash_path.clone(),
+                name: path_name(&entry.original_path),
+            };
+            deletion(AskedFiles::of(entries, file), gone())
+        }
+        Asked::DeletePermanently { paths } => deletion(AskedFiles::at(paths), gone()),
+        Asked::DeleteAsAdministrator { paths } => deletion(
+            AskedFiles::at(paths),
             tr!(
-                "Delete %1 from Trash permanently? This cannot be undone.",
-                item_count_label(entries.len())
+                "It is deleted as administrator. There is no Trash here, so this cannot be undone."
             ),
-            tr!("Delete Permanently"),
         ),
-        DestructiveActionConfirmation::DeletePermanently { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
+        Asked::DeleteUntrashable { paths } => deletion(
+            AskedFiles::at(paths),
+            tr!("There is no Trash here, so this cannot be undone."),
         ),
-        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
-            tr!("Delete Permanently?"),
-            tr!(
-                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::DeleteUntrashable { paths } => (
-            tr!("Can't Move to Trash"),
-            tr!(
-                "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
-                item_count_label(paths.len())
-            ),
-            tr!("Delete Permanently"),
-        ),
-        DestructiveActionConfirmation::EmptyTrash => (
+        Asked::EmptyTrash => (
             tr!("Empty Trash?"),
-            tr!("Delete all items in Trash permanently? This cannot be undone."),
+            AskBody::Text(tr!(
+                "Delete all items in Trash permanently? This cannot be undone."
+            )),
             tr!("Empty Trash"),
         ),
     };
     Ask {
         title,
         subtitle: None,
-        body: AskBody::Text(body),
+        body,
         answers: vec![
             cancel(Message::DestructiveActionCanceled),
             answer(
@@ -119,6 +142,22 @@ pub(crate) fn destructive(confirmation: &DestructiveActionConfirmation) -> Ask {
         ],
         dismiss: Message::DestructiveActionCanceled,
     }
+}
+
+/// 删 `files` 时的标题、正文、按钮：一个的名字写在标题里。
+fn deletion(files: AskedFiles, note: String) -> (String, AskBody, String) {
+    let title = match (files.first.as_slice(), files.others) {
+        ([only], 0) => tr!(
+            "Delete “%1” permanently?",
+            format_middle_ellipsized_text(&only.name, TITLE_NAME_MAX_CHARS)
+        ),
+        (first, others) => tr!(
+            "Delete %1 permanently?",
+            item_count_label(first.len() + others)
+        ),
+    };
+    let body = AskBody::Files(files, note);
+    (title, body, tr!("Delete Permanently"))
 }
 
 /// 删标签前问的：几个文件带着它、下级一起删，文件不动。撤销得回来，回车就是删。
@@ -318,4 +357,29 @@ pub(crate) fn path_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(names: &[&str]) -> Ask {
+        let paths = names.iter().map(|name| Path::new("/w").join(name));
+        let paths = paths.collect();
+        destructive(&DestructiveActionConfirmation::DeletePermanently { paths })
+    }
+
+    /// 删一个，标题里就是它的名字；删一堆，写几个的名字和一共几个，再多也只写这几个。
+    #[test]
+    fn a_deletion_says_which_files_go() {
+        assert!(asked(&["a.txt"]).title.contains("a.txt"));
+
+        let many = asked(&["a", "b", "c", "d", "e"]);
+        assert!(many.title.contains('5'));
+        let AskBody::Files(files, _) = many.body else {
+            panic!("说的是哪几个文件");
+        };
+        let named: Vec<_> = files.first.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!((named, files.others), (vec!["a", "b", "c"], 2));
+    }
 }

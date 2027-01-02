@@ -24,13 +24,8 @@ pub(super) fn marked_icon(
     thumbnail: Option<Image>,
     side: f32,
 ) -> Element<MainShell> {
-    with_marks(
-        shell,
-        pane,
-        entry,
-        entry_icon(shell, entry, thumbnail, side),
-        side,
-    )
+    let icon = entry_icon(shell, entry, thumbnail, side);
+    with_marks(shell, pane, entry, icon, side)
 }
 
 /// 条目画好了的图标 `icon` 叠上角标、传输进度。

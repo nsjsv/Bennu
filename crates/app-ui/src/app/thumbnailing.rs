@@ -7,6 +7,7 @@ use thumbnails::ThumbnailRequest;
 use tondo_ui::ScrollMotion;
 
 use super::folder_photos::folder_photo_edge;
+use super::gallery::FILM_ICON;
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
@@ -333,8 +334,9 @@ impl FileBrowser {
             return;
         };
         let thumbnail_edge = self.entry_thumbnail_edge(pane.view_mode);
-        let shows_folder_photos =
-            pane.view_mode == BrowserViewMode::Icons && pane.location.counts_folder_items();
+        let folder_photo_edge = self
+            .folder_photo_edge_in(pane.view_mode)
+            .filter(|_| pane.location.counts_folder_items());
         let location = pane.location.key();
         let placed = self.list_items(pane_id);
         // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
@@ -350,8 +352,7 @@ impl FileBrowser {
             .collect::<Vec<_>>();
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         self.entry_attribute_reads.want(scope.clone(), &shown);
-        if shows_folder_photos {
-            let edge = folder_photo_edge(self.user_config.icons_icon_edge());
+        if let Some(edge) = folder_photo_edge {
             requests.extend(self.want_folder_photos(&scope, &shown, edge));
         }
         let keep = requests
@@ -739,6 +740,19 @@ impl FileBrowser {
                 LIST_THUMBNAIL_EDGE
             }
         }
+    }
+
+    /// 这种看法里文件夹露出来的照片要多大的缩略图，图标小的不露。画廊中间那张大的另外要（[`super::gallery`]）。
+    fn folder_photo_edge_in(&self, view_mode: BrowserViewMode) -> Option<u32> {
+        folder_photo_edge(match view_mode {
+            BrowserViewMode::Icons => self.user_config.icons_icon_side(),
+            BrowserViewMode::Tiles => self.user_config.tile_icon().0,
+            BrowserViewMode::Content => self.user_config.content_icon().0,
+            BrowserViewMode::Gallery => FILM_ICON,
+            BrowserViewMode::List | BrowserViewMode::Compact | BrowserViewMode::Columns => {
+                return None
+            }
+        })
     }
 }
 

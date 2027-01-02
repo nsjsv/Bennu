@@ -7,29 +7,33 @@ pub(crate) const PREVIEW_NAME_MAX_CHARS: usize = 38;
 
 pub(crate) fn rule_summary(rule: &BatchRenameRule) -> String {
     let label = rule.params.kind().label();
-    match &rule.params {
-        BatchRenameRuleParams::Template(params) => format!("{label}: {}", params.template),
+    let detail = match &rule.params {
+        BatchRenameRuleParams::Template(params) => params.template.clone(),
+        BatchRenameRuleParams::Replace(params) if params.find.is_empty() => String::new(),
         BatchRenameRuleParams::Replace(params) => {
-            format!("{label}: {} → {}", params.find, params.replacement)
+            format!("{} → {}", params.find, params.replacement)
         }
-        BatchRenameRuleParams::Insert(params) => format!("{label}: {}", params.text),
-        BatchRenameRuleParams::Slice(_) => label,
-        BatchRenameRuleParams::Remove(params) => format!("{label}: {}", params.text),
-        BatchRenameRuleParams::Case(params) => format!("{label}: {}", params.label()),
-        BatchRenameRuleParams::Sequence(params) => format!("{label}: {}+", params.numbered(0)),
-        BatchRenameRuleParams::Random(params) => format!("{label}: {}", params.mode.label()),
-        BatchRenameRuleParams::Extension(params) => {
-            format!("{label}: {}", params.mode.label())
-        }
-        BatchRenameRuleParams::Regex(params) => format!("{label}: {}", params.pattern),
+        BatchRenameRuleParams::Insert(params) => params.text.clone(),
+        BatchRenameRuleParams::Slice(_) => String::new(),
+        BatchRenameRuleParams::Remove(params) => params.text.clone(),
+        BatchRenameRuleParams::Case(params) => params.label(),
+        BatchRenameRuleParams::Sequence(params) => format!("{}+", params.numbered(0)),
+        BatchRenameRuleParams::Random(params) => params.mode.label(),
+        BatchRenameRuleParams::Extension(params) => params.mode.label(),
+        BatchRenameRuleParams::Regex(params) => params.pattern.clone(),
         BatchRenameRuleParams::List(params) => {
             let lines = params
                 .names
                 .lines()
                 .count()
                 .max(if params.names.trim().is_empty() { 0 } else { 1 });
-            format!("{label}: {lines}")
+            lines.to_string()
         }
+    };
+    // 还没填的只说是哪一种。
+    match detail.is_empty() {
+        true => label,
+        false => format!("{label}: {detail}"),
     }
 }
 

@@ -90,11 +90,11 @@ fn moving_a_preview_row_keeps_the_order_shown_and_moves_only_that_row() {
 #[test]
 fn a_dragged_rule_lands_where_it_was_dropped() {
     let mut state = state_for_names(&["a.txt", "b.txt"]);
-    let insert = add_rule(&mut state, BatchRenameRuleKind::Insert);
+    let replace = state.draft.rules[0].id;
     let case = add_rule(&mut state, BatchRenameRuleKind::Case);
 
     state.apply_update(BatchRenameMessage::RuleReordered(1, 0));
 
     let order: Vec<u64> = state.draft.rules.iter().map(|rule| rule.id).collect();
-    assert_eq!(order, vec![case, insert]);
+    assert_eq!(order, vec![case, replace]);
 }

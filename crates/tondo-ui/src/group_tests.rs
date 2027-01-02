@@ -2,11 +2,13 @@
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
-use crate::{grid, text, App, Element, Selection, WindowId};
+use crate::widgets::list::cell;
+use crate::{grid, list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
 /// 330 宽减去滚动条 14：一行放 3 格（各 105 宽、100 高），组名那一行 40 高。
 const WIDTH: u32 = 330;
@@ -156,4 +158,73 @@ fn many_groups_still_build_only_what_shows() {
     // 以内，和跳多远无关。
     let built = harness.runtime.app().built.get();
     assert!(built > 0 && built <= 3 * 3 * 5, "生成了 {built} 格");
+}
+
+struct Regrouped {
+    /// 条目按先后，各组几个。
+    items: Vec<u32>,
+    groups: Vec<usize>,
+    cursor: usize,
+}
+
+impl App for Regrouped {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let order = Rc::new(self.items.clone());
+        let looked_up = Rc::clone(&order);
+        let rows = list(self.items.len(), 40.0, |app: &Regrouped, index| {
+            text(format!("第{}", app.items[index])).into()
+        })
+        .order(
+            move |index| order[index],
+            move |id: &u32| looked_up.iter().position(|item| item == id),
+        )
+        .selection(Selection::only(self.cursor));
+        match self.groups.is_empty() {
+            true => rows.into(),
+            false => rows
+                .groups(self.groups.iter().map(|count| ("组", *count)))
+                .into(),
+        }
+    }
+}
+
+fn regrouped(groups: Vec<usize>, cursor: usize) -> Harness<Regrouped> {
+    let app = Regrouped {
+        items: (0..30).collect(),
+        groups,
+        cursor,
+    };
+    let mut harness = Harness::new(app, WIDTH, HEIGHT);
+    harness.settle();
+    harness
+}
+
+/// 最上面那一项画在多高。
+fn first_row(harness: &Harness<Regrouped>) -> i32 {
+    harness
+        .runtime
+        .bounds_of::<cell::Cell<Regrouped>>(MAIN_WINDOW)[0]
+        .y
+}
+
+/// 停在顶上时分了组，第一个组名也看得见。
+#[test]
+fn grouping_at_the_top_leaves_the_first_title_in_sight() {
+    let mut harness = regrouped(Vec::new(), 2);
+    harness.change(|app| app.groups = vec![10, 20]);
+    harness.settle();
+    assert_eq!(first_row(&harness), 40);
+}
+
+/// 看得见的最后一行（360..400）是组里最后一个，删了它，光标到下一组的第一个：那一行隔着组名（400..440），也滚进来。
+#[test]
+fn the_cursor_passed_on_over_a_title_stays_in_sight() {
+    let mut harness = regrouped(vec![9, 21], 8);
+    assert_eq!(first_row(&harness), 40);
+    harness.change(|app| {
+        app.items.remove(8);
+        app.groups = vec![8, 21];
+    });
+    harness.settle();
+    assert_eq!(first_row(&harness), 0, "滚了一行");
 }

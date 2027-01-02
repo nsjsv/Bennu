@@ -29,6 +29,7 @@ mod dock_tasks;
 mod entry_items;
 mod entry_line;
 mod entry_marks;
+mod file_cards;
 #[cfg(test)]
 mod file_icon_style_tests;
 mod files;

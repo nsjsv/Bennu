@@ -297,30 +297,23 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("This Month", "本月"),
     ("Earlier", "更早"),
     // 确认框、拖放、打开方式
-    ("Delete Permanently?", "要永久删除吗？"),
+    ("Delete “%1” permanently?", "要永久删除“%1”吗？"),
+    ("Delete %1 permanently?", "要永久删除 %1吗？"),
+    ("This cannot be undone.", "删了就找不回来。"),
+    (
+        "There is no Trash here, so this cannot be undone.",
+        "这里没有回收站，删了就找不回来。",
+    ),
+    (
+        "It is deleted as administrator. There is no Trash here, so this cannot be undone.",
+        "会以管理员身份删除。这里没有回收站，删了就找不回来。",
+    ),
     ("Open All Files?", "要打开全部文件吗？"),
     (
         "This will open %1 separate windows.",
         "这会打开 %1 个窗口。",
     ),
     ("Open All", "全部打开"),
-    (
-        "Delete %1 from Trash permanently? This cannot be undone.",
-        "要从回收站永久删除 %1 吗？此操作无法撤销。",
-    ),
-    (
-        "Delete %1 permanently? This cannot be undone.",
-        "要永久删除 %1 吗？此操作无法撤销。",
-    ),
-    (
-        "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
-        "要以管理员身份删除 %1 吗？这里没有回收站，删了就找不回来。",
-    ),
-    ("Can't Move to Trash", "无法放入回收站"),
-    (
-        "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
-        "%1无法放入这里的回收站。要永久删除吗？此操作无法撤销。",
-    ),
     ("%1 can't be moved to Trash here", "%1 无法放入这里的回收站"),
     ("Empty Trash?", "要清空回收站吗？"),
     (

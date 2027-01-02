@@ -19,6 +19,7 @@ use std::ops::Range;
 
 use tondo::{Painter, PointerShape, Rect, Spring, SpringParams};
 
+use super::cell::Fit;
 use super::motion::{key_at, Rearrangement};
 use super::List;
 use crate::element::{hash_key, Element};
@@ -515,6 +516,9 @@ impl<S: 'static> List<S> {
             return None;
         }
         let line = self.lines.lines_between(y, y + 1e-3).start;
+        if y >= self.lines.line_span(line).1 {
+            return None;
+        }
         let items = self.lines.line_items(line);
         let column = (x / self.cell_pixels).floor() as usize;
         (column < self.lines.columns())
@@ -578,9 +582,10 @@ impl<S: 'static> List<S> {
     }
 
     pub(super) fn glow_gap(&self) -> (f32, f32) {
-        match self.cell_width {
-            Some(_) => TILE_GAP,
-            None => ROW_GAP,
+        match self.fit {
+            Fit::Fill => ROW_GAP,
+            Fit::Center => TILE_GAP,
+            Fit::Spaced(beside, above) => self.course.turn((beside, above)),
         }
     }
 

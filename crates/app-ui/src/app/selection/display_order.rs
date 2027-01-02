@@ -90,18 +90,13 @@ impl FileBrowser {
             .map(|expanded| &expanded.entries)
     }
 
-    /// 列表、图标、画廊视图能选的那一串项；多栏没有（移动键在一栏里走，见 `directory_listing`）。
+    /// 能选的那一串项；多栏没有（移动键在一栏里走，见 `directory_listing`）。
     pub(crate) fn item_sequence(&self) -> Option<ItemSequence<'_>> {
         let pane = self.pane_view(self.active_pane_id())?;
-        match pane.view_mode {
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                Some(ItemSequence {
-                    pane: Box::new(pane),
-                    rows: self.list_items(pane.id),
-                })
-            }
-            BrowserViewMode::Columns => None,
-        }
+        (pane.view_mode != BrowserViewMode::Columns).then(|| ItemSequence {
+            pane: Box::new(pane),
+            rows: self.list_items(pane.id),
+        })
     }
 
     pub(crate) fn display_order(&self) -> Option<DisplayOrder<'_>> {

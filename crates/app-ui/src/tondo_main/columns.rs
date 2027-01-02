@@ -15,10 +15,11 @@ use tondo_ui::{
 };
 
 use super::entry_items::selection_shown;
+use super::entry_line::marked_icon;
 use super::files::{
     blank_double_clicked, bound_to_shortcut, chosen, dropped_into, drops_into_folders,
-    entry_icon, files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press,
-    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer, WAITING_HINT_DELAY,
+    files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press, pane_focused,
+    placeholder_icon, sized_name, tag_dots, WAITING_HINT_DELAY,
 };
 use super::menu::with_file_menu;
 use super::view::room_under_rail;
@@ -318,15 +319,10 @@ fn column_row(
     };
     let side = (ICON * density).round();
     let thumbnail = shell.entry_thumbnail(entry, COLUMN_THUMBNAIL_EDGE);
-    let picture = entry_icon(shell, entry, thumbnail, side);
-    let picture = entry_marks::with_pending_badge(shell, picture, entry, side);
     let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = part(EntryPart::Name, sized_name(shell, entry, tone, size));
     let mut parts = vec![
-        part(
-            EntryPart::Icon,
-            with_transfer(picture, shell.browser.transfer_ring(entry.path()), side),
-        ),
+        marked_icon(shell, pane, entry, thumbnail, side),
         space(NAME_GAP, 0).into(),
         container(name).width(fill()).into(),
     ];

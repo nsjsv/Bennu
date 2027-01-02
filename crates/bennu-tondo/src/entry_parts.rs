@@ -12,9 +12,11 @@ pub enum EntryPart {
     Name,
     GitMark,
     TagDots,
+    /// 名字下面那行小字。
+    Facts,
     /// 分栏里文件夹后面的箭头。
     Chevron,
-    /// 列表里名称以外的第几种列。
+    /// 名称以外的第几种列：列表里的一格，内容里靠右写的。
     Column(usize),
 }
 
@@ -31,6 +33,7 @@ pub fn entry_part<S: 'static>(
         EntryPart::Name
         | EntryPart::GitMark
         | EntryPart::TagDots
+        | EntryPart::Facts
         | EntryPart::Chevron
         | EntryPart::Column(_) => part_of_entry.keep_size().into(),
     }

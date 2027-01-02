@@ -13,8 +13,9 @@ use tondo_ui::{
     Tone,
 };
 
-use super::entry_items::{of_entries, pane_shown, unfolding_in_groups};
-use super::files::{entry_icon, placeholder_icon, renamable, status_line, tag_dots, with_transfer};
+use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
+use super::entry_line::marked_icon;
+use super::files::{placeholder_icon, renamable, status_line, tag_dots};
 use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
@@ -67,7 +68,9 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         },
     )
     .unfolded(items.unfolded())
+    .look("大图")
     .unfold_corner(
+        Align::Center,
         icon_side * FOLDER_CORNER / 2.0,
         PADDING + icon_side * FOLDER_CORNER,
     )
@@ -77,7 +80,7 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         },
     );
     let grid = of_entries(grid, browser, pane, &items);
-    unfolding_in_groups(grid, browser, pane, &items)
+    grouped_with_rail(unfolding(grid, browser, pane, &items), &items)
 }
 
 /// 网格里一个条目：图标在上，名字在下。
@@ -97,10 +100,7 @@ fn grid_cell(
     let name = renamable(shell, entry, Align::Center, label(entry.name(), tone));
     let name = part(EntryPart::Name, name);
     let thumbnail = shell.entry_thumbnail(entry, thumbnail_edge);
-    let icon = entry_icon(shell, entry, thumbnail.clone(), icon_side);
-    let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
-    let transfer = shell.browser.transfer_ring(entry.path());
-    let icon = part(EntryPart::Icon, with_transfer(icon, transfer, icon_side));
+    let icon = marked_icon(shell, pane, entry, thumbnail.clone(), icon_side);
     // 名字居中、折好几行，旁边没地方放标记：都叠在图标的角上，标签圆点右上，git 字母左上（左下是剪切、复制的角标）。
     let corner = |across, mark| on_upper_corner(mark, across, thumbnail.as_ref(), icon_side);
     let dots =
@@ -120,6 +120,7 @@ fn grid_cell(
 fn label(name: &OsStr, tone: Tone) -> TextBlock {
     paragraph(name.to_string_lossy())
         .max_lines(NAME_LINES)
+        .whole_when_cut()
         .align(Align::Center)
         .width(Length::Hug)
         .tone(tone)

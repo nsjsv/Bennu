@@ -11,6 +11,8 @@ pub enum IconSymbol {
     ChevronRight,
     Close,
     Columns,
+    /// 两列，每列几行短的。
+    ListColumns,
     Copy,
     Download,
     Eye,
@@ -33,6 +35,10 @@ pub enum IconSymbol {
     FolderOpen,
     FolderPlus,
     Grid,
+    /// 左边一块图标，右边两行字。
+    Tiles,
+    /// 一行一行高的。
+    WideRows,
     /// 上面一张大的，底下一排小的。
     Gallery,
     Ghost,
@@ -160,6 +166,7 @@ impl IconSymbol {
             Self::ChevronRight => CHEVRON_RIGHT_ICON,
             Self::Close => CLOSE_ICON,
             Self::Columns => COLUMNS_ICON,
+            Self::ListColumns => LIST_COLUMNS_ICON,
             Self::Copy => include_bytes!("../assets/icons/lucide/copy.svg"),
             Self::Download => include_bytes!("../assets/icons/lucide/download.svg"),
             Self::Eye => include_bytes!("../assets/icons/lucide/eye.svg"),
@@ -181,6 +188,10 @@ impl IconSymbol {
             Self::FolderOpen => include_bytes!("../assets/icons/lucide/folder-open.svg"),
             Self::FolderPlus => include_bytes!("../assets/icons/lucide/folder-plus.svg"),
             Self::Grid => GRID_ICON,
+            Self::Tiles => include_bytes!("../assets/icons/lucide/layout-list.svg"),
+            Self::WideRows => {
+                include_bytes!("../assets/icons/lucide/stretch-horizontal.svg")
+            }
             Self::Gallery => include_bytes!("../assets/icons/lucide/gallery-thumbnails.svg"),
             Self::Ghost => include_bytes!("../assets/icons/lucide/ghost.svg"),
             Self::GhostX => include_bytes!("../assets/icons/lucide/ghost-x.svg"),
@@ -300,6 +311,8 @@ const COLUMNS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2
 const DATABASE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>"#;
 const HARD_DRIVE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>"#;
 const GRID_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>"#;
+// 自己画的：列表那个图标横着放两份。
+const LIST_COLUMNS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M7 6h3"/><path d="M7 12h3"/><path d="M7 18h3"/><path d="M14 6h.01"/><path d="M14 12h.01"/><path d="M14 18h.01"/><path d="M18 6h3"/><path d="M18 12h3"/><path d="M18 18h3"/></svg>"#;
 const LIST_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>"#;
 // lucide "refresh-cw"：设备列表手动刷新按钮。
 const REFRESH_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>"#;

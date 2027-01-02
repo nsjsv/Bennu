@@ -20,7 +20,9 @@ use bennu_preview::entry_icons::{named_entry_icon, EntryIcon};
 use bennu_sidebar::SidebarLocationKind;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::typed_letters::typed_letters;
 use file_core::FileKind;
+use tondo_ui::Element;
 
 /// 标签上的图标和名字：标签条、拖着的标签都用它。
 pub(crate) fn tab_title(location: &BrowserLocation) -> (IconSymbol, String) {
@@ -57,23 +59,31 @@ fn tab_title_text(directory: &Path) -> String {
         .unwrap_or_else(|| directory.to_string_lossy().into_owned())
 }
 
-/// 现在要说的键盘状态（打字跳转正在打的字、`/` 跳转、待定的第一个键、范围选择、按了不适用的
-/// 动作快捷键时的说明）；没有要说的是 `None`。
+/// 现在要说的键盘状态（待定的第一个键、范围选择、按了不适用的动作快捷键时的说明）；没有要说的是 `None`。打字跳转
+/// 正打着的字浮在文件区底下（[`typed_over_files`]）。
 pub(crate) fn keyboard_status(browser: &FileBrowser) -> Option<String> {
-    let typed = browser.type_ahead.typed();
-    let now = std::time::Instant::now();
     Some(if let Some(hint) = &browser.action_hint {
         hint.text.clone()
-    } else if browser.vim.is_jumping(now) {
-        format!("/{typed}")
     } else if let Some(first) = browser.vim.pending_key() {
         format!("{first}…")
-    } else if !typed.is_empty() {
-        tr!("Jump to: %1", typed)
     } else if browser.vim.is_visual() {
         tr!("-- Select --")
     } else {
         return None;
+    })
+}
+
+/// 打字跳转、`/` 跳转时浮在文件区底下的那一小块；没在打字时没有。
+pub(crate) fn typed_over_files<S: 'static>(browser: &FileBrowser) -> Option<Element<S>> {
+    let lead = match browser.vim.is_jumping(std::time::Instant::now()) {
+        true => "/",
+        false => "",
+    };
+    let typed = &browser.type_ahead;
+    (!lead.is_empty() || !typed.typed().is_empty()).then(|| {
+        let chosen = browser.tab().selected.as_deref().and_then(Path::file_name);
+        let chosen = chosen.map(|name| name.to_string_lossy());
+        typed_letters(lead, typed, chosen.as_deref())
     })
 }
 

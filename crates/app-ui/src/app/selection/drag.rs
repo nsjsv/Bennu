@@ -18,15 +18,11 @@ impl FileBrowser {
         directory: PathBuf,
     ) -> Task<Message> {
         self.activate_pane(pane_id);
-        match self.tab().view_mode() {
-            BrowserViewMode::Columns => {
-                self.set_deepest_open_column_directory(Some(directory.clone()));
-                self.open_column_for_directory(directory)
-            }
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                self.activate_path(directory)
-            }
+        if self.tab().view_mode() == BrowserViewMode::Columns {
+            self.set_deepest_open_column_directory(Some(directory.clone()));
+            return self.open_column_for_directory(directory);
         }
+        self.activate_path(directory)
     }
 
     /// 自己拖着的放进 `target`：和粘贴同一个落地入口。

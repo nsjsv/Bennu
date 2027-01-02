@@ -315,15 +315,15 @@ fn default_column_width(kind: ListColumnKind) -> f32 {
     match kind {
         ListColumnKind::Name => 320.0,
         ListColumnKind::Location => 240.0,
-        ListColumnKind::Modified => 168.0,
+        ListColumnKind::Modified => 136.0,
         ListColumnKind::Size => 96.0,
-        ListColumnKind::Kind => 96.0,
+        ListColumnKind::Kind => 128.0,
         ListColumnKind::Owner => 120.0,
         ListColumnKind::Group => 120.0,
         ListColumnKind::Permissions => 128.0,
-        ListColumnKind::Accessed => 168.0,
-        ListColumnKind::Created => 168.0,
-        ListColumnKind::Changed => 168.0,
+        ListColumnKind::Accessed => 136.0,
+        ListColumnKind::Created => 136.0,
+        ListColumnKind::Changed => 136.0,
         ListColumnKind::Tags => 160.0,
     }
 }

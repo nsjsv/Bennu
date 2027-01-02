@@ -27,6 +27,25 @@ pub enum TypeAheadQuery {
     Cycle(char),
 }
 
+/// 打的字对上了一个名字开头的多少个字节。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandedOn {
+    /// 名字开头就是这几个字。
+    Letters(usize),
+    /// 名字开头几个字的拼音是它们。
+    Spelling(usize),
+}
+
+impl TypeAheadQuery {
+    /// 名字开头要是什么。
+    fn needle(&self) -> Cow<'_, str> {
+        match self {
+            Self::Prefix(needle) => Cow::Borrowed(needle),
+            Self::Cycle(letter) => Cow::Owned(letter.to_string()),
+        }
+    }
+}
+
 impl TypeAheadBuffer {
     pub fn push(&mut self, typed: char, now: Instant) -> TypeAheadQuery {
         if self.deadline.is_none_or(|deadline| deadline <= now) {
@@ -34,13 +53,33 @@ impl TypeAheadBuffer {
         }
         self.typed.extend(typed.to_lowercase());
         self.deadline = Some(now + RESET_AFTER);
+        self.query()
+    }
 
+    /// 打着的这几个字要找什么；还没打的不能问。
+    fn query(&self) -> TypeAheadQuery {
         let mut characters = self.typed.chars();
-        let first = characters.next().expect("a character was just pushed");
+        let first = characters.next().expect("打了字才问");
         if self.typed.chars().count() > 1 && characters.all(|character| character == first) {
             TypeAheadQuery::Cycle(first)
         } else {
             TypeAheadQuery::Prefix(self.typed.clone())
+        }
+    }
+
+    /// 正打着的字有没有落在 `name` 上，给人看对上的是哪几个字。找不到时还停在原来那一项，那就没有。
+    pub fn landed_on(&self, name: &str) -> Option<LandedOn> {
+        let query = self.query();
+        let needle = query.needle();
+        let mut lowered = String::new();
+        let end = name.char_indices().find_map(|(at, letter)| {
+            lowered.extend(letter.to_lowercase());
+            (lowered.len() >= needle.len()).then_some(at + letter.len_utf8())
+        });
+        match end.filter(|_| lowered.starts_with(&*needle)) {
+            Some(end) => Some(LandedOn::Letters(end)),
+            None => spelled_at_start(name, &needle)
+                .map(|run| LandedOn::Spelling(run.start + run.length)),
         }
     }
 
@@ -79,13 +118,11 @@ pub fn find_match<'n>(
     if count == 0 {
         return None;
     }
-    let (start, needle) = match query {
-        TypeAheadQuery::Prefix(needle) => (current.unwrap_or(0), Cow::Borrowed(needle.as_str())),
-        TypeAheadQuery::Cycle(letter) => (
-            current.map_or(0, |index| index + 1),
-            Cow::Owned(letter.to_string()),
-        ),
+    let start = match query {
+        TypeAheadQuery::Prefix(_) => current.unwrap_or(0),
+        TypeAheadQuery::Cycle(_) => current.map_or(0, |index| index + 1),
     };
+    let needle = query.needle();
     (0..count)
         .map(|offset| (start + offset) % count)
         .find(|index| name_matches(&name(*index), &needle))
@@ -193,6 +230,25 @@ mod tests {
         assert!(name_matches("工作2024", "gz20"));
         assert!(!name_matches("下载", "xzz"));
         assert!(name_matches("Ärger", "ä"));
+    }
+
+    /// 给人看对上的是哪几个字：名字原来的大小写，汉字的拼音，同一个字母连打的只算一个。
+    #[test]
+    fn what_was_typed_points_at_the_letters_it_landed_on() {
+        let now = Instant::now();
+        let landed = |typed: &str, name: &str| {
+            let mut buffer = TypeAheadBuffer::default();
+            query(&mut buffer, typed, now);
+            buffer.landed_on(name)
+        };
+        assert_eq!(landed("rep", "Report.pdf"), Some(LandedOn::Letters(3)));
+        assert_eq!(landed("aaa", "Apple"), Some(LandedOn::Letters(1)));
+        assert_eq!(landed("ä", "Ärger"), Some(LandedOn::Letters(2)));
+        assert_eq!(landed("下", "下载"), Some(LandedOn::Letters(3)));
+        assert_eq!(landed("xz", "下载 2026"), Some(LandedOn::Spelling(6)));
+        assert_eq!(landed("xia", "下载"), Some(LandedOn::Spelling(3)));
+        assert_eq!(landed("reports", "Report"), None);
+        assert_eq!(landed("x", ""), None);
     }
 
     #[test]

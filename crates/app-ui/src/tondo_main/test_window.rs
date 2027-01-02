@@ -29,14 +29,9 @@ pub(in crate::tondo_main) const SIZE: Size = Size {
     height: 900,
 };
 
-/// 一个开着的主窗口，看着 `/files`，里面是 `entries`。
-pub(in crate::tondo_main) const EVERY_VIEW: [BrowserViewMode; 4] = [
-    BrowserViewMode::List,
-    BrowserViewMode::Icons,
-    BrowserViewMode::Columns,
-    BrowserViewMode::Gallery,
-];
+pub(in crate::tondo_main) const EVERY_VIEW: [BrowserViewMode; 7] = BrowserViewMode::ALL;
 
+/// 一个开着的主窗口，看着 `/files`，里面是 `entries`。
 pub(in crate::tondo_main) struct Window {
     pub(in crate::tondo_main) runtime: Runtime<MainShell>,
     pub(in crate::tondo_main) canvas: Canvas,
@@ -81,6 +76,12 @@ impl Window {
     }
 
     pub(in crate::tondo_main) fn frame(&mut self) {
+        self.paint();
+        check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
+    }
+
+    /// 只画一帧，不查读屏读到什么：量耗时用，平时用不着读屏的那一份。
+    pub(in crate::tondo_main) fn paint(&mut self) {
         let context = FrameContext {
             now: self.now,
             previous_frame: Duration::ZERO,
@@ -91,7 +92,6 @@ impl Window {
             &mut self.canvas,
             &mut Damage::default(),
         );
-        check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
         self.now += Duration::from_millis(16);
     }
 

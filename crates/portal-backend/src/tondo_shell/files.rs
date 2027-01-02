@@ -5,7 +5,9 @@
 use std::num::NonZeroUsize;
 
 use bennu_localization::tr;
-use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
+use bennu_preview::formatting::{
+    entry_kind_label, format_file_size, format_system_time, short_time,
+};
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_looks::on_upper_corner;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
@@ -15,8 +17,8 @@ use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo::Image;
 use tondo_ui::{
     awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text, Align,
-    Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, TextSize,
-    Tone,
+    Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, Text,
+    TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -285,14 +287,15 @@ fn cell(
     };
     let metadata = entry.metadata();
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
-    let value = |value: String| {
+    let part_of_column = |value: Text| {
         entry_part(
             (),
             entry.path(),
             EntryPart::Column(column as usize),
-            text(value).tone(quiet),
+            value.tone(quiet),
         )
     };
+    let value = |value: String| part_of_column(text(value).whole_when_cut());
     match column {
         ListColumn::Name => {
             let part = |part, content| entry_part((), entry.path(), part, content);
@@ -320,11 +323,10 @@ fn cell(
             value(shown)
         }
         ListColumn::Modified => {
-            let modified = metadata
-                .modified
-                .filter(|_| known)
-                .map_or_else(|| "-".to_owned(), format_system_time);
-            value(modified)
+            let Some(modified) = metadata.modified.filter(|_| known) else {
+                return value("-".to_owned());
+            };
+            part_of_column(text(short_time(modified)).whole(format_system_time(modified)))
         }
         // 调用方不收这种格式、但能转换过去的文件：大小一栏写要转成什么（确认时先转换）。
         ListColumn::Size => {
@@ -350,6 +352,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
             let entry = &session.rows()[index].entry;
             let name = paragraph(entry.name().to_string_lossy())
                 .max_lines(NAME_LINES)
+                .whole_when_cut()
                 .align(Align::Center)
                 .width(Length::Hug)
                 .size(TextSize::Caption)

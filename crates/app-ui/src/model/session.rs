@@ -407,6 +407,9 @@ fn view_mode_from_stored(view_mode: StoredBrowserViewMode) -> BrowserViewMode {
         StoredBrowserViewMode::List => BrowserViewMode::List,
         StoredBrowserViewMode::Icons => BrowserViewMode::Icons,
         StoredBrowserViewMode::Gallery => BrowserViewMode::Gallery,
+        StoredBrowserViewMode::Compact => BrowserViewMode::Compact,
+        StoredBrowserViewMode::Tiles => BrowserViewMode::Tiles,
+        StoredBrowserViewMode::Content => BrowserViewMode::Content,
     }
 }
 
@@ -416,6 +419,9 @@ fn view_mode_to_stored(view_mode: BrowserViewMode) -> StoredBrowserViewMode {
         BrowserViewMode::List => StoredBrowserViewMode::List,
         BrowserViewMode::Icons => StoredBrowserViewMode::Icons,
         BrowserViewMode::Gallery => StoredBrowserViewMode::Gallery,
+        BrowserViewMode::Compact => StoredBrowserViewMode::Compact,
+        BrowserViewMode::Tiles => StoredBrowserViewMode::Tiles,
+        BrowserViewMode::Content => StoredBrowserViewMode::Content,
     }
 }
 
@@ -459,15 +465,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_view_mode_round_trips_through_stored_session_value() {
-        assert_eq!(
-            view_mode_from_stored(StoredBrowserViewMode::Icons),
-            BrowserViewMode::Icons
-        );
-        assert_eq!(
-            view_mode_to_stored(BrowserViewMode::Icons),
-            StoredBrowserViewMode::Icons
-        );
+    fn every_view_mode_round_trips_through_stored_session_value() {
+        for view_mode in BrowserViewMode::ALL {
+            let stored = view_mode_to_stored(view_mode);
+            assert_eq!(view_mode_from_stored(stored), view_mode);
+        }
     }
 
     #[test]

@@ -40,18 +40,8 @@ impl DisplayPage {
                 .uses_recursive_total_size(),
             default,
             view_mode: Choices::new(
-                [
-                    BrowserViewMode::Columns,
-                    BrowserViewMode::List,
-                    BrowserViewMode::Icons,
-                    BrowserViewMode::Gallery,
-                ],
-                |view_mode| match view_mode {
-                    BrowserViewMode::Columns => tr!("Columns View"),
-                    BrowserViewMode::List => tr!("List View"),
-                    BrowserViewMode::Icons => tr!("Icons View"),
-                    BrowserViewMode::Gallery => tr!("Gallery View"),
-                },
+                BrowserViewMode::ALL,
+                |view_mode| view_mode.label(),
                 &default.view_mode,
             ),
             grouping: Choices::new(

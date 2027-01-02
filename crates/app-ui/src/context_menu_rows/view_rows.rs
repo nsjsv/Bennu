@@ -7,8 +7,8 @@ use file_core::SortDirection;
 
 use super::{MenuRow, MenuRowKind, MenuSection};
 use crate::model::{
-    FileGroupingMode, FolderDisplayMessage, ListColumnKind, ListSortPreference, Message,
-    RememberedPlace, SortChoice,
+    BrowserViewMode, FileGroupingMode, FolderDisplayMessage, ListColumnKind, ListSortPreference,
+    Message, RememberedPlace, SortChoice,
 };
 
 /// 「排序方式」：对着 `place` 这一个位置，记在它自己名下。和「分组方式」一样，选了菜单留着。
@@ -71,6 +71,27 @@ pub(crate) fn sort_direction_label(direction: SortDirection) -> String {
     match direction {
         SortDirection::Ascending => tr!("Ascending"),
         SortDirection::Descending => tr!("Descending"),
+    }
+}
+
+/// 「视图」：选一项就换，菜单留在原地便于接着试别的。
+pub(crate) fn view_row(
+    views: impl Iterator<Item = BrowserViewMode>,
+    current: BrowserViewMode,
+) -> MenuRow {
+    let members = views.map(|view_mode| {
+        let chosen = FolderDisplayMessage::ViewChosen(view_mode);
+        display_choice(view_mode.label(), view_mode == current, chosen)
+    });
+    MenuRow {
+        icon: Some(IconSymbol::Grid),
+        label: tr!("View"),
+        section: MenuSection::View,
+        shortcut: None,
+        kind: MenuRowKind::Submenu {
+            on_press: None,
+            members: members.collect(),
+        },
     }
 }
 

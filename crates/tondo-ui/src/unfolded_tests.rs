@@ -142,7 +142,7 @@ impl App for Icons {
                 },
                 Icons::toggle,
             )
-            .unfold_corner(CORNER.0, CORNER.1)
+            .unfold_corner(crate::Align::Center, CORNER.0, CORNER.1)
             .selection(self.selection.clone())
             .on_select(|app: &mut Icons, selection| app.selection = selection)
             .on_shown_runs(|app: &mut Icons, shown, _| app.shown = shown.to_vec())

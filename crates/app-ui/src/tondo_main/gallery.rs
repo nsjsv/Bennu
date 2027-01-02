@@ -9,21 +9,20 @@ use std::time::Duration;
 
 use bennu_preview::tondo_panel::{gallery_preview, kept_image};
 use bennu_tondo::entry_parts::{entry_part, entry_picture, over_its_icon, EntryPart};
-use file_core::{DirectoryEntry, DirectoryMetadataAvailability, FileKind};
+use file_core::{DirectoryEntry, FileKind};
 use tondo_ui::{
     column, container, delayed, fill, filmstrip, gestures, image, layers, paragraph, progress_ring,
     row, space, stage, swap, text, Align, Element, Length, List, Swap, TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown};
-use super::files::{
-    entry_icon, opening, placeholder_icon, renamable, status_line, tag_dots, with_transfer,
-};
+use super::entry_line::{facts, marked_icon};
+use super::files::{entry_icon, opening, placeholder_icon, renamable, status_line, tag_dots};
 use super::menu::with_picture_menu;
 use super::{entry_marks, MainShell};
 use crate::app::gallery::{CAPTION_HEIGHT, FILM_ICON, FILM_PADDING, PICTURE_PADDING};
 use crate::app::FileBrowser;
-use crate::list_cell_text::column_text;
+use crate::list_cell_text::whole_time;
 use crate::model::{BrowserPaneId, ListColumnKind, Message, PreviewState};
 use crate::thumbnail_cache::{LIST_THUMBNAIL_EDGE, PREVIEW_THUMBNAIL_MAX_EDGE};
 use crate::transfer_placeholder_view::ListTransferRow;
@@ -70,11 +69,7 @@ pub(super) fn film(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell
 
 fn film_cell(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> Element<MainShell> {
     let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-    let icon = entry_icon(shell, entry, thumbnail, FILM_ICON);
-    let icon = entry_marks::with_pending_badge(shell, icon, entry, FILM_ICON);
-    let transfer = shell.browser.transfer_ring(entry.path());
-    let icon = with_transfer(icon, transfer, FILM_ICON);
-    let icon = entry_part(pane, entry.path(), EntryPart::Icon, icon);
+    let icon = marked_icon(shell, pane, entry, thumbnail, FILM_ICON);
     entry_marks::faded_entry(shell, entry, centered(icon))
 }
 
@@ -183,6 +178,7 @@ fn caption(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> El
     let name = paragraph(entry.name().to_string_lossy())
         .width(Length::Shrink)
         .max_lines(NAME_LINES)
+        .whole_when_cut()
         .selectable(false);
     let path = entry.path().to_path_buf();
     let focuses = focuses(pane);
@@ -204,30 +200,23 @@ fn caption(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> El
     let name = row(std::iter::once(name).chain(mark).chain(dots).collect())
         .gap(6.0)
         .align(Align::Center);
-    let facts = facts(&shell.browser, entry);
+    // 文件夹说是文件夹，文件说多大；再是什么时候改的。
+    let what = (entry.followed_kind() == FileKind::Directory).then(|| tr!("Folder"));
+    let columns = [ListColumnKind::Size, ListColumnKind::Modified];
+    let facts = facts(&shell.browser, entry, what, &columns);
     let details = text(facts.clone())
         .size(TextSize::Caption)
         .tone(Tone::Muted);
+    // 时间写的是短的，停一会儿看到全的。
+    let details = match whole_time(&entry.metadata(), ListColumnKind::Modified) {
+        Some(whole) => details.whole(whole),
+        None => details.whole_when_cut(),
+    };
     // 文件信息读到了才写全：一整行化成新的，不往两边跳开。
     let details = swap(Element::from(details).key(facts)).crossfading();
+    let details = part(EntryPart::Facts, details.into());
     let lines = column![name, details].gap(CAPTION_GAP).align(Align::Center);
     centered(lines).key(entry.path())
-}
-
-/// 名字下面那一行：文件夹说是文件夹，文件说多大；再是什么时候改的。文件信息还没读到时先不写。
-fn facts(browser: &FileBrowser, entry: &DirectoryEntry) -> String {
-    let metadata = entry.metadata();
-    let read = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
-    let written = |kind| column_text(browser, entry, &metadata, kind);
-    let what = match entry.followed_kind() {
-        FileKind::Directory => Some(tr!("Folder")),
-        FileKind::File | FileKind::Symlink | FileKind::Other => {
-            read.then(|| written(ListColumnKind::Size))
-        }
-    };
-    let changed = read.then(|| written(ListColumnKind::Modified));
-    let facts: Vec<String> = what.into_iter().chain(changed).collect();
-    facts.join(" · ")
 }
 
 fn centered(content: impl Into<Element<MainShell>>) -> Element<MainShell> {

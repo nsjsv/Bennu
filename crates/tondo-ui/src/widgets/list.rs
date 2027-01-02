@@ -9,7 +9,7 @@ use std::time::Instant;
 use tondo::{accesskit, Painter, PointerShape, Rect};
 
 pub use columns::{Column, SortOrder};
-pub use course::filmstrip;
+pub use course::{columnar, filmstrip};
 pub use outline::{Branch, Fold};
 pub use place::ListPlace;
 pub use select::Settled;
@@ -27,16 +27,16 @@ use crate::widget::{
 };
 use band::Bands;
 use builder::collection;
-pub use builder::{details, grid, list};
+pub use builder::{details, grid, list, tiles};
 use columns::natural_width;
-use course::Course;
+use course::{Course, Look, GROUP_GAP};
 use dress::Dress;
 use drops::{DropInto, LandingItem, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use hover::{HoverAction, MiddleAction};
 use keys::{FocusAction, ShortcutKeys};
-use lines::Lines;
+use lines::{Heading, Lines};
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::Outline;
@@ -127,6 +127,7 @@ pub struct List<S: 'static> {
     row_height: f32,
     /// 网格的最小格宽（逻辑像素）；列表没有，一行一个条目、占满宽。
     cell_width: Option<f32>,
+    fit: cell::Fit,
     /// 分组（应用给的组名、每组几个）；空的是不分组。
     groups: Rc<[(String, usize)]>,
     /// 只给人看、不能选的几段（[`List::inert`]），从小到大：应用给的，按格算的。
@@ -147,7 +148,7 @@ pub struct List<S: 'static> {
     /// 条目是压平的树：每行前面的缩进、小箭头。
     outline: Option<Outline<S>>,
     /// 网格里小箭头放在格子的哪儿（[`List::unfold_corner`]）。
-    unfold_corner: Option<(f32, f32)>,
+    unfold_corner: Option<outline::Corner>,
     /// 条目的顺序（[`List::order`]）：应用给的，按格算的；没给就按第几个认条目。
     item_order: Option<Order>,
     order: Option<Order>,
@@ -156,6 +157,8 @@ pub struct List<S: 'static> {
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
     course: Course,
+    /// 应用说的是哪种看法（[`List::look`]）。
+    look: Option<Key>,
     frame: Frame,
     scroller: Scroller,
     /// 下次排版要不要把光标那一项露出来：条目排在哪、有几个，排版时才是新的。
@@ -165,6 +168,8 @@ pub struct List<S: 'static> {
     place: place::Place,
     /// 上次排版时条目前面空着多少（物理像素）：上面钉着的列头的高；胶片条放得下时让它在正中的那一截。
     pinned: i32,
+    /// 上次排版时条目横着让出多少（物理像素）：一列列的分了组，顶上写组名的那一截。
+    head: i32,
     /// 列头和条纹怎么来、怎么走（[`dress`]）；列头滑出来了多少（物理像素），只有它下面那块跟着滚。
     dress: Dress<S>,
     covered: i32,
@@ -231,7 +236,7 @@ impl<S: 'static> Widget<S> for List<S> {
         let mut incoming: List<S> = newer(newer_widget);
         assert_eq!(
             self.course, incoming.course,
-            "胶片条和往下排的不是同一个列表：给它们不同的 key"
+            "横着排的和往下排的不是同一个列表：给它们不同的 key"
         );
         incoming.weave(self.lines.columns());
         let sizing = (self.count, self.row_height, self.frame, &self.groups);
@@ -248,27 +253,20 @@ impl<S: 'static> Widget<S> for List<S> {
         self.under = incoming.under;
         self.complete = incoming.complete;
         // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
-        let style = (
-            self.cell_width,
-            self.row_height,
-            &self.groups,
-            self.table().is_some(),
-        );
-        let incoming_style = (
-            incoming.cell_width,
-            incoming.row_height,
-            &incoming.groups,
-            incoming.table().is_some(),
-        );
-        if style != incoming_style {
+        let looks_new = self.look_shown() != incoming.look_shown();
+        let style = (self.cell_width, self.row_height, &self.groups);
+        let incoming_style = (incoming.cell_width, incoming.row_height, &incoming.groups);
+        if looks_new || style != incoming_style {
             self.motion.restyle();
         }
         // 换了一种看法（网格、列表、详细列表）：选中的那一项原来滚在外面也露出来。
-        if (self.cell_width.is_some(), self.table().is_some())
-            != (incoming.cell_width.is_some(), incoming.table().is_some())
-        {
+        if looks_new {
             self.cursor_due = CursorDue::Arriving;
+            // 看得见的还是那几项，应用要读的却不一样了（大一档的缩略图、大小和时间）：再报一次。
+            self.report = Report::default();
+            change |= Change::ANIMATE;
         }
+        self.look = incoming.look;
         if self.selection != incoming.selection {
             let carried = self.carries_selection(&incoming);
             // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。展开、收起了文件夹，
@@ -355,6 +353,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.count = incoming.count;
         self.row_height = incoming.row_height;
         self.cell_width = incoming.cell_width;
+        self.fit = incoming.fit;
         self.item_order = incoming.item_order;
         self.order = incoming.order;
         self.frame = incoming.frame;
@@ -426,13 +425,18 @@ impl<S: 'static> Widget<S> for List<S> {
             None => (0.0, 0.0),
         };
         self.drop_shed_header(cx);
-        let width = view_width.max(columns_width);
+        let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
+        let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
+        let (heading, head) = match self.course {
+            Course::Down | Course::Film => (Heading::Line(f64::from(title_height)), 0.0),
+            Course::Columns => (Heading::Beside(GROUP_GAP), (title_height * scale).round()),
+        };
+        self.head = head as i32;
+        let width = (view_width.max(columns_width) - head).max(0.0);
         let columns = match self.cell_width {
             Some(cell) => ((width / (cell * scale)).floor() as usize).max(1),
             None => 1,
         };
-        let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
-        let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
         let stripes_end = self.stripes_end();
         let rewoven = self.reweave(columns);
         self.lines = Lines::new(
@@ -440,10 +444,14 @@ impl<S: 'static> Widget<S> for List<S> {
             self.count,
             columns,
             f64::from(self.row_height),
-            f64::from(title_height),
+            heading,
             self.weave.strands(),
         );
-        let cell = f64::from(width) / columns as f64;
+        let cell = match (self.course, self.cell_width) {
+            // 每项的高不跟着窗口伸缩，余下的空在底下。
+            (Course::Columns, Some(cell)) => f64::from((cell * scale).round()),
+            _ => f64::from(width) / columns as f64,
+        };
         let content = self.lines.height();
         let content_px = (content * f64::from(scale)) as f32;
         let natural = Extent::new(constraints.max.width, content_px + header_room);
@@ -507,7 +515,7 @@ impl<S: 'static> Widget<S> for List<S> {
         };
         let scrolled_across = match self.course {
             Course::Down => across as f32,
-            Course::Across => offset as f32,
+            Course::Film | Course::Columns => offset as f32,
         };
         self.slid = scrolled_across.min((self.under * scale).round()) as i32;
         if let Rearrangement::Folded(fold) = rearrangement {
@@ -516,13 +524,13 @@ impl<S: 'static> Widget<S> for List<S> {
             self.unfolding_to = None;
         }
         self.pinned = pinned as i32;
-        let origin = (-(across as f64), f64::from(pinned) - offset);
+        let origin = (f64::from(head) - across as f64, f64::from(pinned) - offset);
         let unit = f64::from(scale);
         let shown_to = (offset + f64::from(visible)).max(self.unfolding_to.unwrap_or(0.0));
-        // 胶片条滑到旁边面板底下的那几张也还画着。
+        // 横着排的滑到旁边面板底下的那几项也还画着。
         let shown_from = match self.course {
             Course::Down => offset,
-            Course::Across => offset - f64::from(self.slid),
+            Course::Film | Course::Columns => offset - f64::from(self.slid),
         };
         let lines = self.lines.lines_between(shown_from / unit, shown_to / unit);
         let range = self.lines.items_in(&lines);
@@ -586,17 +594,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 origin,
             );
         });
-        let inset = (TITLE_INSET * scale).round();
-        for (group, child) in self.titles.clone().zip(&children[titles_at..strips]) {
-            let room = (width - 2.0 * inset).max(0.0);
-            let size = cx.measure(*child, Constraints::new(room, title_height * scale));
-            let bottom = (self.lines.title_top(group) + f64::from(title_height)) * unit;
-            cx.place(
-                *child,
-                (f64::from(inset) + origin.0) as f32,
-                (bottom - f64::from(TITLE_BOTTOM * scale + size.height) + origin.1).round() as f32,
-            );
-        }
+        self.place_titles(cx, &children[titles_at..strips], width, origin);
         self.cell_pixels = cell;
         self.sync_glows(rearrangement);
         self.ride_glows();
@@ -744,10 +742,10 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.first_look(event, cx) == Status::Handled {
             return Status::Handled;
         }
-        let step = ROWS_PER_STEP * f64::from(self.row_height);
+        let step = self.course.rows_per_step() * f64::from(self.row_height);
         let scrolled = match self.course {
             Course::Down => self.scroller.event(event, cx, step),
-            Course::Across => self.scroller.event_either_way(event, cx, step),
+            Course::Film | Course::Columns => self.scroller.event_either_way(event, cx, step),
         };
         if scrolled == Status::Handled {
             return Status::Handled;

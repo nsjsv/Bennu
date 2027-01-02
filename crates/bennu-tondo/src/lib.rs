@@ -14,6 +14,7 @@ pub mod sidebar_tags;
 pub mod system_icons;
 pub mod theme;
 pub mod thumbnails;
+pub mod typed_letters;
 pub mod verification_icons;
 pub mod window_controls;
 

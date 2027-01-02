@@ -69,6 +69,7 @@ mod tondo_text_bar;
 mod tondo_text_viewer;
 mod tondo_tree;
 mod tondo_video;
+mod type_words;
 pub mod video_preview;
 pub(crate) mod video_preview_panel;
 pub(crate) mod video_surface;

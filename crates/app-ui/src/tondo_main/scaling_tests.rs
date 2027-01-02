@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 
 use file_core::{DirectoryEntry, DirectoryMetadataResolver, EntryMetadata, FileKind};
 use tondo::{
-    Axis, DragOrigin, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta,
-    TransferKinds,
+    Application, Axis, Canvas, DragOrigin, InputEvent, Key, KeyInput, Modifiers, PointerButton,
+    ScrollDelta, Size, TransferKinds,
 };
 use tondo_ui::{List, MAIN_WINDOW};
 
-use super::test_window::{Window, EVERY_VIEW};
+use super::test_window::{Window, EVERY_VIEW, SIZE};
 use super::MainShell;
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
@@ -18,14 +18,16 @@ use crate::app::convert::ConvertMessage;
 use crate::app::tags::TagMessage;
 use crate::app::{FileBrowser, SuperBoxMessage};
 use crate::model::{
-    BatchRenameMessage, BatchRenameRuleKind, BrowserViewMode, DirectoryEntrySnapshot,
-    FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListingSource, Message, RememberedPlace,
+    BatchRenameMessage, BatchRenameRuleKind, BrowserLocation, BrowserViewMode,
+    DirectoryEntrySnapshot, FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListingSource,
+    Message, RememberedPlace,
 };
 use crate::shortcuts::ShortcutAction;
 use crate::tondo_windows::SideWindow;
 
 const REPEATS: usize = 7;
-const FOLDER: &str = "/files";
+/// 盘上真有、平时没人动的文件夹：没有的话，后台一看它没了就退回上一级，量到一半选中的都没了。
+const FOLDER: &str = "/usr";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Chosen {
@@ -53,7 +55,9 @@ fn window(view_mode: BrowserViewMode, count: usize, chosen: Chosen) -> Window {
     entries.build_path_index();
     let mut window = Window::showing(view_mode, entries);
     window.change(move |shell| {
-        shell.browser.tab_mut().listing_source = Some(ListingSource::new(
+        let tab = shell.browser.tab_mut();
+        tab.location = BrowserLocation::Directory(PathBuf::from(FOLDER));
+        tab.listing_source = Some(ListingSource::new(
             DirectoryMetadataResolver::new(PathBuf::from(FOLDER)),
             0,
             count,
@@ -105,9 +109,12 @@ impl Window {
         let area = self.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
         let (x, y) = match self.browser().tab().view_mode() {
             BrowserViewMode::Gallery => (36 + 72 * row as i32, 40),
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Columns => {
-                (60, 20 + 30 * row as i32)
-            }
+            BrowserViewMode::List
+            | BrowserViewMode::Icons
+            | BrowserViewMode::Columns
+            | BrowserViewMode::Compact
+            | BrowserViewMode::Tiles
+            | BrowserViewMode::Content => (60, 20 + 30 * row as i32),
         };
         (f64::from(area.x + x), f64::from(area.y + y))
     }
@@ -394,14 +401,14 @@ fn timed(window: &mut Window, operation: &Operation) -> (Duration, Duration) {
         let started = Instant::now();
         (operation.step)(window, round);
         let mut at = started.elapsed();
-        window.frame();
+        window.paint();
         let mut painted = started.elapsed() - at;
         while !(operation.landed)(window.browser()) {
             window.work_for(Duration::from_millis(1));
             let started = Instant::now();
             window.woken();
             let taken_in = started.elapsed();
-            window.frame();
+            window.paint();
             painted = painted.max(started.elapsed() - taken_in);
             at = at.max(taken_in);
         }
@@ -416,13 +423,32 @@ fn timed(window: &mut Window, operation: &Operation) -> (Duration, Duration) {
 
 /// 每样操作在 500 项和 10 万项上各要多久，超过一帧（4 毫秒）的标出来。只有优化构建的耗时有意义，所以平时
 /// 不跑：`cargo test --profile fast -p app-ui --bins one_operation_fits_in_a_frame -- --ignored --nocapture`，
-/// `OPERATION=批量改名` 只跑名字里带这几个字的。
+/// `OPERATION=批量改名` 只跑名字里带这几个字的，`VIEW=Compact` 只跑这种视图，`SCREEN=3840x2160` 换成这么大的窗口：
+/// 紧凑这样的，一屏放得下一千多项。
 #[test]
 #[ignore = "只在优化构建里量"]
 fn one_operation_fits_in_a_frame() {
     const BUDGET: Duration = Duration::from_millis(4);
-    let wanted = std::env::var("OPERATION").unwrap_or_default();
+    let asked = |name| std::env::var(name).unwrap_or_default();
+    let (wanted, view) = (asked("OPERATION"), asked("VIEW"));
+    let screen = match asked("SCREEN").split_once('x') {
+        Some((width, height)) => Size {
+            width: width.parse().expect("宽是个数"),
+            height: height.parse().expect("高是个数"),
+        },
+        None => SIZE,
+    };
+    let window = |view_mode, count, chosen| {
+        let mut window = window(view_mode, count, chosen);
+        window.runtime.configure(MAIN_WINDOW, screen, 1.0);
+        window.canvas = Canvas::new(screen.width, screen.height);
+        window.settle();
+        window
+    };
     for view_mode in EVERY_VIEW {
+        if !format!("{view_mode:?}").contains(&view) {
+            continue;
+        }
         for chosen in [Chosen::One, Chosen::All] {
             for operation in operations(chosen) {
                 if !operation.name.contains(&wanted) {

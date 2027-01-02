@@ -16,6 +16,7 @@ struct Folder {
     count: usize,
     place: ListPlace,
     selection: Selection,
+    look: &'static str,
 }
 
 impl App for Folder {
@@ -25,7 +26,8 @@ impl App for Folder {
         })
         .selection(self.selection.clone())
         .on_select(|app: &mut Folder, selection| app.selection = selection)
-        .place(&self.place);
+        .place(&self.place)
+        .look(self.look);
         match self.count {
             ALL => items.complete().into(),
             _ => items.into(),
@@ -39,6 +41,7 @@ fn come_back(place: &ListPlace, selection: Selection, count: usize) -> Harness<F
         count,
         place: place.clone(),
         selection,
+        look: "",
     };
     let mut harness = Harness::new(folder, WIDTH, HEIGHT);
     harness.settle();
@@ -125,4 +128,25 @@ fn only_another_choice_pulls_the_list_away_from_where_it_was() {
     place.show_choice();
     let mut harness = come_back(&place, Selection::only(1), ALL);
     assert_eq!(shown(&mut harness)[0], (2, 0));
+}
+
+/// 换了一种看法再回来：原来滚到的地方不算数，从顶上看起，选中的露出来。
+#[test]
+fn another_look_does_not_stop_where_the_last_one_was() {
+    for (selection, top) in [
+        (Selection::default(), (1, 0)),
+        // 第 61 项贴着底边。
+        (Selection::only(60), (51, -8)),
+    ] {
+        let (place, _) = left_at(selection.clone());
+        let folder = Folder {
+            count: ALL,
+            place,
+            selection,
+            look: "平铺",
+        };
+        let mut harness = Harness::new(folder, WIDTH, HEIGHT);
+        harness.settle();
+        assert_eq!(shown(&mut harness)[0], top);
+    }
 }

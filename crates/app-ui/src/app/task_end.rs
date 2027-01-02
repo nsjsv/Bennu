@@ -72,7 +72,8 @@ impl FileBrowser {
             TaskOwner::User => {
                 match self.tag_names_changes.remove(&task_id) {
                     Some(names) => self.operation_history.record_tag_names(end, names),
-                    None => self.operation_history.record(end),
+                    None if self.operation_history.record(end) => self.offer_undo(),
+                    None => {}
                 }
                 Task::none()
             }

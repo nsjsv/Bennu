@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use tondo::Transfer;
 
-use crate::element::Element;
+use crate::element::{hash_key, Element};
 use crate::selection::Selection;
 use crate::units::{fill, Axis, Frame, Length};
 use crate::widgets::menu_item::MenuItem;
@@ -13,12 +13,13 @@ use crate::widgets::press::Clicks;
 use crate::widgets::scroller::Scroller;
 
 use super::band::Bands;
+use super::cell::Fit;
 use super::columns::{Column, SortOrder};
-use super::course::Course;
+use super::course::{Course, Look};
 use super::dress::Dress;
-use super::glow::Glows;
+use super::glow::{Glows, TILE_GAP};
 use super::header::Table;
-use super::lines::Lines;
+use super::lines::{Heading, Lines};
 use super::motion::{Motion, Order};
 use super::outline::{Branch, Outline, ShapeFn, ToggleAction};
 use super::shown::Report;
@@ -45,6 +46,18 @@ pub fn grid<S: 'static>(
     collection(count, cell.1, Some(cell.0), Rows::Items(Rc::new(item)))
 }
 
+/// 平铺：同 [`grid`]，每格里的东西撑满这一格，四面空出一圈。
+pub fn tiles<S: 'static>(
+    count: usize,
+    cell: (f32, f32),
+    item: impl Fn(&S, usize) -> Element<S> + 'static,
+) -> List<S> {
+    List {
+        fit: Fit::Spaced(TILE_GAP.0, TILE_GAP.1),
+        ..grid(count, cell, item)
+    }
+}
+
 /// 详细列表：一行一个条目、分几列（名称、大小、时间），上面一行列头。第 `row` 行第 `column` 列
 /// 的格子由 `cell` 生成，按列宽摆、按列的靠边放。列头钉在上面不跟着竖着滚；各列加起来比列表宽
 /// 时横着滚（触控板横着滑、按着 Shift 转滚轮），列头跟着。其余和 [`list`] 一样。
@@ -68,6 +81,10 @@ pub(super) fn collection<S: 'static>(
         count,
         row_height,
         cell_width,
+        fit: match cell_width {
+            Some(_) => Fit::Center,
+            None => Fit::Fill,
+        },
         groups: Rc::from([]),
         inert_items: Rc::from([]),
         inert: Rc::from([]),
@@ -77,7 +94,14 @@ pub(super) fn collection<S: 'static>(
         unfolding_to: None,
         striped: false,
         reach: None,
-        lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0, &[]),
+        lines: Lines::new(
+            &[],
+            count,
+            1,
+            f64::from(row_height),
+            Heading::Line(0.0),
+            &[],
+        ),
         rows,
         outline: None,
         unfold_corner: None,
@@ -86,6 +110,7 @@ pub(super) fn collection<S: 'static>(
         complete: false,
         motion: Motion::default(),
         course: Course::Down,
+        look: None,
         frame: Frame {
             width: fill(),
             height: fill(),
@@ -95,6 +120,7 @@ pub(super) fn collection<S: 'static>(
         batch: None,
         place: Default::default(),
         pinned: 0,
+        head: 0,
         dress: Dress::on(),
         covered: 0,
         items: 0..0,
@@ -152,6 +178,22 @@ impl<S: 'static> List<S> {
         self.item_order = Some(Order::new(key_of, position_of));
         self.order = self.item_order.clone();
         self
+    }
+
+    /// 条目画成哪种样子：排法一样（都是网格）、画的不一样的几种看法靠它分开，换了就照换看法来，只有新样子才有的淡进来。
+    pub fn look(mut self, look: impl Hash) -> Self {
+        self.look = Some(hash_key(&look));
+        self
+    }
+
+    /// 现在是哪种看法：往哪排，网格、列表还是详细列表，再加应用说的。
+    pub(super) fn look_shown(&self) -> Look {
+        Look {
+            course: self.course,
+            grid: self.cell_width.is_some(),
+            table: self.table().is_some(),
+            named: self.look,
+        }
     }
 
     /// 左边 `width` 宽（逻辑像素）的地方浮着一块面板（[`crate::Split::floating`]）：横着滚过去的从它底下滑过去，不在

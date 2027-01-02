@@ -120,6 +120,7 @@ impl FileBrowser {
         self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
         Task::batch([
             self.pump_thumbnail_queue(),
+            self.schedule_shown_entry_metadata(pane_id, None),
             self.load_more_search_results_near_end(pane_id),
         ])
     }
@@ -239,12 +240,17 @@ impl FileBrowser {
     }
 
     fn schedule_interaction_thumbnails(&mut self) {
-        if self.pane_view(self.active_pane_id()).is_some_and(|pane| {
-            matches!(
-                pane.view_mode,
-                BrowserViewMode::Icons | BrowserViewMode::Gallery
-            )
-        }) {
+        if self
+            .pane_view(self.active_pane_id())
+            .is_some_and(|pane| match pane.view_mode {
+                BrowserViewMode::List | BrowserViewMode::Columns => false,
+                BrowserViewMode::Icons
+                | BrowserViewMode::Gallery
+                | BrowserViewMode::Compact
+                | BrowserViewMode::Tiles
+                | BrowserViewMode::Content => true,
+            })
+        {
             return;
         }
 
@@ -293,7 +299,13 @@ impl FileBrowser {
                 self.schedule_visible_list_thumbnails_for_pane(pane_id);
                 return;
             }
-            Some(BrowserViewMode::Icons | BrowserViewMode::Gallery) => {
+            Some(
+                BrowserViewMode::Icons
+                | BrowserViewMode::Gallery
+                | BrowserViewMode::Compact
+                | BrowserViewMode::Tiles
+                | BrowserViewMode::Content,
+            ) => {
                 self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
                 return;
             }
@@ -712,7 +724,11 @@ impl FileBrowser {
             BrowserViewMode::Icons => {
                 bennu_theme::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
             }
-            BrowserViewMode::List | BrowserViewMode::Gallery => LIST_THUMBNAIL_EDGE,
+            BrowserViewMode::Tiles => self.user_config.tile_icon().1,
+            BrowserViewMode::Content => self.user_config.content_icon().1,
+            BrowserViewMode::List | BrowserViewMode::Gallery | BrowserViewMode::Compact => {
+                LIST_THUMBNAIL_EDGE
+            }
         }
     }
 }

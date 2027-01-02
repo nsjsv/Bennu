@@ -265,21 +265,30 @@ fn density_levels_roundtrip_independently() {
     config.columns_view_density = ViewDensityLevel::from_index(1);
     config.list_view_density = ViewDensityLevel::from_index(4);
     config.icons_view_density = ViewDensityLevel::from_index(6);
+    config.compact_view_density = ViewDensityLevel::from_index(0);
+    config.tiles_view_density = ViewDensityLevel::from_index(3);
+    config.content_view_density = ViewDensityLevel::from_index(5);
 
     let stored = config.user_preferences().to_stored();
-    assert_eq!(
-        (
-            stored.columns_view_density,
-            stored.list_view_density,
-            stored.icons_view_density,
-        ),
-        (Some(1), Some(4), Some(6))
-    );
-
     let restored = UserPreferences::from_stored(stored, &default).preferences;
     assert_eq!(restored.columns_view_density.index(), 1);
     assert_eq!(restored.list_view_density.index(), 4);
     assert_eq!(restored.icons_view_density.index(), 6);
+    assert_eq!(restored.compact_view_density.index(), 0);
+    assert_eq!(restored.tiles_view_density.index(), 3);
+    assert_eq!(restored.content_view_density.index(), 5);
+}
+
+#[test]
+fn every_view_comes_back_as_the_one_last_used() {
+    let default = default_user_config();
+    for view_mode in BrowserViewMode::ALL {
+        let mut config = default.clone();
+        config.browser_view_mode = view_mode;
+        let stored = config.user_preferences().to_stored();
+        let restored = UserPreferences::from_stored(stored, &default).preferences;
+        assert_eq!(restored.browser_view_mode, view_mode);
+    }
 }
 
 #[test]

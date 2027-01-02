@@ -42,7 +42,7 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         preview_window: PreviewWindowShell::default(),
         articles: Vec::new(),
         screen: None,
-        last_error: RefCell::default(),
+        last_notice: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
         paste_reply: None,

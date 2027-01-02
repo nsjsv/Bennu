@@ -18,7 +18,7 @@ use tondo_ui::{
 
 use super::MainShell;
 use crate::app::SuperBoxMessage;
-use crate::formatting::format_system_time;
+use crate::formatting::short_time;
 use crate::model::Message;
 use crate::search_result_text::home_relative_text;
 use crate::super_box::{
@@ -103,7 +103,7 @@ fn panel<'a>(shell: &'a MainShell, super_box: &'a SuperBox) -> Element<MainShell
     {
         if let Some(past) = browser.super_box_commands.past(command) {
             let at = UNIX_EPOCH + Duration::from_millis(past.at_ms.max(0) as u64);
-            let when = tr!("Last run %1", format_system_time(at));
+            let when = tr!("Last run %1", short_time(at));
             parts.push(ended(Some(when), &past.end).key("上次"));
         }
     }

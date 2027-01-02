@@ -1,5 +1,4 @@
 use super::*;
-use crate::model::BrowserPaneId;
 
 #[test]
 fn view_density_wheel_direction_prefers_y_and_maps_to_step() {
@@ -25,8 +24,8 @@ fn view_density_wheel_direction_prefers_y_and_maps_to_step() {
 #[test]
 fn ctrl_wheel_on_icon_grid_changes_level() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    let region = ScrollbarRegion::PaneIcons(BrowserPaneId::PRIMARY);
-    drop(browser.handle_view_density_wheel(region, mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }));
+    let icons = BrowserViewMode::Icons;
+    drop(browser.handle_view_density_wheel(icons, mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }));
 
     assert_eq!(browser.user_config.icons_view_density.index(), 3);
     assert_eq!(browser.user_config.icons_icon_edge(), 112);
@@ -37,19 +36,19 @@ fn ctrl_wheel_adjusts_list_and_columns_levels_independently() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
 
     drop(browser.handle_view_density_wheel(
-        ScrollbarRegion::PaneList(BrowserPaneId::PRIMARY),
+        BrowserViewMode::List,
         mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
     ));
     drop(browser.handle_view_density_wheel(
-        ScrollbarRegion::PaneList(BrowserPaneId::PRIMARY),
+        BrowserViewMode::List,
         mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
     ));
     drop(browser.handle_view_density_wheel(
-        ScrollbarRegion::ColumnBrowser(BrowserPaneId::PRIMARY),
+        BrowserViewMode::Columns,
         mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
     ));
     drop(browser.handle_view_density_wheel(
-        ScrollbarRegion::ColumnBrowser(BrowserPaneId::PRIMARY),
+        BrowserViewMode::Columns,
         mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
     ));
 
@@ -63,17 +62,30 @@ fn ctrl_wheel_stops_silently_at_density_boundaries() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.user_config.list_view_density = crate::config::ViewDensityLevel::from_index(8);
 
-    let list_region = ScrollbarRegion::PaneList(BrowserPaneId::PRIMARY);
-    drop(browser.handle_view_density_wheel(
-        list_region.clone(),
-        mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
-    ));
+    let list = BrowserViewMode::List;
+    drop(browser.handle_view_density_wheel(list, mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 }));
     assert_eq!(browser.user_config.list_view_density.index(), 8);
 
     browser.user_config.list_view_density = crate::config::ViewDensityLevel::from_index(0);
-    drop(
-        browser
-            .handle_view_density_wheel(list_region, mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 }),
-    );
+    drop(browser.handle_view_density_wheel(list, mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 }));
     assert_eq!(browser.user_config.list_view_density.index(), 0);
+}
+
+#[test]
+fn every_view_keeps_a_size_of_its_own() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    let up = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
+    drop(browser.handle_view_density_wheel(BrowserViewMode::Tiles, up));
+    drop(browser.handle_view_density_wheel(BrowserViewMode::Gallery, up));
+
+    let config = &browser.user_config;
+    assert_eq!(config.tiles_view_density.index(), 3);
+    let others = [
+        config.columns_view_density,
+        config.list_view_density,
+        config.icons_view_density,
+        config.compact_view_density,
+        config.content_view_density,
+    ];
+    assert!(others.iter().all(|level| level.index() == 2));
 }

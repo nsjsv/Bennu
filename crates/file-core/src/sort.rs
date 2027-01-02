@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
+use std::path::Path;
 use std::time::SystemTime;
 
 use crate::entry_record::EntryRecord;
@@ -107,7 +108,7 @@ enum Readiness {
 enum SortValue {
     /// 只按名字排，或者不知道。
     NameOnly,
-    Kind(u8),
+    Type(TypeStanding),
     Size(u64),
     Time(Option<SystemTime>),
 }
@@ -148,7 +149,10 @@ impl SortStanding {
         };
         let (readiness, value) = match options.sort_field {
             SortField::Name => (Readiness::Known, SortValue::NameOnly),
-            SortField::Kind => (Readiness::Known, SortValue::Kind(kind_rank(record.kind))),
+            SortField::Kind => (
+                Readiness::Known,
+                SortValue::Type(TypeStanding::of(record.kind, record.name())),
+            ),
             SortField::Size => from_metadata(|metadata| SortValue::Size(metadata.len)),
             SortField::Modified => from_metadata(|metadata| SortValue::Time(metadata.modified)),
             SortField::Changed => from_metadata(|metadata| SortValue::Time(metadata.changed)),
@@ -192,12 +196,30 @@ pub fn compare_entries(
     )
 }
 
-fn kind_rank(kind: FileKind) -> u8 {
-    match kind {
-        FileKind::Directory => 0,
-        FileKind::File => 1,
-        FileKind::Symlink => 2,
-        FileKind::Other => 3,
+/// 按类型排时排在哪：文件夹、文件、链接、别的，文件再按后缀（小写，只看前 8 个字节）：同一种的挨在一起，没有后缀的在前。
+/// 列表、正在传进来的占位、搜索结果都走这一个。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TypeStanding {
+    rank: u8,
+    suffix: [u8; 8],
+}
+
+impl TypeStanding {
+    pub fn of(kind: FileKind, name: &OsStr) -> Self {
+        let mut suffix = [0; 8];
+        let rank = match kind {
+            FileKind::Directory => 0,
+            FileKind::File => {
+                let bytes = Path::new(name).extension().unwrap_or_default();
+                for (place, byte) in suffix.iter_mut().zip(bytes.as_encoded_bytes()) {
+                    *place = byte.to_ascii_lowercase();
+                }
+                1
+            }
+            FileKind::Symlink => 2,
+            FileKind::Other => 3,
+        };
+        Self { rank, suffix }
     }
 }
 
@@ -401,6 +423,43 @@ mod tests {
                 "第2集",
                 "第10集",
             ]
+        );
+    }
+
+    /// 「类型」那一栏写的是「PNG 图片」「PDF 文档」：照它排，同一种的要挨在一起，不能只分文件夹、文件。
+    #[test]
+    fn sorting_by_type_keeps_files_of_one_suffix_together() {
+        let entry = |name: &str, kind| {
+            DirectoryEntry::new(
+                PathBuf::from("/folder").join(name),
+                kind,
+                EntryMetadata::default(),
+                false,
+            )
+        };
+        let mut entries = vec![
+            entry("a.png", FileKind::File),
+            entry("b.pdf", FileKind::File),
+            entry("c.PNG", FileKind::File),
+            entry("readme", FileKind::File),
+            entry("d.pdf", FileKind::File),
+            entry("z.app", FileKind::Directory),
+            entry("l.pdf", FileKind::Symlink),
+        ];
+        let options = ScanOptions {
+            sort_field: SortField::Kind,
+            ..ScanOptions::default()
+        };
+
+        sort_entries(&mut entries, &options);
+
+        let names: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.name().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["z.app", "readme", "b.pdf", "d.pdf", "a.png", "c.PNG", "l.pdf"]
         );
     }
 

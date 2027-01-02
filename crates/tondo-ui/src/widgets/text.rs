@@ -6,9 +6,12 @@ use std::ops::Range;
 use tondo::accesskit::{Node, Role};
 use tondo::{Color, FontStyle, FontWeight, Level, Painter, Rect, TextLine};
 
+use super::tooltip::Rested;
 use crate::theme::{Corner, TextSize, Tone};
 use crate::units::{Align, Constraints, Extent, Frame, Length};
-use crate::widget::{newer, AccessCx, Change, LayoutCx, PaintCx, Widget};
+use crate::widget::{
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 struct TextProps {
@@ -24,9 +27,32 @@ struct TextProps {
     /// 在颜色角色上再乘的不透明度（选中行里淡一点的说明字）。
     opacity: f32,
     align: Align,
+    whole: Whole,
     /// 放不下时省略中间（文件名：开头和扩展名都看得到），不是末尾。只对整行一样的字。
     elide_middle: bool,
     frame: Frame,
+}
+
+/// 指针停一会儿，旁边浮出来的全文。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Whole {
+    /// 不说。
+    Unsaid,
+    /// 放不下、省略了才说，说的是原来的字。
+    WhenCut,
+    /// 写的是短的（「昨天 21:00」），全的另给。
+    Given(String),
+}
+
+impl Whole {
+    /// 写着 `content` 的字要说什么；`cut` 是放不下、省略了。
+    pub(super) fn said<'a>(&'a self, content: &'a str, cut: bool) -> Option<&'a str> {
+        match self {
+            Self::Given(whole) => Some(whole),
+            Self::WhenCut if cut => Some(content),
+            Self::WhenCut | Self::Unsaid => None,
+        }
+    }
 }
 
 /// 一段的样子，没设的用整行（整段）的。
@@ -203,6 +229,10 @@ pub struct Text {
     shaped: Option<(f32, TextLine)>,
     /// 字画到自己范围外面多远（逻辑像素）。
     overhang: f32,
+    /// 放不下，省略了一截。
+    cut: bool,
+    /// 有人停过、全文还没收好时才有：绝大多数字从来没人停。
+    rested: Option<Box<Rested>>,
 }
 
 pub fn text(content: impl Into<String>) -> Text {
@@ -216,11 +246,14 @@ pub fn text(content: impl Into<String>) -> Text {
             color: None,
             opacity: 1.0,
             align: Align::Start,
+            whole: Whole::Unsaid,
             elide_middle: false,
             frame: Frame::default(),
         },
         shaped: None,
         overhang: 0.0,
+        cut: false,
+        rested: None,
     }
 }
 
@@ -289,6 +322,26 @@ impl Text {
         self.props.elide_middle = true;
         self
     }
+
+    /// 放不下、省略了的，指针停一会儿浮出全文。
+    pub fn whole_when_cut(mut self) -> Self {
+        self.props.whole = Whole::WhenCut;
+        self
+    }
+
+    /// 写的是短的（「昨天 21:00」），指针停一会儿浮出全的 `whole`。
+    pub fn whole(mut self, whole: impl Into<String>) -> Self {
+        self.props.whole = Whole::Given(whole.into());
+        self
+    }
+
+    fn said(&self) -> Option<&str> {
+        self.props.whole.said(&self.props.content, self.cut)
+    }
+
+    fn bubble<S: 'static>(&self) -> Option<crate::element::Element<S>> {
+        self.rested.as_ref()?.bubble(self.said()?, "")
+    }
 }
 
 impl<S: 'static> Widget<S> for Text {
@@ -324,6 +377,30 @@ impl<S: 'static> Widget<S> for Text {
         change
     }
 
+    fn children(&mut self, _app: &S) -> Children<S> {
+        match self.bubble() {
+            Some(bubble) => Children::New(vec![bubble]),
+            None => Children::Given,
+        }
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if matches!(event, Event::Hovered(true)) && self.said().is_some() {
+            self.rested.get_or_insert_with(|| Box::new(Rested::new()));
+        }
+        if let Some(rested) = &mut self.rested {
+            rested.event(event, cx);
+        }
+        Status::Ignored
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        match &mut self.rested {
+            Some(rested) => rested.animate(seconds),
+            None => Animation::IDLE,
+        }
+    }
+
     fn frame(&self) -> Frame {
         self.props.frame
     }
@@ -349,7 +426,13 @@ impl<S: 'static> Widget<S> for Text {
         let (_, line) = self.shaped.as_ref().expect("刚排好");
         self.overhang = line.overhang() / cx.scale();
         let content = Extent::new(line.width().ceil(), line.height().ceil());
-        constraints.fit(self.props.frame, content, cx.scale())
+        let size = constraints.fit(self.props.frame, content, cx.scale());
+        self.cut = size.width.round() < content.width;
+        if self.rested.is_some() {
+            cx.set_float(self.bubble());
+            self.rested.take_if(|rested| rested.is_gone());
+        }
+        size
     }
 
     fn reach(&self) -> f32 {

@@ -10,13 +10,10 @@ use crate::root_groups::{RootGroupKeys, RootGroupsRequest};
 use crate::transfer_placeholder_view::root_grouping::RootGrouping;
 
 impl FileBrowser {
-    /// 窗格根层此刻要不要分组、按什么分。分组只在列表、图标视图的根层（不在搜索结果里）。
+    /// 窗格根层此刻要不要分组、按什么分。分栏不分组，搜索结果里也不分。
     pub(super) fn root_groups_request(&self, pane_id: BrowserPaneId) -> Option<RootGroupsRequest> {
         let tab = self.pane_by_id(pane_id)?.tab();
-        if !matches!(
-            tab.view_mode(),
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery
-        ) {
+        if tab.view_mode() == BrowserViewMode::Columns {
             return None;
         }
         let grouping = RootGrouping::for_pane_root(self, &tab.location)?;

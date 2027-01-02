@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use bennu_preview::entry_icons::named_entry_icon;
 use bennu_theme::icons::IconSymbol;
-use bennu_tondo::entry_looks::MARK_GAP;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
+use bennu_tondo::typed_letters::with_typed_letters;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use file_operations::IncomingMember;
 use tondo::{DragOrigin, Image, KeyInput, TransferKinds};
@@ -19,7 +19,8 @@ use tondo_ui::{
     TextSize, Tone,
 };
 
-use super::entry_items::{of_entries, pane_shown, unfolding_in_groups};
+use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
+use super::entry_line::{column_value, marked_icon, name_with_marks, placeholder_line, NAME_GAP};
 use super::menu::with_file_menu;
 use super::search_rows;
 use super::view::room_under_rail;
@@ -29,7 +30,6 @@ use crate::app::asks::read_failure_lines;
 use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
 use crate::formatting::{empty_location, EmptyLocation};
-use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab,
@@ -40,12 +40,12 @@ use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 use crate::tondo_theme::tag_dot;
 use crate::transfer_placeholder_view::{ListRowLayout, ListTransferRow};
+use crate::view::typed_over_files;
 use crate::visible_entries::VisibleEntryStatusRow;
 
 /// 行高、图标边长在默认密度下多大（逻辑像素），别的密度按比例。
 const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
-const NAME_GAP: f32 = 10.0;
 /// 文件夹里的东西、搜索的第一批结果多久没到才说在读、在搜：比这快的从原来看着的直接换过去。
 pub(super) const WAITING_HINT_DELAY: Duration = Duration::from_millis(500);
 /// 改名框最宽多宽，再长就折行：最长的文件名（255 字节）也只折七行上下。
@@ -57,12 +57,9 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     let tab = shell.browser.pane_tab(pane);
     let failed = tab.read_failure.is_some();
     // 每个位置一份：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。分栏里换文件夹是各栏自己换。
-    let place = match tab.view_mode() {
-        BrowserViewMode::Columns if !failed => None,
-        BrowserViewMode::Columns
-        | BrowserViewMode::List
-        | BrowserViewMode::Icons
-        | BrowserViewMode::Gallery => Some(tab.location.key()),
+    let place = match tab.view_mode() == BrowserViewMode::Columns {
+        true if !failed => None,
+        true | false => Some(tab.location.key()),
     };
     let waiting = matches!(
         emptiness(&shell.browser, tab),
@@ -82,6 +79,8 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         Some(_) => shown.fading_in(),
         None => shown,
     };
+    let typed = (pane == shell.browser.active_pane_id()).then(|| typed_over_files(&shell.browser));
+    let shown = with_typed_letters(shown.into(), typed.flatten());
     let notice = tab.location.administrator_directory();
     let notice = notice.map(|directory| administrator_notice(shell, directory));
     column![unfold(notice), shown]
@@ -114,15 +113,19 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         let why = notice(read_failure_lines(&failure.reason));
         return noted(nothing.into(), see_through(why));
     }
+    let place = tab.seen_places.list(&tab.location);
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
-        BrowserViewMode::Icons => {
-            super::icon_grid::icon_grid(browser, pane).place(&tab.seen_places.list(&tab.location))
-        }
+        BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane).place(&place),
+        BrowserViewMode::Tiles => super::captioned::tile_grid(browser, pane).place(&place),
+        BrowserViewMode::Content => super::captioned::content_rows(browser, pane).place(&place),
         BrowserViewMode::List => detail_list(browser, pane)
             .slides_under(room_under_rail(shell, pane))
-            .place(&tab.seen_places.list(&tab.location)),
+            .place(&place),
+        BrowserViewMode::Compact => super::compact::compact_columns(browser, pane)
+            .slides_under(room_under_rail(shell, pane))
+            .place(&place),
         BrowserViewMode::Gallery => {
             super::gallery::film(browser, pane).slides_under(room_under_rail(shell, pane))
         }
@@ -156,9 +159,9 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         Some(EmptyLocation::Message(message)) => empty_note(message, searching),
         None => space(0, 0).into(),
     };
-    let shown = match tab.view_mode() {
-        BrowserViewMode::Gallery => super::gallery::gallery(shell, pane, list.into()),
-        BrowserViewMode::Columns | BrowserViewMode::List | BrowserViewMode::Icons => list.into(),
+    let shown = match tab.view_mode() == BrowserViewMode::Gallery {
+        true => super::gallery::gallery(shell, pane, list.into()),
+        false => list.into(),
     };
     let area = with_file_menu(noted(shown, swap(note).fading_in().into()), folder);
     match target {
@@ -476,9 +479,10 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
                     ListColumnKind::Name => status_line(status),
                     _ => space(0, 0).into(),
                 },
-                ListTransferRow::Placeholder { placeholder, .. } => {
-                    placeholder_cell(shell, pane, placeholder, kind, icon_side)
-                }
+                ListTransferRow::Placeholder { placeholder, .. } => match kind {
+                    ListColumnKind::Name => placeholder_line(shell, pane, placeholder, icon_side),
+                    _ => space(0, 0).into(),
+                },
                 ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
             }
         }
@@ -509,7 +513,8 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .on_shown(items_shown(Rc::clone(&items), pane))
     .header_menu(move |shell: &MainShell| column_menu(shell, pane));
     let list = of_entries(list, browser, pane, &items);
-    let list = unfolding_in_groups(list, browser, pane, &items).striped();
+    let list = unfolding(list, browser, pane, &items);
+    let list = grouped_with_rail(list, &items).striped();
     // 搜索里是这次搜索的顺序，按相关度排时哪一列都没有。
     let direction = |kind: ListColumnKind| match location.search() {
         Some(search) => search.column_sort_direction(kind),
@@ -577,9 +582,7 @@ fn entry_cell(
     match kind {
         ListColumnKind::Name => {
             let thumbnail = shell.entry_thumbnail(entry, LIST_THUMBNAIL_EDGE);
-            let icon = entry_icon(shell, entry, thumbnail, icon_side);
-            let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
-            let icon = with_transfer(icon, browser.transfer_ring(entry.path()), icon_side);
+            let icon = marked_icon(shell, pane, entry, thumbnail, icon_side);
             let tone = match selected {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
@@ -589,19 +592,9 @@ fn entry_cell(
                 .and_then(|view| view.location.search());
             let detail = search.and_then(|search| search.detail(entry.path()));
             let name = search_rows::name_lines(shell, detail, entry, tone, selected);
-            let part = |part, content| entry_part(pane, entry.path(), part, content);
-            let mut parts = vec![
-                part(EntryPart::Icon, icon),
-                space(NAME_GAP, 0).into(),
-                part(EntryPart::Name, name),
-            ];
-            if let Some(mark) = entry_marks::git_mark(shell, entry, TextSize::Body) {
-                parts.extend([space(MARK_GAP, 0).into(), part(EntryPart::GitMark, mark)]);
-            }
-            if let Some(dots) = tag_dots(shell, entry) {
-                parts.extend([space(NAME_GAP, 0).into(), part(EntryPart::TagDots, dots)]);
-            }
-            entry_marks::faded_entry(shell, entry, row(parts).align(Align::Center).into())
+            let name = name_with_marks(shell, pane, entry, name);
+            let line = row![icon, space(NAME_GAP, 0), name].align(Align::Center);
+            entry_marks::faded_entry(shell, entry, line.into())
         }
         ListColumnKind::Tags => {
             // 还没读到时先空着。
@@ -611,13 +604,11 @@ fn entry_cell(
             entry_part(pane, entry.path(), EntryPart::Column(kind as usize), strip)
         }
         kind => {
-            let value = text(column_text(browser, entry, &entry.metadata(), kind))
-                .size(TextSize::Caption)
-                .tone(match selected {
-                    true => Tone::OnAccentSoft,
-                    false => Tone::Muted,
-                });
-            entry_part(pane, entry.path(), EntryPart::Column(kind as usize), value)
+            let faint = match selected {
+                true => Tone::OnAccentSoft,
+                false => Tone::Muted,
+            };
+            column_value(browser, pane, entry, kind, faint)
         }
     }
 }
@@ -629,34 +620,6 @@ pub(super) fn status_line(status: VisibleEntryStatusRow) -> Element<MainShell> {
         VisibleEntryStatusRow::Empty => tr!("No items"),
     };
     text(line).size(TextSize::Caption).tone(Tone::Muted).into()
-}
-
-/// 正在传进来、还没落地的那一项：图标上一圈进度，名字是灰的，别的格空着。和 [`entry_cell`] 一样分块，落地后接着
-/// 是同一个图标、同一圈进度。
-fn placeholder_cell(
-    shell: &MainShell,
-    pane: BrowserPaneId,
-    placeholder: &IncomingMember,
-    kind: ListColumnKind,
-    icon_side: f32,
-) -> Element<MainShell> {
-    match kind {
-        ListColumnKind::Name => {
-            let name = text(placeholder.name().to_string_lossy()).tone(Tone::Muted);
-            let part = |part, content| entry_part(pane, &placeholder.target, part, content);
-            row(vec![
-                part(
-                    EntryPart::Icon,
-                    placeholder_icon(shell, placeholder, icon_side),
-                ),
-                space(NAME_GAP, 0).into(),
-                part(EntryPart::Name, name.into()),
-            ])
-            .align(Align::Center)
-            .into()
-        }
-        _ => space(0, 0).into(),
-    }
 }
 
 /// 正在传进来的那一项的图标，上面一圈进度。
@@ -730,7 +693,11 @@ pub(super) fn sized_name(
     tone: Tone,
     size: TextSize,
 ) -> Element<MainShell> {
-    let name = text(entry.name().to_string_lossy()).size(size).tone(tone);
+    let name = text(entry.name().to_string_lossy())
+        .size(size)
+        .tone(tone)
+        .elide_middle()
+        .whole_when_cut();
     renamable(shell, entry, Align::Start, name)
 }
 
@@ -796,3 +763,6 @@ pub(super) fn tag_dots(shell: &MainShell, entry: &DirectoryEntry) -> Option<Elem
 #[cfg(test)]
 #[path = "files_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "typed_letters_tests.rs"]
+mod typed_letters_tests;

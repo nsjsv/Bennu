@@ -104,8 +104,7 @@ impl<S: 'static> List<S> {
         let ((unit_x, unit_y), scale) = (self.glow_unit(), f64::from(self.scroller.scale()));
         let (beside, above) = self.glow_gap();
         let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
-        let across = self.table().map_or(0, |table| table.across.pixel_offset());
-        let left = -across as i32;
+        let left = self.start_beside() as i32;
         let top = self.pinned - self.scroller.pixel_offset() as i32;
         for item in self.menu_on.iter().filter(|item| self.items.contains(item)) {
             let (y, _, column) = self.lines.place(item);
@@ -342,11 +341,16 @@ impl<S: 'static> List<S> {
     /// 自动滚时排版还没跟上也对。
     pub(super) fn to_content(&self, cx: &EventCx<'_, S>, at: (f64, f64)) -> (f64, f64) {
         let (x, y) = self.in_list(cx.bounds(), at);
-        let across = self.table().map_or(0, |table| table.across.pixel_offset());
         (
-            x + across as f64,
+            x - self.start_beside() as f64,
             y - f64::from(self.pinned) + self.scroller.pixel_offset() as f64,
         )
+    }
+
+    /// 条目横着从哪儿起（物理像素，相对列表起点）：写组名的那一截后面，横着滚过去的往回退。
+    pub(super) fn start_beside(&self) -> i64 {
+        let across = self.table().map_or(0, |table| table.across.pixel_offset());
+        i64::from(self.head) - across
     }
 
     /// 窗口里的点相对列表起点在哪（物理像素），按排的方向算（[`super::course`]）。

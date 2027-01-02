@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use tondo::{Key, KeyInput, Rect};
 
-use super::super::scroller::GUTTER;
 use super::course::Course;
 use super::select::Settled;
 use super::{CursorDue, List};
@@ -196,8 +195,7 @@ impl<S: 'static> List<S> {
         let scale = f64::from(scale);
         let (top, _, column) = self.lines.place(cursor);
         let view = self.course.turn_rect(bounds);
-        let cell =
-            (f64::from(view.width) - f64::from(GUTTER) * scale) / self.lines.columns() as f64;
+        let (start, cell) = (self.start_beside() as f64, self.cell_pixels);
         let bottom = (top + f64::from(self.row_height)) * scale
             - self.scroller.pixel_offset() as f64
             + f64::from(self.pinned);
@@ -205,8 +203,12 @@ impl<S: 'static> List<S> {
         (bottom > f64::from(self.pinned) && bottom <= f64::from(view.height)).then(|| {
             // 左边、下沿，按窗口里的看。
             let row = f64::from(self.row_height) * scale;
-            let (left, _) = self.course.turn((column as f64 * cell, bottom - row));
-            let (_, bottom) = self.course.turn(((column + 1) as f64 * cell, bottom));
+            let (left, _) = self
+                .course
+                .turn((start + column as f64 * cell, bottom - row));
+            let (_, bottom) = self
+                .course
+                .turn((start + (column + 1) as f64 * cell, bottom));
             (
                 f64::from(bounds.x) + left + f64::from(MENU_INSET_X) * scale,
                 f64::from(bounds.y) + bottom,
@@ -231,7 +233,7 @@ impl<S: 'static> List<S> {
             let wanted = self.scroller.revealing(span.start, span.end);
             (wanted - self.scroller.heading()).abs() < 0.5
         };
-        self.course == Course::Across && span.is_some_and(centred)
+        self.course == Course::Film && span.is_some_and(centred)
     }
 
     /// 光标那一项该露出来又滚在外面就滚过去；`viewport` 是看得见的高度。返回是不是要滑过去。

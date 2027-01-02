@@ -280,27 +280,19 @@ impl FileBrowser {
         }
         // 刚出来的地方根本没列出来过（打的是文件、或者它已经没了）：没有栏可留，在上级里选中它。
         let was_shown = !tab.directory_collection_phase.is_discovering();
-        Some(match tab.view_mode() {
-            BrowserViewMode::Columns if was_shown && stays_in_columns => {
-                let folder = tab
-                    .deepest_open_column_directory
-                    .clone()
-                    .unwrap_or_else(|| current.to_path_buf());
-                CameOutOf::Columns {
-                    selection: tab.selected.clone().or_else(|| Some(folder.clone())),
-                    folder,
-                }
-            }
-            BrowserViewMode::Columns
-            | BrowserViewMode::List
-            | BrowserViewMode::Icons
-            | BrowserViewMode::Gallery => CameOutOf::Folder(
-                current
-                    .ancestors()
-                    .find(|ancestor| ancestor.parent() == Some(destination))?
-                    .to_path_buf(),
-            ),
-        })
+        if tab.view_mode() == BrowserViewMode::Columns && was_shown && stays_in_columns {
+            let folder = tab
+                .deepest_open_column_directory
+                .clone()
+                .unwrap_or_else(|| current.to_path_buf());
+            return Some(CameOutOf::Columns {
+                selection: tab.selected.clone().or_else(|| Some(folder.clone())),
+                folder,
+            });
+        }
+        let mut ancestors = current.ancestors();
+        let child = ancestors.find(|ancestor| ancestor.parent() == Some(destination))?;
+        Some(CameOutOf::Folder(child.to_path_buf()))
     }
 
     pub(super) fn open_trash_view(&mut self, mode: NavigationMode) -> Task<Message> {

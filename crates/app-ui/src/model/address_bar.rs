@@ -14,11 +14,9 @@ pub(crate) fn displayed_address_directory<'a>(
     view_mode: BrowserViewMode,
     deepest_open_column_directory: Option<&'a PathBuf>,
 ) -> &'a Path {
-    match view_mode {
-        BrowserViewMode::Columns => deepest_open_column_directory
-            .map(PathBuf::as_path)
-            .unwrap_or(current_dir),
-        BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => current_dir,
+    match deepest_open_column_directory {
+        Some(deepest) if view_mode == BrowserViewMode::Columns => deepest,
+        Some(_) | None => current_dir,
     }
 }
 

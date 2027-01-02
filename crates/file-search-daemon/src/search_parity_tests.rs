@@ -502,7 +502,17 @@ fn in_order(left: &SearchHit, right: &SearchHit, order: SearchOrder) -> Ordering
         SearchSortField::Name => by_name,
         SearchSortField::Location => folder(left).cmp(&folder(right)).then(by_name),
         SearchSortField::Size => left.size.cmp(&right.size).then(by_name),
-        SearchSortField::Kind => is_file(left).cmp(&is_file(right)).then(by_name),
+        SearchSortField::Kind => {
+            // 没有后缀的和以点结尾的一样算，长的只看前 8 个字节。
+            let suffix = |hit: &SearchHit| {
+                let suffix = hit.path.extension().filter(|_| is_file(hit));
+                let suffix = suffix.unwrap_or_default().as_bytes().iter().take(8);
+                suffix.map(u8::to_ascii_lowercase).collect::<Vec<_>>()
+            };
+            (is_file(left), suffix(left))
+                .cmp(&(is_file(right), suffix(right)))
+                .then(by_name)
+        }
         SearchSortField::Modified => left.modified_ms.cmp(&right.modified_ms).then(by_name),
     };
     let by_field = match direction {

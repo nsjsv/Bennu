@@ -27,7 +27,7 @@ use crate::formatting::format_middle_ellipsized_text;
 use crate::model::search::TagsView;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, Message,
-    ScrollbarRegion, SearchWorkspaceState, SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
+    SearchWorkspaceState, SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
 };
 
 /// 侧栏里的项离侧栏两边多远（逻辑像素）：选中那块不贴着边。
@@ -44,6 +44,8 @@ const ERROR_MAX_CHARS: usize = 240;
 /// 出错提示停多久，字越多停得越久：来得及读完。
 const ERROR_LINGER: Duration = Duration::from_secs(5);
 const ERROR_LINGER_PER_CHAR: Duration = Duration::from_millis(25);
+/// 「已移到回收站 · 撤销」停多久：看清了再把手挪过去点，要比一句话久一点。
+const UNDO_LINGER: Duration = Duration::from_secs(6);
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     // 停靠栏的视频铺满主窗口：只有视频，按预览窗口那套画（浮动条、四周黑、停住藏光标）。
@@ -51,7 +53,7 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
         return bennu_preview::tondo_panel::window_preview(shell);
     }
     // 对话框、出错的提示不占地方，盖在上面。
-    let window = column![dialogs::dialogs(shell), error_notice(shell), body(shell)];
+    let window = column![dialogs::dialogs(shell), notice_below(shell), body(shell)];
     // 拉着标签时，松手会分到的那一边：状态机按窗口里的位置算好。
     let landing = shell.browser.pulled_tab_landing();
     let landing = landing.map(|area| (area.x, area.y, area.width, area.height));
@@ -287,10 +289,14 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         })
         .width(fill())
         .height(fill());
-    // 分栏、画廊和列表、图标是三种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
+    // 分栏、画廊、紧凑各是一种控件，整块换；列表、图标、平铺、内容是同一个列表，由它自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
     let view_mode = tab.view_mode();
     let widget = match view_mode {
-        BrowserViewMode::List | BrowserViewMode::Icons => "list",
+        BrowserViewMode::List
+        | BrowserViewMode::Icons
+        | BrowserViewMode::Tiles
+        | BrowserViewMode::Content => "list",
+        BrowserViewMode::Compact => "compact",
         BrowserViewMode::Columns => "columns",
         BrowserViewMode::Gallery => "gallery",
     };
@@ -300,18 +306,8 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let files = swap(files).in_row(tab_index);
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
-    let region = match view_mode {
-        BrowserViewMode::List => Some(ScrollbarRegion::PaneList(pane)),
-        BrowserViewMode::Icons => Some(ScrollbarRegion::PaneIcons(pane)),
-        BrowserViewMode::Columns => Some(ScrollbarRegion::ColumnBrowser(pane)),
-        // 画廊没有疏密，大图上转是放大它。
-        BrowserViewMode::Gallery => None,
-    };
     let files = gestures(files)
         .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
-            let Some(region) = region.clone() else {
-                return;
-            };
             let delta = match wheel {
                 Wheel::Steps(steps) => {
                     bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: steps }
@@ -321,7 +317,7 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
                     y: distance,
                 },
             };
-            shell.dispatch(Message::ViewDensityWheel(region, delta));
+            shell.dispatch(Message::ViewDensityWheel(view_mode, delta));
         })
         .wheel_needs_ctrl();
     let tags_in_use = tab.location.search().filter(|search| {
@@ -368,22 +364,42 @@ pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
     }
 }
 
-/// 出错时窗口底下浮出来的一句：状态机定多久收起（指针停在上面不收），点「关闭」马上收。收起时还要往下落一会儿，
-/// 落的时候照样写着原来那句。
-fn error_notice(shell: &MainShell) -> Element<MainShell> {
-    let mut last = shell.last_error.borrow_mut();
-    let Some((error, generation)) = shell.browser.current_error_notification() else {
-        return toast(last.clone(), false).into();
-    };
-    *last = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
-    let linger = ERROR_LINGER + ERROR_LINGER_PER_CHAR * last.chars().count() as u32;
-    let dismiss = move |shell: &mut MainShell| {
-        shell.dispatch(Message::GlobalErrorNotificationDismissed(generation));
-    };
-    toast(last.clone(), true)
-        .occurrence(generation)
+/// 窗口底下浮出来的一句，同时只有一句：出错了说为什么，点「关闭」马上收；没出错，刚把东西挪到了看不见的地方就说去了哪，
+/// 点「撤销」拿回来。停够了自己收（指针停在上面不收）。收起时还要往下落一会儿，落的时候照样写着原来那句。
+fn notice_below(shell: &MainShell) -> Element<MainShell> {
+    let mut last = shell.last_notice.borrow_mut();
+    if let Some((error, generation)) = shell.browser.current_error_notification() {
+        let error = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
+        let linger = ERROR_LINGER + ERROR_LINGER_PER_CHAR * error.chars().count() as u32;
+        let dismiss = Message::GlobalErrorNotificationDismissed(generation);
+        *last = (error, tr!("Close"));
+        // 两种各数各的，错开不撞。
+        return risen(&last, 2 * generation, linger, dismiss.clone(), dismiss);
+    }
+    if let Some((sentence, revision)) = shell.browser.undo_offer() {
+        *last = (sentence.to_owned(), tr!("Undo"));
+        let passed = Message::UndoOfferPassed(revision);
+        let undo = Message::UndoFileOperations(1);
+        return risen(&last, 2 * revision + 1, UNDO_LINGER, undo, passed);
+    }
+    let (sentence, label) = last.clone();
+    toast(sentence, false).action(label, |_| {}).into()
+}
+
+/// 升起来的一句 `sentence`，旁边写着 `label`。
+fn risen(
+    (sentence, label): &(String, String),
+    occurrence: u64,
+    linger: Duration,
+    pressed: Message,
+    passed: Message,
+) -> Element<MainShell> {
+    toast(sentence.clone(), true)
+        .occurrence(occurrence)
         .linger(linger)
-        .action(tr!("Close"), dismiss)
-        .on_timeout(dismiss)
+        .action(label.clone(), move |shell: &mut MainShell| {
+            shell.dispatch(pressed.clone());
+        })
+        .on_timeout(move |shell: &mut MainShell| shell.dispatch(passed.clone()))
         .into()
 }

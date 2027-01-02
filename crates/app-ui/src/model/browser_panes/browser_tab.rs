@@ -154,11 +154,9 @@ impl BrowserTab {
     /// `directory` 那份列表跟着哪个位置的显示方式。分栏里每一栏是一个文件夹，各用自己的；列表、图标里
     /// 展开的子文件夹跟着根层：表头只有一个箭头，说的是整张列表。
     pub(crate) fn display_place(&self, directory: &Path) -> Option<RememberedPlace> {
-        match self.view_mode() {
-            BrowserViewMode::Columns => Some(RememberedPlace::Folder(directory.to_path_buf())),
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                RememberedPlace::of_location(&self.location)
-            }
+        match self.view_mode() == BrowserViewMode::Columns {
+            true => Some(RememberedPlace::Folder(directory.to_path_buf())),
+            false => RememberedPlace::of_location(&self.location),
         }
     }
 

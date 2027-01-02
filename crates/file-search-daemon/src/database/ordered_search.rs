@@ -2,9 +2,11 @@
 //! 取，与相关度共用定格。顺序规则与界面目录排序一致（见 `SearchOrder`）。
 
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use file_core::{FileKind, TypeStanding};
 use file_search::filter_semantics::ResolvedFilters;
 use rusqlite::Connection;
 
@@ -157,9 +159,15 @@ fn compare_candidates(
         SearchSortField::Name => by_name(),
         SearchSortField::Location => left.location().cmp(right.location()).then_with(by_name),
         SearchSortField::Size => left.size.cmp(&right.size).then_with(by_name),
-        SearchSortField::Kind => kind_rank(left.kind)
-            .cmp(&kind_rank(right.kind))
-            .then_with(by_name),
+        SearchSortField::Kind => {
+            let standing = |candidate: &OrderedCandidate| {
+                TypeStanding::of(
+                    file_kind(candidate.kind),
+                    OsStr::from_bytes(candidate.name()),
+                )
+            };
+            standing(left).cmp(&standing(right)).then_with(by_name)
+        }
         SearchSortField::Modified => left.modified_ms.cmp(&right.modified_ms).then_with(by_name),
     };
     match order.direction {
@@ -168,12 +176,12 @@ fn compare_candidates(
     }
 }
 
-fn kind_rank(kind: SearchFileKind) -> u8 {
+fn file_kind(kind: SearchFileKind) -> FileKind {
     match kind {
-        SearchFileKind::Directory => 0,
-        SearchFileKind::File => 1,
-        SearchFileKind::Symlink => 2,
-        SearchFileKind::Other => 3,
+        SearchFileKind::Directory => FileKind::Directory,
+        SearchFileKind::File => FileKind::File,
+        SearchFileKind::Symlink => FileKind::Symlink,
+        SearchFileKind::Other => FileKind::Other,
     }
 }
 

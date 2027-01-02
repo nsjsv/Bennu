@@ -199,17 +199,13 @@ impl FileBrowser {
             return OperationTargets::default();
         };
         let chosen = &self.tab().selected_paths;
-        match pane.view_mode {
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                let rows = self.list_items(pane.id);
-                rows.item_targets(pane, &rows.selected_items(pane, chosen))
-            }
-            BrowserViewMode::Columns => {
-                let mut targets = OperationTargets::default();
-                push_chosen_in_columns(pane, chosen, pane.entries, &mut targets);
-                targets
-            }
+        if pane.view_mode == BrowserViewMode::Columns {
+            let mut targets = OperationTargets::default();
+            push_chosen_in_columns(pane, chosen, pane.entries, &mut targets);
+            return targets;
         }
+        let rows = self.list_items(pane.id);
+        rows.item_targets(pane, &rows.selected_items(pane, chosen))
     }
 }
 

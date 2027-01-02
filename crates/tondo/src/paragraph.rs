@@ -48,6 +48,8 @@ pub struct Paragraph {
     /// 每一截站多高；都在基线上时空着。
     levels: Vec<Level>,
     size: f32,
+    /// 排不下、去掉了中间一截（[`TextSystem::clamped_paragraph`]）。
+    cut: bool,
 }
 
 /// 段落里几个字排好的样子（字形、在段落里的位置）另存的一份：段落换掉以后还能照原样画（删掉的字往下掉着淡出）。
@@ -188,6 +190,7 @@ impl TextSystem {
                 false => spans.iter().map(|(_, style)| style.level).collect(),
             },
             size,
+            cut: false,
         };
         paragraph.measure();
         paragraph
@@ -283,7 +286,7 @@ impl TextSystem {
             let last_row = laid.rows(laid.lines.len() - 1..laid.lines.len()).last();
             let last_row = last_row.map_or(0.0, |run| run.line_w);
             let Some(first) = tail.graphemes(true).next().filter(|_| last_row > width) else {
-                return laid;
+                return Paragraph { cut: true, ..laid };
             };
             tail = &tail[first.len()..];
             shown.truncate(before_tail);
@@ -474,6 +477,11 @@ impl Paragraph {
 
     pub fn line_height(&self) -> f32 {
         self.line_height
+    }
+
+    /// 排不下、省略了中间一截。
+    pub fn is_cut(&self) -> bool {
+        self.cut
     }
 
     pub fn text(&self) -> &str {

@@ -6,14 +6,16 @@ use std::ops::Range;
 
 use tondo::FontWeight;
 
-use super::cell::{cell, Entry, Fit, Mark};
+use super::cell::{cell, Entry, Mark};
 use super::columns::{branching, detail_row};
+use super::course::Course;
 use super::motion::{key_at, Seat};
 use super::weave::Weave;
-use super::{List, Rows};
+use super::{List, Rows, TITLE_BOTTOM, TITLE_HEIGHT, TITLE_INSET};
 use crate::element::{hash_key, Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
+use crate::units::Constraints;
 use crate::widget::{EventCx, LayoutCx, Slot};
 use crate::widgets::swap::swap;
 use crate::widgets::text::{rich_text, span};
@@ -52,18 +54,10 @@ impl<S: 'static> List<S> {
             selected: self.selection.contains(slot),
         };
         // 行换成格子：原来那一行里格子没有的（日期、大小）淡掉，不一下子没了。
-        let look = (self.cell_width.is_some(), self.table().is_some());
-        let content = swap(content.key(look)).into();
-        let mut element = cell(content, self.fit(), self.mark(slot), entry);
+        let content = swap(content.key(self.look_shown())).into();
+        let mut element = cell(content, self.fit, self.mark(slot), entry);
         element.key = Some(key_at(self.order.as_ref(), slot));
         element
-    }
-
-    fn fit(&self) -> Fit {
-        match self.cell_width {
-            Some(_) => Fit::Center,
-            None => Fit::Fill,
-        }
     }
 
     /// 第 `index` 格选中相关的样子：底色由 [`super::glow`] 的各块画，格子只画焦点的细边。
@@ -101,6 +95,36 @@ impl<S: 'static> List<S> {
         // 和条目的 key（下标或应用给的）、框的各条分开。
         element.key = Some(hash_key(&("group", group)));
         element
+    }
+
+    /// 摆组名：在它那一行里贴近下面的条目；一列列的在那一组头一列的顶上，不比一列宽。`width` 是条目横着占多宽（物理
+    /// 像素），`origin` 见 [`List::to_content`]。
+    pub(super) fn place_titles(
+        &self,
+        cx: &mut LayoutCx<'_, S>,
+        nodes: &[NodeId],
+        width: f32,
+        origin: (f64, f64),
+    ) {
+        let height = cx.px(TITLE_HEIGHT);
+        let (inset, below) = (cx.px(TITLE_INSET).round(), cx.px(TITLE_BOTTOM));
+        let room = match self.course {
+            Course::Down | Course::Film => width,
+            Course::Columns => cx.px(self.row_height),
+        };
+        for (group, node) in self.titles.clone().zip(nodes) {
+            let size = cx.measure(
+                *node,
+                Constraints::new((room - 2.0 * inset).max(0.0), height),
+            );
+            let start = self.lines.title_top(group) * f64::from(cx.scale()) + origin.1;
+            let raised = height - below - size.height;
+            let (x, y) = match self.course {
+                Course::Down | Course::Film => (origin.0, start + f64::from(raised)),
+                Course::Columns => (start, f64::from(raised)),
+            };
+            cx.place(*node, x as f32 + inset, y.round() as f32);
+        }
     }
 
     /// 往外走的条目和它们的节点（排在框的各条后面）。

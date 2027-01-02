@@ -4,11 +4,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::motion::key_at;
-use super::{CursorDue, List};
+use super::{CursorDue, List, Look};
 use crate::element::Key;
 use crate::widget::Change;
 
-/// 一份列表滚到了哪，光标那时在哪一项上。新的是在顶上。
+/// 一份列表滚到了哪，光标那时在哪一项上。新的是在顶上。换了一种看法，原来滚到的地方就不算数了。
 #[derive(Clone, Debug, Default)]
 pub struct ListPlace(Rc<Cell<Kept>>);
 
@@ -27,6 +27,7 @@ struct Kept {
     /// 逻辑像素。
     offset: f64,
     cursor: Option<Key>,
+    look: Option<Look>,
 }
 
 /// 照记着的停好了没有。
@@ -89,6 +90,9 @@ impl<S: 'static> List<S> {
             return self.settle_here();
         }
         let kept = place.get();
+        if kept.look.is_some_and(|look| look != self.look_shown()) {
+            return self.settle_here();
+        }
         self.scroller.hold(kept.offset);
         self.cursor_due = match self.cursor_key() {
             Some(cursor) if Some(cursor) == kept.cursor => CursorDue::Shown,
@@ -111,6 +115,7 @@ impl<S: 'static> List<S> {
         place.set(Kept {
             offset: self.scroller.offset(),
             cursor: self.cursor_key(),
+            look: Some(self.look_shown()),
         });
         self.place.returning = Return::Done;
     }

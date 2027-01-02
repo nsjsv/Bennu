@@ -10,8 +10,10 @@ mod archive_creation;
 mod article_window;
 mod batch_rename;
 mod bottom_bar;
+mod captioned;
 mod checksum;
 mod columns;
+mod compact;
 mod convert;
 mod convert_advanced;
 mod convert_presets;
@@ -25,6 +27,7 @@ mod dock_folders;
 mod dock_info;
 mod dock_tasks;
 mod entry_items;
+mod entry_line;
 mod entry_marks;
 #[cfg(test)]
 mod file_icon_style_tests;
@@ -152,7 +155,7 @@ pub(crate) fn run(
         preview_window: preview_window::PreviewWindowShell::default(),
         articles: Vec::new(),
         screen: None,
-        last_error: RefCell::default(),
+        last_notice: RefCell::default(),
         clipboard_writes: Vec::new(),
         clipboard_read: None,
         paste_reply: None,
@@ -205,8 +208,8 @@ pub(crate) struct MainShell {
     articles: Vec<article_window::Article>,
     /// 主窗口所在的屏幕（平台说过以后才有）：预览按它定窗口多大、原图解多大。
     screen: Option<tondo::Screen>,
-    /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
-    last_error: RefCell<String>,
+    /// 窗口底下最近浮出来的那一句和旁边的按钮：收起时往下落的那一会儿还写着它。
+    last_notice: RefCell<(String, String)>,
     /// 状态机要放进剪贴板的，框架下次来取。
     clipboard_writes: Vec<ClipboardWrite>,
     /// 要读剪贴板里的字（终端的粘贴）：框架下次来问时交出去，读到了交给 `paste_reply`。

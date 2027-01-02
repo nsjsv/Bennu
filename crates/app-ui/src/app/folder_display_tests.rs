@@ -400,15 +400,43 @@ fn only_views_that_group_offer_grouping() {
         let rows = browser.list_menu_rows(Some(Path::new("/work")));
         rows.iter().any(|row| row.label == tr!("Group By"))
     };
-    assert!(!offers_grouping(&browser));
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Gallery,
-    ] {
+    for view_mode in BrowserViewMode::ALL {
         turn_to(&mut browser, view_mode);
-        assert!(offers_grouping(&browser), "{view_mode:?}");
+        let groups = view_mode != BrowserViewMode::Columns;
+        assert_eq!(offers_grouping(&browser), groups, "{view_mode:?}");
     }
+}
+
+/// 空白处菜单的「视图」列着这里能用的几种，勾着正在用的；选一种就换过去。回收站没有分栏。
+#[test]
+fn the_menu_offers_every_view_usable_here_and_switches_to_it() {
+    let offered = |rows: Vec<MenuRow>| {
+        let view = rows.into_iter().find(|row| row.label == tr!("View"));
+        let MenuRowKind::Submenu { members, .. } = view.expect("有「视图」").kind else {
+            panic!("「视图」是子菜单");
+        };
+        members.into_iter().map(|row| match row.kind {
+            MenuRowKind::Toggle { checked, message } => (row.label, checked, message),
+            _ => panic!("每一项都能勾"),
+        })
+    };
+    let mut browser = browser_in(BrowserViewMode::Columns);
+    for (at, view_mode) in BrowserViewMode::ALL.into_iter().enumerate() {
+        let rows = browser.list_menu_rows(Some(Path::new("/work")));
+        let (_, _, chosen) = offered(rows).nth(at).expect("每种视图一项");
+        drop(browser.update(chosen));
+        assert_eq!(browser.tab().view_mode(), view_mode);
+        let rows = browser.list_menu_rows(Some(Path::new("/work")));
+        let checked: Vec<_> = offered(rows).map(|(_, checked, _)| checked).collect();
+        assert_eq!(checked.iter().filter(|checked| **checked).count(), 1);
+        assert!(checked[at], "{view_mode:?}");
+    }
+    drop(browser.open_trash_view(NavigationMode::RecordHistory));
+    let labels: Vec<_> = offered(browser.display_menu_rows(&RememberedPlace::Trash))
+        .map(|(label, _, _)| label)
+        .collect();
+    assert_eq!(labels.len(), BrowserViewMode::ALL.len() - 1);
+    assert!(!labels.contains(&BrowserViewMode::Columns.label()));
 }
 
 /// 搜索结果里换视图只管这一次：不改文件夹记着的，也不改默认。

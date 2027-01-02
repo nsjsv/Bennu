@@ -13,7 +13,7 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::{read_folder_displays_command, save_folder_displays_command};
-use crate::context_menu_rows::view_rows::{display_row, grouping_row, sort_row};
+use crate::context_menu_rows::view_rows::{display_row, grouping_row, sort_row, view_row};
 use crate::context_menu_rows::MenuRow;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode, DirectoryMetadataLoadContext,
@@ -111,17 +111,13 @@ impl FileBrowser {
         }
     }
 
-    /// 空白处菜单末尾，`place` 怎么看：排序、分组、显示方式。分栏不分组。
+    /// 空白处菜单末尾，`place` 怎么看：视图、排序、分组、显示方式。分栏不分组。
     pub(crate) fn display_menu_rows(&self, place: &RememberedPlace) -> Vec<MenuRow> {
         let default = self.default_display();
         let display = self.display_of(place);
         let follows_default_sort = !self.folder_displays.has_own_sort(place);
-        let grouping = match self.tab().view_mode() {
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                Some(grouping_row(place, display.grouping))
-            }
-            BrowserViewMode::Columns => None,
-        };
+        let grouping = (self.tab().view_mode() != BrowserViewMode::Columns)
+            .then(|| grouping_row(place, display.grouping));
         let shown = self.shown_display(place);
         let subfolders_too = place.folder().map(|folder| {
             let alike = self
@@ -131,7 +127,13 @@ impl FileBrowser {
         });
         let everywhere = shown == default;
         let follows_default = self.folder_displays.follows_default(place);
-        [sort_row(place, display.sort, follows_default_sort)]
+        let tab = self.tab();
+        // 这里看不了的（回收站里的分栏）不列。
+        let views = BrowserViewMode::ALL
+            .into_iter()
+            .filter(|view_mode| tab.view_mode_when_chosen(*view_mode) == *view_mode);
+        let view = view_row(views, tab.view_mode());
+        [view, sort_row(place, display.sort, follows_default_sort)]
             .into_iter()
             .chain(grouping)
             .chain([display_row(
@@ -145,6 +147,9 @@ impl FileBrowser {
 
     pub(super) fn update_folder_display(&mut self, message: FolderDisplayMessage) -> Task<Message> {
         match message {
+            FolderDisplayMessage::ViewChosen(view_mode) => {
+                self.select_browser_view_mode(self.active_pane_id(), view_mode)
+            }
             FolderDisplayMessage::SortChosen(place, choice) => {
                 self.choose_folder_sort(place, choice)
             }

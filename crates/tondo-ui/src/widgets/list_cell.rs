@@ -2,7 +2,7 @@
 //! 列表管，它们只管样子；选中、悬停的底色在 [`super::glow`]。
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::Painter;
+use tondo::{Painter, Rect};
 
 use super::course::Course;
 use crate::element::{Element, Key};
@@ -16,6 +16,8 @@ pub(crate) enum Fit {
     Fill,
     /// 按内容自己要的大小放在正中：网格里图标之间的缝是空白。
     Center,
+    /// 撑满，左右、上下各空出这么多（逻辑像素）：平铺的、一列列的。空出来的是空白，能从那里拉框；底色正好盖住能点的。
+    Spaced(f32, f32),
 }
 
 /// 一格选中相关的样子，由列表按选中算好给它。选中、悬停的底色是列表垫在底下的果冻块
@@ -122,6 +124,13 @@ impl<S: 'static> Widget<S> for Cell<S> {
         let room = match self.fit {
             Fit::Fill => constraints,
             Fit::Center => Constraints::new(constraints.max.width, constraints.max.height),
+            Fit::Spaced(beside, above) => {
+                let room = |whole: f32, gap: f32| (whole - 2.0 * cx.px(gap).round()).max(0.0);
+                Constraints::tight(
+                    room(constraints.max.width, beside),
+                    room(constraints.max.height, above),
+                )
+            }
         };
         let size = cx.measure(content, room);
         cx.place(
@@ -140,10 +149,18 @@ impl<S: 'static> Widget<S> for Cell<S> {
         if !self.mark.focus_ring {
             return;
         }
-        let inset = cx.px(1.0).round() as i32;
-        let mut rect = cx.bounds;
-        rect.y += inset;
-        rect.height -= 2 * inset;
+        let (beside, above) = match self.fit {
+            Fit::Fill | Fit::Center => (0.0, 1.0),
+            Fit::Spaced(beside, above) => (beside, above),
+        };
+        let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
+        let bounds = cx.bounds;
+        let rect = Rect::from_edges(
+            bounds.x + beside,
+            bounds.y + above,
+            bounds.right() - beside,
+            bounds.bottom() - above,
+        );
         painter.stroke_rounded_rect(
             rect,
             cx.px(cx.theme.radius.row),

@@ -8,7 +8,7 @@ use tondo::accesskit::{self, Live, Node, Role};
 use tondo::{FontWeight, Painter, Paragraph, PointerButton, PointerShape, Rect, Spring, TextLine};
 
 use super::jelly::BOUNCE;
-use super::press::{hand, quantize, GLIDE};
+use super::press::{hand, quantize, Pressable, GLIDE};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx,
@@ -27,6 +27,9 @@ const PADDING_VERTICAL: f32 = 12.5;
 const ACTION_GAP: f32 = 20.0;
 /// 从下面升上来多远。
 const RISE: f32 = 18.0;
+/// 指着操作时垫在底下的那一块：离四边多远，多亮。
+const ACTION_INSET: f32 = 6.0;
+const ACTION_LIT: f32 = 0.16;
 const SHADOW_SIGMA: f32 = 10.0;
 const SHADOW_OFFSET: f32 = 3.0;
 
@@ -49,6 +52,7 @@ pub struct Toast<S: 'static> {
     hovered: bool,
     /// 指针停在操作那几个字上。
     over_action: bool,
+    press: Pressable,
 }
 
 struct Shaped {
@@ -75,6 +79,7 @@ pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> 
         timed: false,
         hovered: false,
         over_action: false,
+        press: Pressable::new(),
     }
 }
 
@@ -124,6 +129,22 @@ impl<S: 'static> Toast<S> {
     fn on_action(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> bool {
         self.action_rect(cx.bounds(), cx.scale())
             .is_some_and(|rect| rect.contains(x, y))
+    }
+
+    fn point_at_action(&mut self, over: bool, cx: &mut EventCx<'_, S>) {
+        if self.over_action != over {
+            self.over_action = over;
+            self.press.hover(over);
+            cx.invalidate(Change::ANIMATE);
+        }
+    }
+
+    fn act(&mut self, cx: &mut EventCx<'_, S>) {
+        if let Some((_, action)) = self.action.clone() {
+            self.press.tap();
+            cx.invalidate(Change::ANIMATE);
+            cx.update(|app| action(app));
+        }
     }
 }
 
@@ -259,6 +280,12 @@ impl<S: 'static> Widget<S> for Toast<S> {
         let ink = palette.on_inverse.with_alpha(alpha);
         message.draw(painter, cx.text, (rect.x + padding, y), ink);
         if let Some(action) = action {
+            let lit = (self.press.hover_amount() + self.press.press_amount()) * ACTION_LIT * alpha;
+            if let Some(area) = self.action_rect(rect, cx.scale).filter(|_| lit > 0.0) {
+                let inset = cx.px(ACTION_INSET).round() as i32;
+                let light = palette.on_inverse.with_alpha(lit);
+                painter.fill_rounded_rect(area.inset(inset), cx.px(cx.theme.radius.control), light);
+            }
             // 「撤销」和正文同一个墨色，靠加粗、靠右认出来：界面不带颜色。
             let x = rect.right() - padding - action.width().ceil() as i32;
             let y = rect.y + ((rect.height as f32 - action.height()) / 2.0).round() as i32;
@@ -273,13 +300,14 @@ impl<S: 'static> Widget<S> for Toast<S> {
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match *event {
             Event::Activate(Pressed::Part(0)) => {
-                if let Some((_, action)) = self.action.clone() {
-                    cx.update(|app| action(app));
-                }
+                self.act(cx);
                 Status::Handled
             }
             Event::Hovered(hovered) => {
                 self.hovered = hovered;
+                if !hovered {
+                    self.point_at_action(false, cx);
+                }
                 if self.visible && self.timed && !hovered {
                     cx.wake_after(self.linger);
                 }
@@ -292,7 +320,7 @@ impl<S: 'static> Widget<S> for Toast<S> {
                 Status::Handled
             }
             Event::PointerMoved { x, y } => {
-                self.over_action = self.on_action(cx, x, y);
+                self.point_at_action(self.on_action(cx, x, y), cx);
                 Status::Ignored
             }
             Event::PointerPressed {
@@ -300,9 +328,8 @@ impl<S: 'static> Widget<S> for Toast<S> {
                 y,
                 button: PointerButton::Primary,
             } => {
-                let hit = self.on_action(cx, x, y);
-                if let (true, Some((_, action))) = (hit, self.action.clone()) {
-                    cx.update(|app| action(app));
+                if self.on_action(cx, x, y) {
+                    self.act(cx);
                 }
                 Status::Handled
             }
@@ -323,13 +350,15 @@ impl<S: 'static> Widget<S> for Toast<S> {
         if self.hidden() != was_hidden {
             change |= Change::LAYOUT;
         }
+        let pressed = self.press.animate(seconds);
+        change |= pressed.change;
         let settled = self.shown.is_settled();
         // 升稳了才开始计时：停留的时间从看得清那一刻算。
         let wake = (settled && self.visible && !self.timed).then_some(self.linger);
         self.timed |= wake.is_some();
         Animation {
             change,
-            running: !settled,
+            running: !settled || pressed.running,
             wake,
             ..Animation::IDLE
         }

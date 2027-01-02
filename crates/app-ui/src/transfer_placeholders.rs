@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use file_core::byte_progress::active_byte_fraction;
-use file_core::{compare_names, DirectoryEntry, FileKind, SortDirection, SortField};
+use file_core::{compare_names, DirectoryEntry, FileKind, SortDirection, SortField, TypeStanding};
 use file_operations::{
     FileOperationQueue, IncomingDirectory, IncomingMember, IncomingMembers, IncomingProgress,
     TransferEntrySnapshotState,
@@ -43,7 +43,7 @@ struct Standing<'a> {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum StandingValue {
     Name,
-    KindRank(u8),
+    Type(TypeStanding),
     Size(u64),
     Time(Option<SystemTime>),
 }
@@ -54,12 +54,9 @@ impl<'a> Standing<'a> {
             is_directory: entry.kind() == FileKind::Directory,
             value: match field {
                 SortField::Name => StandingValue::Name,
-                SortField::Kind => StandingValue::KindRank(match entry.kind() {
-                    FileKind::Directory => 0,
-                    FileKind::File => 1,
-                    FileKind::Symlink => 2,
-                    FileKind::Other => 3,
-                }),
+                SortField::Kind => {
+                    StandingValue::Type(TypeStanding::of(entry.kind(), entry.name()))
+                }
                 SortField::Size => StandingValue::Size(entry.size()),
                 SortField::Modified => StandingValue::Time(entry.modified()),
                 SortField::Changed => StandingValue::Time(entry.changed()),
@@ -74,7 +71,13 @@ impl<'a> Standing<'a> {
             is_directory: member.is_directory,
             value: match field {
                 SortField::Name => StandingValue::Name,
-                SortField::Kind => StandingValue::KindRank(u8::from(!member.is_directory)),
+                SortField::Kind => {
+                    let kind = match member.is_directory {
+                        true => FileKind::Directory,
+                        false => FileKind::File,
+                    };
+                    StandingValue::Type(TypeStanding::of(kind, member.name()))
+                }
                 SortField::Size => StandingValue::Size(member.total_bytes.unwrap_or(0)),
                 SortField::Modified | SortField::Changed => {
                     StandingValue::Time(Some(member.enqueued_at))

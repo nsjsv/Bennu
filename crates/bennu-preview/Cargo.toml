@@ -76,6 +76,7 @@ reqwest = { version = "0.12", default-features = false, features = ["stream", "r
 tracing.workspace = true
 
 [dev-dependencies]
+chrono-tz = "0.10.4"
 tondo-ui = { path = "../tondo-ui", features = ["test-support"] }
 # 仅测试用：捕获日志事件，断言清理失败被记录。
 tracing-subscriber.workspace = true

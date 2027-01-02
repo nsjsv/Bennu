@@ -88,6 +88,8 @@ pub(crate) enum SortChoice {
 /// 菜单里、设置里改的，和存取的回话。
 #[derive(Debug, Clone)]
 pub(crate) enum FolderDisplayMessage {
+    /// 正用着的标签换一种视图，这个文件夹以后也用它。
+    ViewChosen(BrowserViewMode),
     SortChosen(RememberedPlace, SortChoice),
     GroupingChosen(RememberedPlace, FileGroupingMode),
     /// 这个文件夹下面的子文件夹也像现在看到的这样。

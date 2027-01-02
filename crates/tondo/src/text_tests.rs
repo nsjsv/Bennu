@@ -229,52 +229,60 @@ fn without_the_interface_font_the_first_installed_face_is_used() {
     assert_eq!(glyphs, 3);
 }
 
-/// 放不下的一行从中间省略：开头照原样，结尾照原样靠右放，中间是省略号，不画出给的宽度。
+/// 放不下的一行从中间省略：开头、结尾照原样，结尾紧跟着省略号（字宽的时候中间不空出一截），不画出给的宽度。
 #[test]
 fn a_line_too_long_keeps_both_ends_and_drops_the_middle() {
     let mut text = TextSystem::new();
-    let line = text.line(
-        "/home/me/projects/alpha/beta/gamma/final-folder",
-        20.0,
-        FontWeight::Regular,
-    );
-    let max_width = 160;
-    assert!(line.width() > max_width as f32 * 1.5);
     let color = Color::hex(0x336699);
     let clip = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
-    let mut fitted = Canvas::new(WIDTH, HEIGHT);
-    line.draw_middle_fitted(&mut fitted.painter(clip), &mut text, 0, 0, max_width, color);
-    let mut whole = Canvas::new(WIDTH, HEIGHT);
-    line.draw_fitted(&mut whole.painter(clip), &mut text, 0, 0, i32::MAX, color);
-    let shift = (max_width as f32 - line.width()).floor() as i32;
-    let mut shifted = Canvas::new(WIDTH, HEIGHT);
-    line.draw_fitted(
-        &mut shifted.painter(clip),
-        &mut text,
-        shift,
-        0,
-        i32::MAX,
-        color,
-    );
-    let columns = |canvas: &Canvas, from: i32, to: i32| -> Vec<[u8; 4]> {
-        (from..to)
-            .flat_map(|x| (0..HEIGHT).map(move |y| (x, y)))
-            .map(|(x, y)| canvas.rgba_at(x as u32, y))
-            .collect()
-    };
-    assert!(
-        columns(&fitted, 0, 24) == columns(&whole, 0, 24),
-        "开头照原样"
-    );
-    assert!(
-        columns(&fitted, max_width - 24, max_width) == columns(&shifted, max_width - 24, max_width),
-        "结尾照原样靠右"
-    );
-    assert_eq!(
-        ink(&fitted, max_width, WIDTH as i32, 3),
-        0,
-        "不画出给的宽度"
-    );
+    let size = 20.0;
+    for content in [
+        "/home/me/projects/alpha/beta/gamma/final-folder",
+        "第四季度各地门店销售汇总最终版本第三稿.xlsx",
+    ] {
+        let line = text.line(content, size, FontWeight::Regular);
+        for max_width in 150..175 {
+            assert!(line.width() > max_width as f32 * 1.5);
+            let mut fitted = Canvas::new(WIDTH, HEIGHT);
+            line.draw_middle_fitted(&mut fitted.painter(clip), &mut text, 0, 0, max_width, color);
+            let mut uncut = |x: i32| {
+                let mut canvas = Canvas::new(WIDTH, HEIGHT);
+                line.draw_fitted(&mut canvas.painter(clip), &mut text, x, 0, i32::MAX, color);
+                canvas
+            };
+            let whole = uncut(0);
+            let shifted = uncut((max_width as f32 - line.width()).floor() as i32);
+            let column = |canvas: &Canvas, x: i32| -> Vec<[u8; 4]> {
+                (0..HEIGHT).map(|y| canvas.rgba_at(x as u32, y)).collect()
+            };
+            let columns = |canvas: &Canvas, from: i32, to: i32| -> Vec<Vec<[u8; 4]>> {
+                (from..to).map(|x| column(canvas, x)).collect()
+            };
+            let blank = column(&fitted, WIDTH as i32 - 1);
+            let drawn = |canvas: &Canvas| -> Vec<i32> {
+                let inked = |x: &i32| column(canvas, *x) != blank;
+                (0..WIDTH as i32).filter(inked).collect()
+            };
+            assert!(
+                columns(&fitted, 0, 24) == columns(&whole, 0, 24),
+                "开头照原样"
+            );
+            let (ours, theirs) = (drawn(&fitted), drawn(&shifted));
+            let (end, its_end) = (ours[ours.len() - 1] + 1, theirs[theirs.len() - 1] + 1);
+            let tail = columns(&fitted, end - 24, end);
+            assert!(
+                tail == columns(&shifted, its_end - 24, its_end),
+                "结尾照原样"
+            );
+            assert!(end <= max_width, "不画出给的宽度");
+            assert!(
+                end > max_width - size as i32 - 4,
+                "地方用足：{end} / {max_width}"
+            );
+            let widest = ours.windows(2).map(|pair| pair[1] - pair[0]).max();
+            assert!(widest < Some(size as i32 / 2), "中间不空着：{widest:?}");
+        }
+    }
 }
 
 /// 终端的一段字按格子画：格子比字宽、比字窄时，第 n 个字都画在第 n 格里，不跟着字宽越走越偏。

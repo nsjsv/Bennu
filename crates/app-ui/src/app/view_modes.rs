@@ -85,7 +85,12 @@ impl FileBrowser {
                 self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             ]),
             BrowserViewMode::Gallery => self.schedule_selected_directory_metadata(pane_id),
-            BrowserViewMode::Columns | BrowserViewMode::Icons => Task::none(),
+            // 平铺、内容要的大小和时间，等它们报了看得见哪几项再读。
+            BrowserViewMode::Columns
+            | BrowserViewMode::Icons
+            | BrowserViewMode::Compact
+            | BrowserViewMode::Tiles
+            | BrowserViewMode::Content => Task::none(),
         };
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
@@ -197,8 +202,12 @@ impl FileBrowser {
                         }
                     }
                 }
-                // 图标网格、画廊看得见哪几格由它们自己报，这里没有记着的位置。
-                BrowserViewMode::Icons | BrowserViewMode::Gallery => {}
+                // 别的看得见哪几项由它们自己报，这里没有记着的位置。
+                BrowserViewMode::Icons
+                | BrowserViewMode::Gallery
+                | BrowserViewMode::Compact
+                | BrowserViewMode::Tiles
+                | BrowserViewMode::Content => {}
             }
         }
 

@@ -148,6 +148,12 @@ pub(crate) struct StoredUserPreferences {
     pub list_view_density: Option<u8>,
     #[serde(default)]
     pub icons_view_density: Option<u8>,
+    #[serde(default)]
+    pub compact_view_density: Option<u8>,
+    #[serde(default)]
+    pub tiles_view_density: Option<u8>,
+    #[serde(default)]
+    pub content_view_density: Option<u8>,
     #[serde(default = "default_visible_column_count")]
     pub visible_column_count: u32,
     pub startup_location: String,
@@ -386,6 +392,9 @@ impl Default for StoredUserPreferences {
             columns_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
             list_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
             icons_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
+            compact_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
+            tiles_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
+            content_view_density: Some(DEFAULT_VIEW_DENSITY_INDEX),
             visible_column_count: default_visible_column_count(),
             startup_location: "home".to_owned(),
             startup_custom_directory: StoredPath::from_path(Path::new("")),

@@ -63,7 +63,7 @@ pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
     EmptyLocation::Message(message)
 }
 
-pub(crate) use bennu_preview::formatting::format_system_time;
+pub(crate) use bennu_preview::formatting::{format_system_time, short_time};
 
 /// 某个时刻在本机时区里是哪一天：按日期分组、过零点重分都按它。
 pub(crate) fn local_date(time: SystemTime) -> chrono::NaiveDate {

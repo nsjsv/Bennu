@@ -461,6 +461,10 @@ impl FileBrowser {
                 self.dismiss_global_error_notification(generation);
                 Task::none()
             }
+            Message::UndoOfferPassed(revision) => {
+                self.withdraw_undo_offer(revision);
+                Task::none()
+            }
             Message::DismissFloating => self.dismiss_floating(),
             Message::ArchiveCreation(message) => self.handle_archive_creation_message(message),
             Message::Convert(message) => self.handle_convert_message(message),
@@ -849,8 +853,8 @@ impl FileBrowser {
             }
             Message::FontSelected(role, family) => self.select_font(role, family),
             Message::TextSizeSelected(text_size) => self.select_text_size(text_size),
-            Message::ViewDensityWheel(region, delta) => {
-                self.handle_view_density_wheel(region, delta)
+            Message::ViewDensityWheel(view_mode, delta) => {
+                self.handle_view_density_wheel(view_mode, delta)
             }
             Message::ColumnScrolled(pane_id, directory, offset_y, height, motion) => {
                 self.note_scroll_motion(

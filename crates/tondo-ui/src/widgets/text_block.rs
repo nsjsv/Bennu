@@ -11,7 +11,11 @@ use tondo::{Color, FontStyle, Painter, Paragraph, PointerButton, PointerShape};
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::press::{Clicks, Stretch};
 use super::selection_edges::SelectionEdges;
-use super::text::{join_spans, paint_backgrounds, paint_strikes, span_ranges, Span, SpanStyle};
+use super::text::{
+    join_spans, paint_backgrounds, paint_strikes, span_ranges, Span, SpanStyle, Whole,
+};
+use super::tooltip::Rested;
+use crate::element::Element;
 use crate::theme::{TextSize, Tone};
 use crate::units::{fill, Align, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -47,6 +51,9 @@ pub struct TextBlock {
     painted: [i32; 2],
     /// 最多几行（[`Self::max_lines`]）。
     max_lines: Option<NonZeroUsize>,
+    whole: Whole,
+    /// 有人停过、全文还没收好时才有（[`Text`](super::text::Text) 也这样）。
+    rested: Option<Box<Rested>>,
     /// 能不能选：点了要做别的事的字（歌词点一句从那里放）不能选，按下、拖动、右键都交给外面。
     selectable: bool,
 }
@@ -76,6 +83,8 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         edges: SelectionEdges::default(),
         painted: [i32::MIN; 2],
         max_lines: None,
+        whole: Whole::Unsaid,
+        rested: None,
         selectable: true,
     }
 }
@@ -117,6 +126,25 @@ impl TextBlock {
     pub fn max_lines(mut self, lines: NonZeroUsize) -> Self {
         self.max_lines = Some(lines);
         self.selectable(false)
+    }
+
+    /// 排不下、省略了的（[`Self::max_lines`]），指针停一会儿浮出全文。
+    pub fn whole_when_cut(mut self) -> Self {
+        self.whole = Whole::WhenCut;
+        self
+    }
+
+    fn said(&self) -> Option<&str> {
+        let cut = matches!(&self.shaped, Some((_, _, paragraph)) if paragraph.is_cut());
+        self.whole.said(&self.content, cut)
+    }
+
+    /// 挂在外面的：右键菜单，或者停着引出来的全文。能选的字才有菜单，限了行数的才说全文，不会一起来。
+    fn float<S: 'static>(&self) -> Option<Element<S>> {
+        let menu = self
+            .menu
+            .panel(Editing::ReadOnly, self.selected().is_some());
+        menu.or_else(|| self.rested.as_ref()?.bubble(self.said()?, ""))
     }
 
     /// 不能选（默认能）：指针的事都交给外面那层，光标也不是 I 形。
@@ -207,6 +235,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         self.frame = incoming.frame;
         self.align = incoming.align;
         self.max_lines = incoming.max_lines;
+        self.whole = incoming.whole;
         if !incoming.selectable {
             self.selection = None;
             self.edges.aim(None, || 0.0);
@@ -216,10 +245,7 @@ impl<S: 'static> Widget<S> for TextBlock {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let menu = self
-            .menu
-            .panel(Editing::ReadOnly, self.selected().is_some());
-        Children::New(menu.into_iter().collect())
+        Children::New(self.float().into_iter().collect())
     }
 
     fn frame(&self) -> Frame {
@@ -286,10 +312,8 @@ impl<S: 'static> Widget<S> for TextBlock {
         };
         let height = paragraph.height().ceil();
         self.overhang = paragraph.overhang() / scale;
-        cx.set_float(
-            self.menu
-                .panel(Editing::ReadOnly, self.selected().is_some()),
-        );
+        cx.set_float(self.float());
+        self.rested.take_if(|rested| rested.is_gone());
         constraints.fit(self.frame, Extent::new(natural, height), scale)
     }
 
@@ -336,6 +360,12 @@ impl<S: 'static> Widget<S> for TextBlock {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         if !self.selectable {
+            if matches!(event, Event::Hovered(true)) && self.said().is_some() {
+                self.rested.get_or_insert_with(|| Box::new(Rested::new()));
+            }
+            if let Some(rested) = &mut self.rested {
+                rested.event(event, cx);
+            }
             return Status::Ignored;
         }
         if self.menu.open_on(event, cx) {
@@ -419,6 +449,9 @@ impl<S: 'static> Widget<S> for TextBlock {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
+        if let Some(rested) = &mut self.rested {
+            return rested.animate(seconds);
+        }
         let running = self.edges.step(seconds);
         let places = self.edges.places();
         let change = Change::paint_if(&self.painted, &places);

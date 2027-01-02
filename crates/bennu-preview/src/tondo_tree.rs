@@ -19,7 +19,7 @@ use crate::entry_icons::named_entry_icon;
 use crate::folder_preview::{
     FolderListing, FolderNode, FolderPreview, FolderPreviewMessage, FolderUsage,
 };
-use crate::formatting::{format_file_size, format_time_to_minute};
+use crate::formatting::{format_file_size, format_system_time, short_time};
 use crate::preview::{ArchiveSummary, PreviewSize, PreviewTreeEntry};
 use crate::preview_message::PreviewMessage;
 use crate::tondo_panel::PreviewHost;
@@ -39,8 +39,8 @@ struct Line {
     kind: FileKind,
     branch: Branch,
     size: String,
-    /// 面板不够宽时没有这一列。
-    modified: Option<String>,
+    /// 面板不够宽时没有这一列；里面空着的是不知道什么时候改的。
+    modified: Option<Option<SystemTime>>,
 }
 
 /// `window` 是预览窗口内容的大小。
@@ -54,10 +54,6 @@ fn fold_of(kind: FileKind, expanded: bool) -> Fold {
         (true, false) => Fold::Closed,
         (true, true) => Fold::Open,
     }
-}
-
-fn date_column(shown: bool, modified: Option<SystemTime>) -> Option<String> {
-    shown.then(|| modified.map(format_time_to_minute).unwrap_or_default())
 }
 
 /// 压缩包。
@@ -81,7 +77,7 @@ pub(crate) fn archive_tree<H: PreviewHost>(
                     fold: fold_of(entry.kind, entry.is_expanded),
                 },
                 size: entry.len.map(format_file_size).unwrap_or_default(),
-                modified: date_column(dates, entry.modified),
+                modified: dates.then_some(entry.modified),
             };
             (line, entry.id)
         })
@@ -136,7 +132,7 @@ fn folder_lines(nodes: &[FolderNode], depth: usize, dates: bool, lines: &mut Vec
                 fold: fold_of(node.kind, expanded),
             },
             size,
-            modified: date_column(dates, node.modified),
+            modified: dates.then_some(node.modified),
         };
         lines.push(FolderLine::Entry(line, node.path.clone()));
         let Some(state) = state.filter(|state| state.expanded) else {
@@ -278,24 +274,27 @@ fn line_row<H: PreviewHost>(host: &H, line: &Line) -> Element<H> {
         Fold::Open => icon.opened(),
         Fold::Closed | Fold::Leaf => icon,
     };
-    let detail = |words: &str, width: f32| -> Element<H> {
-        text(words.to_owned())
+    let detail = |words: String, width: f32| {
+        text(words)
             .size(TextSize::Caption)
             .tone(Tone::Muted)
             .align(Align::End)
             .width(width)
-            .into()
     };
     let mut cells: Vec<Element<H>> = vec![
         host.entry_icon(icon, ICON),
         space(GAP, 0.0).into(),
-        container(text(line.name.clone()).elide_middle())
+        container(text(line.name.clone()).elide_middle().whole_when_cut())
             .width(fill())
             .into(),
-        detail(&line.size, SIZE_WIDTH),
+        detail(line.size.clone(), SIZE_WIDTH).into(),
     ];
-    if let Some(modified) = &line.modified {
-        cells.push(detail(modified, DATE_WIDTH));
+    if let Some(modified) = line.modified {
+        let date = match modified {
+            Some(time) => detail(short_time(time), DATE_WIDTH).whole(format_system_time(time)),
+            None => detail(String::new(), DATE_WIDTH),
+        };
+        cells.push(date.into());
     }
     row(cells).align(Align::Center).width(fill()).into()
 }

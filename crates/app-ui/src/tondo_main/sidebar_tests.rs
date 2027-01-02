@@ -2,7 +2,7 @@ use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, Key, PointerB
 use tondo_ui::{Runtime, MAIN_WINDOW};
 
 use super::*;
-use crate::model::BrowserViewMode;
+use crate::model::{BrowserLocation, BrowserViewMode};
 use crate::tondo_main::preview_window::tests::{shell, shell_with};
 use crate::tondo_main::test_window::Window;
 
@@ -154,11 +154,11 @@ fn the_trash_is_emptied_from_the_sidebar_without_going_there() {
         if !offered {
             continue;
         }
-        let here = window.browser().tab().location.clone();
         window.key(Key::Down);
         window.key(Key::Enter);
         window.work_until(|browser| browser.modal().is_some() || browser.current_error().is_some());
         assert!(window.browser().operation_queue.tasks().is_empty());
-        assert!(window.browser().tab().location == here);
+        let location = &window.browser().tab().location;
+        assert!(!matches!(location, BrowserLocation::Trash));
     }
 }

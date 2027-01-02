@@ -163,19 +163,14 @@ async fn resting_on_a_folder_goes_in_and_columns_open_it_beside() {
         drive(&mut browser, rested).await;
 
         let tab = browser.tab();
-        match mode {
-            crate::model::BrowserViewMode::Columns => {
-                assert_eq!(tab.current_directory(), Some(root.as_path()));
-                assert_eq!(
-                    tab.deepest_open_column_directory.as_deref(),
-                    Some(inner.as_path())
-                );
-            }
-            crate::model::BrowserViewMode::List
-            | crate::model::BrowserViewMode::Icons
-            | crate::model::BrowserViewMode::Gallery => {
-                assert_eq!(tab.current_directory(), Some(inner.as_path()));
-            }
+        if mode == crate::model::BrowserViewMode::Columns {
+            assert_eq!(tab.current_directory(), Some(root.as_path()));
+            assert_eq!(
+                tab.deepest_open_column_directory.as_deref(),
+                Some(inner.as_path())
+            );
+        } else {
+            assert_eq!(tab.current_directory(), Some(inner.as_path()));
         }
     }
 }

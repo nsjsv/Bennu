@@ -3,7 +3,7 @@
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata};
 
 use crate::app::FileBrowser;
-use crate::formatting::format_system_time;
+use crate::formatting::{format_system_time, short_time};
 use crate::model::{FilePropertiesPermissions, ListColumnKind};
 use crate::search_result_text::location_text;
 
@@ -28,6 +28,25 @@ pub(crate) fn column_text(
         ListColumnKind::Changed => changed_text(metadata),
         ListColumnKind::Tags => tags_text(entry),
     }
+}
+
+/// 时间那几列写的是短的（「昨天 21:00」），停一会儿看到的是全的；别的列、没有时间的没有。
+pub(crate) fn whole_time(metadata: &EntryMetadata, kind: ListColumnKind) -> Option<String> {
+    let time = match kind {
+        ListColumnKind::Modified => metadata.modified,
+        ListColumnKind::Accessed => metadata.accessed,
+        ListColumnKind::Created => metadata.created,
+        ListColumnKind::Changed => metadata.changed,
+        ListColumnKind::Name
+        | ListColumnKind::Location
+        | ListColumnKind::Size
+        | ListColumnKind::Kind
+        | ListColumnKind::Owner
+        | ListColumnKind::Group
+        | ListColumnKind::Permissions
+        | ListColumnKind::Tags => None,
+    };
+    time.map(format_system_time)
 }
 
 /// 还没读到时先空着，读到了就有。
@@ -103,9 +122,7 @@ fn changed_text(metadata: &EntryMetadata) -> String {
 }
 
 fn timestamp_text(value: Option<std::time::SystemTime>) -> String {
-    value
-        .map(format_system_time)
-        .unwrap_or_else(|| "-".to_owned())
+    value.map(short_time).unwrap_or_else(|| "-".to_owned())
 }
 
 #[cfg(test)]

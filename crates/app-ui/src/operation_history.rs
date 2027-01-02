@@ -63,6 +63,8 @@ pub(crate) struct FileOperationHistory {
     replay: Option<ReplayStage>,
     /// 重放进行中又按的撤销 / 重做，前一条结束后按顺序开始。
     requested: VecDeque<HistoryDirection>,
+    /// 动过几次：记了一条、撤了、重做了都算。拿着旧的数就知道最上面那条已经不是当时的了。
+    revision: u64,
 }
 
 /// 正在重放的那条走到哪了。
@@ -82,29 +84,23 @@ impl FileOperationHistory {
         Self::default()
     }
 
-    /// 普通操作（不是重放）结束：做成的部分记成一条。做完的操作即使没有可撤销的东西，
+    /// 普通操作（不是重放）结束：做成的部分记成一条，返回记了没有。做完的操作即使没有可撤销的东西，
     /// 也让重做作废，因为文件已经变了；什么都没做成的停下不动历史。
-    pub(crate) fn record(&mut self, end: TaskEnd) {
-        match end {
-            TaskEnd::Completed(outcome) => {
-                push_entry(
-                    &mut self.undo_stack,
-                    FileOperationHistoryItem::from_outcome(outcome),
-                );
-                self.drop_redo();
-            }
-            TaskEnd::Failed {
-                partial: partial_outcome,
-                ..
-            }
-            | TaskEnd::Canceled(partial_outcome) => {
-                let items = FileOperationHistoryItem::from_outcome(partial_outcome);
-                if !items.is_empty() {
-                    push_entry(&mut self.undo_stack, items);
-                    self.drop_redo();
-                }
-            }
+    pub(crate) fn record(&mut self, end: TaskEnd) -> bool {
+        let completed = matches!(end, TaskEnd::Completed(_));
+        let items = FileOperationHistoryItem::from_outcome(end.outcome());
+        let recorded = !items.is_empty();
+        if completed || recorded {
+            push_entry(&mut self.undo_stack, items);
+            self.drop_redo();
         }
+        recorded
+    }
+
+    /// 下一次撤销要撤的那一条的各项，和现在是第几次动（`revision` 没变，最上面就还是它）。
+    pub(crate) fn latest(&self) -> (&[FileOperationHistoryItem], u64) {
+        let items = self.undo_stack.last().map_or(&[][..], |entry| &entry.items);
+        (items, self.revision)
     }
 
     /// 整支改标签的一次：设置里的名单已经换了，文件上改成了几个都算做过。
@@ -119,7 +115,9 @@ impl FileOperationHistory {
         self.drop_redo();
     }
 
+    /// 又做了一件新的：做过又撤掉的接不上了。
     fn drop_redo(&mut self) {
+        self.revision += 1;
         release_in_background(std::mem::take(&mut self.redo_stack));
     }
 
@@ -169,6 +167,7 @@ impl FileOperationHistory {
     /// Ctrl+Z / Ctrl+Shift+Z。有重放在跑时排队，等它结束再做。
     #[must_use]
     pub(crate) fn request(&mut self, direction: HistoryDirection) -> Option<ReplayWork> {
+        self.revision += 1;
         if self.replay.is_some() {
             self.requested.push_back(direction);
             return None;
@@ -194,6 +193,7 @@ impl FileOperationHistory {
         advance: ReplayAdvance,
         enqueue: &mut EnqueueOperation<'_>,
     ) -> Option<ReplayWork> {
+        self.revision += 1;
         match advance {
             ReplayAdvance::Next {
                 replayed,

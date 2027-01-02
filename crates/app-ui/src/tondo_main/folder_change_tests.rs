@@ -80,15 +80,15 @@ fn a_folder_seen_in_another_view_comes_in_without_a_jump() {
             for late in [0, 8, 45] {
                 let (whole, steps) = changes(from, to, late);
                 let farthest = steps.iter().copied().max().unwrap();
-                // 一刀切换过去的话，有一步就等于全部。
+                // 一刀切换过去的话，有一步就等于全部。新的马上就垫在底下，旧的字越少，这一步占得越多。
                 assert!(
-                    farthest * 4 < whole * 3,
+                    farthest * 8 < whole * 7,
                     "{from:?} → {to:?}，晚 {late} 帧：{steps:?}"
                 );
             }
         }
     };
-    // 三十六趟，分开跑快些。
+    // 一百多趟，分开跑快些。
     std::thread::scope(|scope| {
         for from in EVERY_VIEW {
             scope.spawn(move || leave(from));

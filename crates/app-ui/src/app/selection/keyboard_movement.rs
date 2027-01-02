@@ -79,14 +79,12 @@ impl FileBrowser {
         &mut self,
         find: impl for<'n> FnOnce(usize, &dyn Fn(usize) -> Cow<'n, str>, Option<usize>) -> Option<usize>,
     ) -> Task<Message> {
-        let source = match self.tab().view_mode() {
-            BrowserViewMode::Columns => self
+        let source = match self.tab().view_mode() == BrowserViewMode::Columns {
+            true => self
                 .keyboard_column_directory()
                 .and_then(|directory| self.directory_listing(&directory))
                 .map(RangeSource::Listing),
-            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                self.item_sequence().map(RangeSource::Sequence)
-            }
+            false => self.item_sequence().map(RangeSource::Sequence),
         };
         let target = source.and_then(|source| {
             let current = self
@@ -112,16 +110,12 @@ impl FileBrowser {
 
     /// 光标直接落到某一项（不是一步步走过去），各视图的收尾和移动键一样。
     fn jump_keyboard_cursor_to(&mut self, target: PathBuf) -> Task<Message> {
-        match self.tab().view_mode() {
-            BrowserViewMode::Columns => {
-                let scroll_task = self.select_path_from_keyboard(target.clone());
-                Task::batch([scroll_task, self.open_column_for_keyboard_selection(target)])
-            }
-            BrowserViewMode::Icons | BrowserViewMode::List | BrowserViewMode::Gallery => {
-                let scroll_task = self.select_path_from_keyboard(target);
-                Task::batch([scroll_task, self.schedule_thumbnail_refresh()])
-            }
-        }
+        let scroll_task = self.select_path_from_keyboard(target.clone());
+        let shown = match self.tab().view_mode() == BrowserViewMode::Columns {
+            true => self.open_column_for_keyboard_selection(target),
+            false => self.schedule_thumbnail_refresh(),
+        };
+        Task::batch([scroll_task, shown])
     }
 
     /// 多栏里键盘作用的栏：最后点过或键盘走到的那一栏，其次是选中项所在的栏。

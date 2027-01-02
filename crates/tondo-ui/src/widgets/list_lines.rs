@@ -24,6 +24,15 @@ pub(super) struct Lines {
     height: f64,
 }
 
+/// 组名写在哪。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Heading {
+    /// 自己占一行，这么高。
+    Line(f64),
+    /// 写在各行旁边（[`super::course::Course::Columns`]），组和组之间空这么多。
+    Beside(f64),
+}
+
 /// 连着的几行，中间没隔着别的：第一个条目、几个，第一行（有组名的是组名那一行）是第几行、上边在哪。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Span {
@@ -50,12 +59,16 @@ impl Lines {
         count: usize,
         columns: usize,
         row: f64,
-        title: f64,
+        heading: Heading,
         strands: &[Strand],
     ) -> Self {
-        let titled = !sizes.is_empty();
+        let grouped = !sizes.is_empty();
         let whole = [count];
-        let sizes = if titled { sizes } else { &whole };
+        let sizes = if grouped { sizes } else { &whole };
+        let (title, apart) = match heading {
+            Heading::Line(title) => (title, 0.0),
+            Heading::Beside(apart) => (0.0, apart),
+        };
         let mut lines = Self {
             columns,
             row,
@@ -70,8 +83,11 @@ impl Lines {
         let (mut at, mut line) = (0, 0);
         for count in sizes {
             let end = at + count;
-            let mut titled = titled;
-            if titled {
+            let mut titled = grouped && matches!(heading, Heading::Line(_));
+            if grouped {
+                if !lines.groups.is_empty() {
+                    lines.height += apart;
+                }
                 lines.groups.push(lines.spans.len());
             }
             loop {
@@ -265,7 +281,7 @@ impl Lines {
         self.line_items(lines.start).start..self.line_items(lines.end - 1).end
     }
 
-    /// 这几行里有组名那一行的组。
+    /// 这几行里有组名那一行（组名写在旁边的是头一行）的组。
     pub(super) fn titles_in(&self, lines: &Range<usize>) -> Range<usize> {
         let before = |line: usize| {
             self.groups
@@ -274,7 +290,7 @@ impl Lines {
         before(lines.start)..before(lines.end)
     }
 
-    /// 第 `group` 组组名那一行的上边。
+    /// 第 `group` 组从哪儿起：组名那一行的上边。
     pub(super) fn title_top(&self, group: usize) -> f64 {
         self.spans[self.groups[group]].top
     }
@@ -348,12 +364,12 @@ impl Lines {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lines, LEAD, TRAIL};
+    use super::{Heading, Lines, LEAD, TRAIL};
     use crate::widgets::list::weave::{Unfolded, Weave};
 
     /// 三列：一组 5 个（两行）、一组 0 个、一组 3 个（一行）；组名 10 高、格子 20 高。
     fn grouped() -> Lines {
-        Lines::new(&[5, 0, 3], 8, 3, 20.0, 10.0, &[])
+        Lines::new(&[5, 0, 3], 8, 3, 20.0, Heading::Line(10.0), &[])
     }
 
     #[test]
@@ -377,13 +393,26 @@ mod tests {
 
     #[test]
     fn plain_lists_are_one_group_without_a_title_line() {
-        let lines = Lines::new(&[], 7, 3, 20.0, 10.0, &[]);
+        let lines = Lines::new(&[], 7, 3, 20.0, Heading::Line(10.0), &[]);
         assert_eq!(lines.line_count(), 3);
         assert_eq!(lines.height(), 60.0);
         assert_eq!(lines.place(4), (20.0, 1, 1));
         assert_eq!(lines.lines_between(10.0, 45.0), 0..3);
         assert_eq!(lines.items_in(&(1..3)), 3..7);
         assert_eq!(lines.titles_in(&(0..3)), 0..0);
+    }
+
+    #[test]
+    fn groups_named_beside_their_lines_take_no_line_for_the_name() {
+        let lines = Lines::new(&[5, 3], 8, 3, 20.0, Heading::Beside(6.0), &[]);
+        // 行：0、1 是头一组（0..3、3..5），2 是第二组（5..8），中间空 6。
+        assert_eq!(lines.line_count(), 3);
+        assert_eq!(lines.place(5), (46.0, 2, 0));
+        assert_eq!(lines.height(), 66.0);
+        assert_eq!(lines.title_top(1), 46.0);
+        assert_eq!(lines.titles_in(&(0..2)), 0..1);
+        assert_eq!(lines.titles_in(&(1..3)), 1..2, "头一行滚出去了，组名也走");
+        assert_eq!(lines.step_line(4, true), Some(6));
     }
 
     #[test]
@@ -410,7 +439,7 @@ mod tests {
     #[test]
     fn stripes_restart_in_each_group_and_end_with_the_last_row() {
         // 一组三行、一组五行：组名 10 高、行 20 高。
-        let lines = Lines::new(&[3, 5], 8, 1, 20.0, 10.0, &[]);
+        let lines = Lines::new(&[3, 5], 8, 1, 20.0, Heading::Line(10.0), &[]);
         let tops = |shown| -> Vec<f64> {
             let rows = lines.every_other_row(shown, lines.height());
             rows.into_iter().map(|(top, _)| top).collect()
@@ -424,7 +453,7 @@ mod tests {
     fn unfolded_folders_take_rows_of_their_own_with_room_around_them() {
         let open = |item, len| Unfolded { item, len };
         let weave = Weave::new(&[], 10, &[open(1, 5), open(2, 1)], 3);
-        let lines = Lines::new(&[], 10, 3, 20.0, 0.0, weave.strands());
+        let lines = Lines::new(&[], 10, 3, 20.0, Heading::Line(0.0), weave.strands());
         // 行：0 根层（0..3）、1 外面那段（3..6）、2 里面那段（6..7）、3 外面那段剩下的（7..8）、4 根层（8..10）。
         let inner = 20.0 + LEAD + 20.0;
         assert_eq!(lines.place(3), (20.0 + LEAD, 1, 0));

@@ -218,13 +218,6 @@ pub(crate) use file_drop::{FileDropTarget, TabDropDestination, TabFileDropTarget
 mod drag;
 pub(crate) use drag::{PulledTab, SidebarBookmarkDropSlot};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum ScrollbarRegion {
-    PaneList(BrowserPaneId),
-    PaneIcons(BrowserPaneId),
-    ColumnBrowser(BrowserPaneId),
-}
-
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     StartupEnvironmentLoaded(Box<StartupEnvironment>),
@@ -436,6 +429,8 @@ pub(crate) enum Message {
     ShortcutCapturedKeyRemoved,
     ShortcutBindingReset(crate::shortcuts::ShortcutTarget),
     GlobalErrorNotificationDismissed(u64),
+    /// 「已移到回收站 · 撤销」那一条停够了。
+    UndoOfferPassed(u64),
     DismissFloating,
     ArchiveCreation(ArchiveCreationMessage),
     Convert(ConvertMessage),
@@ -692,8 +687,8 @@ pub(crate) enum Message {
     FontSelected(crate::app::font_settings::FontRole, String),
     /// 设置里选了正文字号（像素）。
     TextSizeSelected(u16),
-    /// 浏览内容区上的 Ctrl+滚轮：调密度档（普通滚轮在滚动控件里自己滚，不经过应用）。
-    ViewDensityWheel(ScrollbarRegion, mouse::ScrollDelta),
+    /// 浏览内容区上的 Ctrl+滚轮：调那种视图的密度档（普通滚轮在滚动控件里自己滚，不经过应用）。
+    ViewDensityWheel(BrowserViewMode, mouse::ScrollDelta),
     ColumnScrolled(BrowserPaneId, PathBuf, f32, f32, ScrollMotion),
     /// 列表滚动位置(`report_scroll` 只在应用需要时报告:越过已排行的余量、
     /// 有输入、停下):offset_y 为内容偏移,viewport 是滚动区的可视区

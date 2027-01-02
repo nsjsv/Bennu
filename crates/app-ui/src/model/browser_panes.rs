@@ -105,6 +105,37 @@ pub(crate) enum BrowserViewMode {
     List,
     Icons,
     Gallery,
+    /// 小图标加名字，从上往下排满一列再换列，横着滚。
+    Compact,
+    /// 图标在左，名字、类型、大小在右，一行排几个。
+    Tiles,
+    /// 一行一个，图标大一些，名字下面一行详情。
+    Content,
+}
+
+impl BrowserViewMode {
+    /// 菜单、设置里的先后，和快捷键的数字一样。
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Columns,
+        Self::List,
+        Self::Icons,
+        Self::Gallery,
+        Self::Compact,
+        Self::Tiles,
+        Self::Content,
+    ];
+
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Columns => tr!("Columns View"),
+            Self::List => tr!("List View"),
+            Self::Icons => tr!("Icons View"),
+            Self::Gallery => tr!("Gallery View"),
+            Self::Compact => tr!("Compact View"),
+            Self::Tiles => tr!("Tiles View"),
+            Self::Content => tr!("Content View"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

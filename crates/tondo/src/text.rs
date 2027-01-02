@@ -469,8 +469,13 @@ impl TextLine {
         let side = (max_width as f32 - ellipsis.width) / 2.0;
         let head = self.draw_until(painter, text, (x, top), &[color], side);
         ellipsis.draw(painter, text, x + head.round() as i32, top, color);
-        // 尾巴右边和 `max_width` 对齐：整行往左挪，只画挪进来的那一截。
-        let shift = (max_width as f32 - self.width).floor() as i32;
+        // 尾巴紧跟着省略号，头上没放下的那半个字让给它：整行往左挪，只画省略号后面的那一截。
+        let begun = head + ellipsis.width;
+        let least = self.width - (max_width as f32 - begun);
+        let tail = (self.glyphs.iter().map(|glyph| glyph.x))
+            .filter(|left| *left >= least)
+            .fold(self.width, f32::min);
+        let shift = (begun - tail).round() as i32;
         let line = self.line_box();
         if !line.meets(painter.clip(), top, self.overhang()) {
             return;
@@ -481,7 +486,7 @@ impl TextLine {
             color,
         };
         record_row(painter, &self.glyphs, self.run(text), |_, glyph| {
-            (glyph.x >= self.width - side).then_some(paint)
+            (glyph.x >= tail).then_some(paint)
         });
     }
 

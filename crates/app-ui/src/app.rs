@@ -144,6 +144,7 @@ mod trash;
 #[cfg(test)]
 mod trash_tests;
 mod troubleshooting_info;
+mod undo_offer;
 mod update;
 pub(crate) mod updates;
 mod video_fullscreen;
@@ -449,6 +450,8 @@ pub(crate) struct FileBrowser {
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,
     operation_history: FileOperationHistory,
+    /// 刚把东西挪到看不见的地方：窗口底下说一声，能当场撤。
+    undo_offer: Option<undo_offer::UndoOffer>,
     /// 动作文件夹最近一次读出来的内容；第一次读完之前是空的。
     pub(crate) action_library: crate::actions::ActionLibrary,
     pub(crate) action_runs: actions::ActionRuns,
@@ -553,6 +556,8 @@ impl FileBrowser {
 
     /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。
     pub(crate) fn is_dark(&self) -> bool {
-        self.theme(self.main_window).mode == AppearanceMode::Dark
+        // 每个条目画图标时都要问：只看深浅，不推整套配色。
+        let mode = self.user_config.theme_mode;
+        self.application_theme.effective_mode(mode) == AppearanceMode::Dark
     }
 }

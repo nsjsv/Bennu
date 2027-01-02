@@ -301,6 +301,7 @@ impl FileBrowser {
             launcher_progress: desktop_linux::LauncherProgress::default(),
             state_database: None,
             operation_history: FileOperationHistory::new(),
+            undo_offer: None,
             action_library: crate::actions::ActionLibrary::empty(),
             action_runs: actions::ActionRuns::default(),
             rules: actions::Rules::default(),

@@ -1,4 +1,4 @@
-//! 列表、图标网格、画廊共有的一半：同一份行流里的一项一项是谁、选中了哪些、怎么打开、拖走、放进来、就地展开。一项长什么样
+//! 分栏以外的几种看法共有的一半：同一份行流里的一项一项是谁、选中了哪些、怎么打开、拖走、放进来、就地展开。一项长什么样
 //! 各自画。
 
 use std::path::Path;
@@ -86,39 +86,48 @@ pub(super) fn of_entries(
     }
 }
 
-/// 往下排的 `list` 里文件夹能就地展开、按组分开（列表、图标网格）。
-pub(super) fn unfolding_in_groups(
+/// `list` 里的文件夹能就地展开（分栏、画廊以外的）。
+pub(super) fn unfolding(
     list: List<MainShell>,
     browser: &FileBrowser,
     pane: BrowserPaneId,
     items: &Rc<ListRowLayout>,
 ) -> List<MainShell> {
     let location = &browser.pane_tab(pane).location;
-    let list = match location.expands_entries_in_place() {
-        true => {
-            let (shape, toggled) = (Rc::clone(items), Rc::clone(items));
-            list.outline(
-                move |shell: &MainShell, item| shape.item_branch(pane_shown(shell, pane), item),
-                move |shell: &mut MainShell, item| {
-                    let directory = toggled.item_path(pane_shown(shell, pane), item);
-                    let directory = Path::to_path_buf(directory);
-                    shell.dispatch(Message::ListDirectoryToggled(pane, directory));
-                },
-            )
-        }
-        false => list,
-    };
+    if !location.expands_entries_in_place() {
+        return list;
+    }
+    let (shape, toggled) = (Rc::clone(items), Rc::clone(items));
+    list.outline(
+        move |shell: &MainShell, item| shape.item_branch(pane_shown(shell, pane), item),
+        move |shell: &mut MainShell, item| {
+            let directory = toggled.item_path(pane_shown(shell, pane), item);
+            let directory = Path::to_path_buf(directory);
+            shell.dispatch(Message::ListDirectoryToggled(pane, directory));
+        },
+    )
+}
+
+/// 按组分开，写着组名。
+pub(super) fn grouped(list: List<MainShell>, items: &ListRowLayout) -> List<MainShell> {
     let groups = items.item_groups(&tr!("Folders"));
-    // 索引栏按组头列，最前面那段没有组头的文件夹不在栏上：栏上第一格是它后面那组。
-    let skipped = groups.len().saturating_sub(items.rail_entries().len());
-    let rail: Vec<(usize, String)> = items
-        .rail_entries()
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| (skipped + index, entry.index_label.clone()))
-        .collect();
     match groups.is_empty() {
         true => list,
-        false => list.groups(groups).group_rail(rail),
+        false => list.groups(groups),
+    }
+}
+
+/// 同 [`grouped`]，右边还有一列索引（竖着滚的）。
+pub(super) fn grouped_with_rail(list: List<MainShell>, items: &ListRowLayout) -> List<MainShell> {
+    // 索引栏按组头列，最前面那段没有组头的文件夹不在栏上：栏上第一格是它后面那组。
+    let skipped = (items.item_groups("").len()).saturating_sub(items.rail_entries().len());
+    let rail = items.rail_entries().iter().enumerate();
+    let rail: Vec<(usize, String)> = rail
+        .map(|(index, entry)| (skipped + index, entry.index_label.clone()))
+        .collect();
+    let list = grouped(list, items);
+    match rail.is_empty() {
+        true => list,
+        false => list.group_rail(rail),
     }
 }

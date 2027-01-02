@@ -9,7 +9,7 @@ use tondo::{Key, Painter, PointerButton, PointerShape, Spring, SpringParams};
 use super::List;
 use crate::element::Element;
 use crate::selection::Selection;
-use crate::units::{Constraints, Extent, Frame};
+use crate::units::{Align, Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
@@ -49,11 +49,19 @@ pub(super) struct Outline<S: 'static> {
 /// 网格里小箭头那个圆钮多大（逻辑像素）。
 const BUTTON: f32 = 22.0;
 
+/// 圆钮的中心在哪（逻辑像素）：从格子内容的左边、正中、右边（`from`）往右 `right`，离上边 `down`。
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Corner {
+    from: Align,
+    right: f32,
+    down: f32,
+}
+
 impl<S: 'static> List<S> {
-    /// 网格里小箭头放在哪：圆钮的中心离格子内容的正中往右 `right`、离上边 `down`（逻辑像素），图标的右下角。指针在这一格上、
-    /// 选中了、展开着时才有。
-    pub fn unfold_corner(mut self, right: f32, down: f32) -> Self {
-        self.unfold_corner = Some((right, down));
+    /// 网格里小箭头放在哪：圆钮的中心从格子内容的左边、正中、右边（`from`）往右 `right`、离上边 `down`（逻辑像素）。
+    /// 指针在这一格上、选中了、展开着时才有。
+    pub fn unfold_corner(mut self, from: Align, right: f32, down: f32) -> Self {
+        self.unfold_corner = Some(Corner { from, right, down });
         self
     }
 }
@@ -65,7 +73,7 @@ impl<S: 'static> Outline<S> {
         app: &S,
         index: usize,
         content: Element<S>,
-        corner: (f32, f32),
+        corner: Corner,
         selected: bool,
     ) -> Element<S> {
         let open = match (self.shape)(app, index).fold {
@@ -201,7 +209,7 @@ crate::into_element!(generic Twig);
 
 /// 网格里能展开的一格：小箭头叠在图标的右下角（[`List::unfold_corner`]），指针来了淡入，走了淡出。
 struct Cornered<S: 'static> {
-    corner: (f32, f32),
+    corner: Corner,
     /// 新描述带来的内容、箭头，交给树以后就空了。
     content: Option<Element<S>>,
     chevron: Option<Chevron<S>>,
@@ -254,12 +262,17 @@ impl<S: 'static> Widget<S> for Cornered<S> {
         let size = cx.measure(children[0], constraints);
         cx.place(children[0], 0.0, 0.0);
         let button = cx.px(BUTTON).round();
-        let (right, down) = (cx.px(self.corner.0), cx.px(self.corner.1));
+        let Corner { from, right, down } = self.corner;
+        let start = match from {
+            Align::Start => 0.0,
+            Align::Center => size.width / 2.0,
+            Align::End => size.width,
+        };
         cx.measure(children[1], Constraints::tight(button, button));
         cx.place(
             children[1],
-            (size.width / 2.0 + right - button / 2.0).round(),
-            (down - button / 2.0).round(),
+            (start + cx.px(right) - button / 2.0).round(),
+            (cx.px(down) - button / 2.0).round(),
         );
         cx.fade(children[1], self.shown.value().clamp(0.0, 1.0) as f32);
         size

@@ -12,6 +12,7 @@ use super::transfer::TransferMessage;
 use super::FileBrowser;
 use crate::model::{BrowserLocation, BrowserPaneLayout, Message};
 use crate::operation_history::HistoryDirection;
+use crate::operation_queue_view::task_list_is_empty;
 use crate::right_dock::DockPanel;
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::terminal_panel::TerminalPanelMessage;
@@ -155,19 +156,27 @@ impl FileBrowser {
 
     /// 底部抽屉（底部条加终端）此刻的高度：右侧停靠区按它让出底部。
     pub(crate) fn bottom_drawer_height(&self) -> f32 {
-        // 底部条一项都没有时不显示，编辑时空着也留出来好往里放。
-        let present = self
-            .user_config
-            .toolbars
-            .items(ToolbarBar::Bottom)
-            .iter()
-            .any(|item| self.toolbar_item_present(item));
-        let bar = if !present && self.toolbar_editing.is_none() {
-            0.0
-        } else {
-            DIVIDER_LINE_HEIGHT + self.bottom_toolbar_rows().len() as f32 * BOTTOM_ROW_HEIGHT
+        let bar = match self.bottom_bar_shown() {
+            true => {
+                DIVIDER_LINE_HEIGHT + self.bottom_toolbar_rows().len() as f32 * BOTTOM_ROW_HEIGHT
+            }
+            false => 0.0,
         };
         bar + crate::terminal_panel::view::terminal_panel_height(self)
+    }
+
+    /// 底部条里有东西：用户排的，侧栏藏着时还有任务那一段；编辑时空着也留出来好往里放。
+    pub(crate) fn bottom_bar_shown(&self) -> bool {
+        let items = self.user_config.toolbars.items(ToolbarBar::Bottom);
+        items.iter().any(|item| self.toolbar_item_present(item))
+            || self.toolbar_editing.is_some()
+            || (!self.sidebar_visible() && self.tasks_in_corner())
+    }
+
+    /// 左下角那一条说着任务：有任务，停靠栏又没显示着任务面板。
+    pub(crate) fn tasks_in_corner(&self) -> bool {
+        !task_list_is_empty(&self.operation_queue, &self.transfer_tasks)
+            && !self.right_dock.layout().shows(DockPanel::TaskLog)
     }
 
     /// 拖着一项进栏时给它留多宽的空位：按钮、输入框按它们的宽度，看不见的项按编辑时画的那一格。

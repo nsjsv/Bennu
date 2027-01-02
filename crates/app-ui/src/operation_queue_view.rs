@@ -3,7 +3,7 @@ use crate::model::Message;
 use bennu_theme::icons::IconSymbol;
 use file_operations::{FileOperationQueue, FileOperationStatus, FileOperationTask};
 
-/// 圆钮藏不藏、开着的列表收不收都看它，两边不会一个在一个不在。
+/// 左下角那一条在不在、开着的列表收不收都看它，两边不会一个在一个不在。
 pub(crate) fn task_list_is_empty(queue: &FileOperationQueue, transfers: &TransferTasks) -> bool {
     queue.task_count() == 0 && transfers.panel_tasks().next().is_none()
 }
@@ -19,6 +19,20 @@ impl PanelRow<'_> {
         match self {
             Self::File(task) => task.enqueued_at,
             Self::Transfer(task) => task.started_at,
+        }
+    }
+
+    pub(crate) fn is_terminal(&self) -> bool {
+        match self {
+            Self::File(task) => task.status.is_terminal(),
+            Self::Transfer(task) => task.is_terminal(),
+        }
+    }
+
+    pub(crate) fn is_failed(&self) -> bool {
+        match self {
+            Self::File(task) => task.status == FileOperationStatus::Failed,
+            Self::Transfer(task) => task.is_failed(),
         }
     }
 }

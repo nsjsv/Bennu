@@ -452,7 +452,7 @@ pub(crate) struct FileBrowser {
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
     pub(crate) operation_queue: FileOperationQueue,
-    /// 任务栏图标上的进度，跟着工具栏圆钮的那一圈走。
+    /// 任务栏图标上的进度，跟着左下角任务那一条的圈走。
     launcher_progress: desktop_linux::LauncherProgress,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,

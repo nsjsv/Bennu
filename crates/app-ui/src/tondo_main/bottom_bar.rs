@@ -1,4 +1,5 @@
-//! 内容区底下那条：用户排在底部的几项（选中统计、隐藏文件开关、按钮……）。一项都没有时不占地方。
+//! 内容区底下那条：用户排在底部的几项（选中统计、隐藏文件开关、按钮……），侧栏藏着时最前面还有任务那一段。一项都没有时不占
+//! 地方。
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
@@ -7,7 +8,7 @@ use tondo_ui::{
 };
 
 use super::toolbar::{strip, with_toolbar_menu};
-use super::MainShell;
+use super::{task_strip, MainShell};
 use crate::app::toolbar::BOTTOM_ROW_HEIGHT;
 use crate::formatting::format_file_size;
 use crate::model::Message;
@@ -18,6 +19,9 @@ const SUMMARY_ICON: f32 = 14.0;
 
 pub(super) fn bottom_bar(shell: &MainShell) -> Option<Element<MainShell>> {
     let browser = &shell.browser;
+    if !browser.bottom_bar_shown() {
+        return None;
+    }
     let layout = &browser.user_config().toolbars;
     let slots: Vec<(Option<usize>, ToolbarItem)> = layout
         .items(ToolbarBar::Bottom)
@@ -26,33 +30,29 @@ pub(super) fn bottom_bar(shell: &MainShell) -> Option<Element<MainShell>> {
         .enumerate()
         .map(|(index, item)| (Some(index), item))
         .collect();
+    let mut tasks = Some(match browser.sidebar_visible() {
+        true => None,
+        false => task_strip::in_bottom_bar(shell),
+    });
     let rows = browser.bottom_toolbar_rows();
-    if rows.is_empty() {
-        return None;
-    }
     let strips = rows
         .iter()
         .enumerate()
         .map(|(at, row_items)| {
-            container(strip(shell, ToolbarBar::Bottom, at, &slots, row_items))
-                .height(BOTTOM_ROW_HEIGHT)
-                .into()
+            let items = container(strip(shell, ToolbarBar::Bottom, at, &slots, row_items))
+                .padding(Edges::symmetric(0.0, INSET))
+                .width(fill())
+                .height(BOTTOM_ROW_HEIGHT);
+            match tasks.take() {
+                Some(tasks) => row![reveal(tasks), items].into(),
+                None => items.into(),
+            }
         })
         .collect();
     Some(
         tondo_ui::column(vec![
             rule().into(),
-            with_toolbar_menu(
-                shell,
-                container(tondo_ui::column(strips))
-                    .padding(Edges {
-                        left: INSET,
-                        right: INSET,
-                        ..Edges::ZERO
-                    })
-                    .width(fill())
-                    .into(),
-            ),
+            with_toolbar_menu(shell, tondo_ui::column(strips).width(fill()).into()),
         ])
         .into(),
     )

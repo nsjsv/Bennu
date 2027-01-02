@@ -34,6 +34,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     // 任务队列
     ("Tasks", "任务"),
+    ("%1 tasks running", "%1 个任务在做"),
     ("Rename %1 to %2", "重命名 %1 为 %2"),
     ("Batch Rename %1", "批量重命名 %1"),
     ("New Folder %1", "新建文件夹 %1"),

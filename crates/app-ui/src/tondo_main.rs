@@ -69,7 +69,7 @@ mod tag_editor;
 mod tag_costs_tests;
 #[cfg(test)]
 mod tag_tests;
-mod task_indicator;
+mod task_strip;
 mod terminal;
 mod terminal_grid;
 #[cfg(test)]

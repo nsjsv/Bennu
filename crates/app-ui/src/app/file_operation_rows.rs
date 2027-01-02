@@ -10,7 +10,7 @@ use crate::model::{Message, NavigationMode};
 
 impl FileBrowser {
 
-    /// 手动清掉行之后：清空了就把列表收起来。圆钮这时已经藏了，留着的「没有任务」够不着也
+    /// 手动清掉行之后：清空了就把列表收起来。左下角那一条这时已经没了，留着的「没有任务」够不着也
     /// 关不掉。重试不走这里：它清掉旧行马上放进新的，列表要开着。
     pub(super) fn close_task_panel_once_empty(&mut self) {
         if crate::operation_queue_view::task_list_is_empty(

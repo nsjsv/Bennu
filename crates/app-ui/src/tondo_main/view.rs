@@ -4,20 +4,18 @@ use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
 use bennu_tondo::window_controls::{window_controls, APART};
 use tondo_ui::{
-    column, come_and_go, container, drag_window, fill, gestures, landing_area, layers, scroll,
-    space, split, stretch, swap, unfold, Align, Axis, Edges, Element, Stretch, Wheel,
-    CONTROL_HEIGHT,
+    column, container, drag_window, fill, gestures, landing_area, layers, scroll, space, split,
+    stretch, swap, unfold, Align, Axis, Edges, Element, Stretch, Wheel, CONTROL_HEIGHT,
 };
 
 use super::search_bar::search_bar;
 use super::tag_bar::tag_bar;
-use super::task_indicator::{task_indicator, INDICATOR_MARGIN, INDICATOR_ROOM};
 use super::toolbar::{self, settings_button};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
 use super::{
     bottom_bar, dialogs, dock, files, over_files, shelf, sidebar, super_box, tabs, tag_editor,
-    terminal, MainShell,
+    task_strip, terminal, MainShell,
 };
 use crate::app::toolbar::HEADER_HEIGHT;
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
@@ -130,74 +128,37 @@ fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
     (header.into(), least)
 }
 
-/// 侧栏里：给顶上那一条（[`rail_header`]）空出来，下面是位置。
+/// 侧栏里：给顶上那一条（[`rail_header`]）空出来，下面是位置，最底下是任务那一条。
 fn rail_content(shell: &MainShell) -> Element<MainShell> {
-    let indicator = task_indicator(shell);
-    let room = indicator.is_some().then(|| space(0, INDICATOR_ROOM).into());
-    let places = column![sidebar::sidebar(shell), unfold(room)].width(fill());
     column![
         space(0, HEADER_HEIGHT),
-        with_task_indicator(
-            // 侧栏放不下（标签多、设备多）时上下滚。
-            container(scroll(places).hiding_bar(RAIL_INSET).keeping_end())
-                .padding(Edges {
-                    left: RAIL_INSET,
-                    ..Edges::ZERO
-                })
-                .width(fill())
-                .height(fill())
-                .into(),
-            indicator,
-            Align::End,
-        ),
+        // 侧栏放不下（标签多、设备多）时上下滚。
+        container(
+            scroll(sidebar::sidebar(shell))
+                .hiding_bar(RAIL_INSET)
+                .keeping_end()
+        )
+        .padding(Edges {
+            left: RAIL_INSET,
+            ..Edges::ZERO
+        })
+        .width(fill())
+        .height(fill()),
+        unfold(task_strip::under_sidebar(shell)),
     ]
     .width(fill())
     .height(fill())
     .into()
 }
 
-/// 在 `area` 的下面一角压着任务圆钮：侧栏的右下角（`Align::End`），侧栏藏起来时文件区的左下角（`Align::Start`）。圆钮只占
-/// 它自己那一块，别处照样点得到底下的；来去时淡入淡出。没有时也包着这一层：`area` 还在树上原来的地方，列表的滚动位置、
-/// 焦点不重建。
-fn with_task_indicator(
-    area: Element<MainShell>,
-    indicator: Option<Element<MainShell>>,
-    side: Align,
-) -> Element<MainShell> {
-    let margin = match side {
-        Align::End => Edges {
-            right: INDICATOR_MARGIN,
-            bottom: INDICATOR_MARGIN,
-            ..Edges::ZERO
-        },
-        Align::Start | Align::Center => Edges {
-            left: INDICATOR_MARGIN,
-            bottom: INDICATOR_MARGIN,
-            ..Edges::ZERO
-        },
-    };
-    let indicator = indicator.map(|indicator| container(indicator).padding(margin).into());
-    layers(vec![area, come_and_go(indicator).into()])
-        .align(side)
-        .align_y(Align::End)
-        .width(fill())
-        .height(fill())
-        .into()
-}
-
 /// 内容区：工具栏（最前面是 `room`，给压在左上角的那一条让的地方）、文件、状态行，展开着的终端在最下面。
 fn sheet(shell: &MainShell, room: Stretch<MainShell>) -> Element<MainShell> {
-    let indicator = match shell.browser.sidebar_visible() {
-        true => None,
-        false => task_indicator(shell),
-    };
-    let files = with_task_indicator(panes(shell), indicator, Align::Start);
     let content = column![
         toolbar::toolbar(shell, room),
         // 超级输入框、「标签…」浮窗从工具栏下面弹出来，那一条不占高。
         super_box::super_box(shell),
         tag_editor::tag_editor(shell),
-        with_palette(shell, dock::with_dock(shell, files)),
+        with_palette(shell, dock::with_dock(shell, panes(shell))),
         unfold(bottom_bar::bottom_bar(shell)),
     ];
     let content = content.width(fill()).height(fill()).into();

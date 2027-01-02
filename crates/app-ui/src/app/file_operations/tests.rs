@@ -61,7 +61,7 @@ fn loaded_expanded_directory() -> ExpandedDirectory {
     }
 }
 
-/// 清掉最后一行，圆钮跟着藏了，开着的列表也收起；还剩没做完的就照样开着。
+/// 清掉最后一行，左下角那一条跟着没了，开着的列表也收起；还剩没做完的就照样开着。
 #[test]
 fn clearing_the_last_task_row_closes_the_task_list() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());

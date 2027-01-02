@@ -316,7 +316,7 @@ pub(crate) enum Message {
     ArticleRefused(PathBuf, String),
     DesktopNotificationPublished(Result<(), String>),
     FileOperationIndicatorPressed,
-    /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在圆钮上时圆钮自己先开关了一次，这里只收不开。
+    /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在左下角那一条上时它自己先开关了一次，这里只收不开。
     FileOperationListDismissed,
     FileOperationPauseToggled(u64),
     FileOperationCancelRequested(u64),

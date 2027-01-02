@@ -3,7 +3,8 @@
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
-use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
+use bennu_theme::{AccentColor, ColorSchemePreset, ThemeMode, UiColorRoles};
+use tondo::Color;
 use tondo_ui::{
     button, card_grid, column, container, icon, option_card, reorder_bar, row, slider, switch,
     text, Align, BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
@@ -37,6 +38,8 @@ const PERCENT_WIDTH: f32 = 42.0;
 pub(crate) struct AppearancePage {
     mode: Choices<ThemeMode>,
     schemes: Vec<SchemeCard>,
+    /// 各个强调色换上以后真正的颜色，和它们一样的先后。
+    accents: Choices<(AccentColor, Color)>,
     transparency: WindowTransparency,
     roundness: CornerRoundness,
     icons: Choices<FileIconStyle>,
@@ -168,15 +171,21 @@ impl TitleBar {
 impl AppearancePage {
     pub(super) fn of(browser: &FileBrowser) -> Self {
         let config = browser.user_config();
+        let accented = |accent: AccentColor| {
+            let roles = browser.color_scheme_roles(config.color_scheme, accent);
+            (accent, roles.primary)
+        };
+        // 换上哪套都带着自己挑的强调色，只有跟系统的那套不带。
+        let roles_of = |preset| match preset {
+            ColorSchemePreset::System => browser.color_scheme_roles(preset, AccentColor::Scheme),
+            preset => browser.color_scheme_roles(preset, config.accent_color),
+        };
         let schemes = ColorSchemePreset::ALL
             .into_iter()
             .map(|preset| SchemeCard {
                 preset,
                 name: preset.display_label(),
-                thumbnail: thumbnail_svg(
-                    &browser.color_scheme_roles(preset),
-                    config.corner_roundness,
-                ),
+                thumbnail: thumbnail_svg(&roles_of(preset), config.corner_roundness),
                 selected: preset == config.color_scheme,
                 note: match preset {
                     ColorSchemePreset::Matugen if !browser.matugen_colors_available() => {
@@ -192,6 +201,11 @@ impl AppearancePage {
         Self {
             mode: Choices::new(ThemeMode::ALL, |mode| mode.label(), &config.theme_mode),
             schemes,
+            accents: Choices::new(
+                AccentColor::ALL.map(accented),
+                |(accent, _)| accent.label(),
+                &accented(config.accent_color),
+            ),
             transparency: config.window_transparency,
             roundness: config.corner_roundness,
             icons: Choices::new(
@@ -265,6 +279,14 @@ impl AppearancePage {
                                 ..tondo_ui::Edges::ZERO
                             })
                             .into(),
+                        setting(
+                            tr!("Accent color"),
+                            None,
+                            self.accents.colors(
+                                |(_, color)| *color,
+                                |(accent, _)| Message::AccentColorSelected(accent),
+                            ),
+                        ),
                         setting(
                             tr!("Window transparency"),
                             Some(Note::Hint(tr!(
@@ -511,7 +533,7 @@ mod tests {
     #[test]
     fn thumbnails_are_painted_with_the_colors_the_scheme_really_uses() {
         let (browser, _) = FileBrowser::new(config::default_user_config());
-        let roles = browser.color_scheme_roles(ColorSchemePreset::Nord);
+        let roles = browser.color_scheme_roles(ColorSchemePreset::Nord, AccentColor::Scheme);
         let svg = thumbnail_svg(&roles, CornerRoundness::default());
         for role in [
             roles.background,

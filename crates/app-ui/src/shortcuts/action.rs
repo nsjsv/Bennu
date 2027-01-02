@@ -1,5 +1,7 @@
 use bennu_theme::icons::IconSymbol;
 
+use crate::model::BrowserViewMode;
+
 use super::key_press::KeyPress;
 
 #[path = "action_table.rs"]
@@ -171,6 +173,20 @@ impl ShortcutAction {
 
     pub(crate) fn icon(self) -> IconSymbol {
         self.spec().icon
+    }
+
+    /// 换看法的命令换成哪一种。
+    pub(crate) fn view_mode(self) -> Option<BrowserViewMode> {
+        Some(match self {
+            Self::ColumnsView => BrowserViewMode::Columns,
+            Self::ListView => BrowserViewMode::List,
+            Self::IconsView => BrowserViewMode::Icons,
+            Self::GalleryView => BrowserViewMode::Gallery,
+            Self::CompactView => BrowserViewMode::Compact,
+            Self::TilesView => BrowserViewMode::Tiles,
+            Self::ContentView => BrowserViewMode::Content,
+            _ => return None,
+        })
     }
 
     pub(crate) fn group(self) -> ShortcutGroup {

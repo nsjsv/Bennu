@@ -13,8 +13,8 @@ use bennu_theme::window_controls::{
     WindowControlsConfig, WindowTransparency,
 };
 use bennu_theme::{
-    parse_matugen_colors, ApplicationTheme, ColorSchemePreset, MatugenColors, SystemLook,
-    ThemeMode, UiColorRoles,
+    parse_matugen_colors, AccentColor, ApplicationTheme, ColorSchemePreset, MatugenColors,
+    SystemLook, ThemeMode, UiColorRoles,
 };
 use bennu_tondo::theme::clickable_pointer;
 use bennu_tondo::GpuUse;
@@ -25,6 +25,7 @@ use tondo_ui::PointerShape;
 pub(crate) struct StoredAppearance {
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
+    pub(crate) accent_color: AccentColor,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
@@ -41,6 +42,7 @@ pub(crate) struct PickerLook {
     pub(crate) theme: UiColorRoles,
     /// 选的哪套配色：Tondo 外壳照它把配色铺成 Tondo 的明暗层次。
     pub(crate) color_scheme: ColorSchemePreset,
+    pub(crate) accent_color: AccentColor,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
@@ -63,6 +65,7 @@ pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
         Some(appearance) => PickerLook {
             theme,
             color_scheme: appearance.color_scheme,
+            accent_color: appearance.accent_color,
             sidebar_style: appearance.sidebar_style,
             window_transparency: appearance.window_transparency,
             corner_roundness: appearance.corner_roundness,
@@ -75,6 +78,7 @@ pub(crate) fn resolve_look(system: SystemLook) -> PickerLook {
         None => PickerLook {
             theme,
             color_scheme: ColorSchemePreset::Default,
+            accent_color: AccentColor::default(),
             sidebar_style: SidebarStyle::default(),
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
@@ -96,8 +100,16 @@ fn compose(
     let mut theme = ApplicationTheme::new(system);
     theme.replace_matugen(matugen);
     match appearance {
-        Some(appearance) => theme.active(appearance.theme_mode, appearance.color_scheme),
-        None => theme.active(ThemeMode::Automatic, ColorSchemePreset::Default),
+        Some(appearance) => theme.active(
+            appearance.theme_mode,
+            appearance.color_scheme,
+            appearance.accent_color,
+        ),
+        None => theme.active(
+            ThemeMode::Automatic,
+            ColorSchemePreset::Default,
+            AccentColor::Scheme,
+        ),
     }
 }
 
@@ -113,6 +125,8 @@ struct AppearanceSettings {
     theme_mode: String,
     #[serde(default = "default_color_scheme")]
     color_scheme: String,
+    #[serde(default)]
+    accent_color: Option<String>,
     #[serde(default = "default_sidebar_style")]
     sidebar_style: String,
     #[serde(default = "default_window_transparency")]
@@ -149,6 +163,7 @@ impl Default for AppearanceSettings {
         Self {
             theme_mode: default_theme_mode(),
             color_scheme: default_color_scheme(),
+            accent_color: None,
             sidebar_style: default_sidebar_style(),
             window_transparency: default_window_transparency(),
             corner_roundness: default_corner_roundness(),
@@ -233,7 +248,12 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
     Some(StoredAppearance {
         theme_mode,
         color_scheme,
-        // 侧栏样式、透明度、圆角读不懂不连累配色：主程序那边会提示并改回默认。
+        // 强调色、侧栏样式、透明度、圆角读不懂不连累配色：主程序那边会提示并改回默认。
+        accent_color: stored
+            .accent_color
+            .as_deref()
+            .and_then(AccentColor::from_config_value)
+            .unwrap_or_default(),
         sidebar_style: SidebarStyle::from_config_value(&stored.sidebar_style).unwrap_or_default(),
         window_transparency: WindowTransparency::from_percent(stored.window_transparency)
             .unwrap_or_default(),
@@ -373,6 +393,7 @@ mod tests {
         StoredAppearance {
             theme_mode,
             color_scheme,
+            accent_color: AccentColor::default(),
             sidebar_style: SidebarStyle::Embedded,
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
@@ -398,8 +419,11 @@ mod tests {
     fn the_same_preferences_give_the_main_window_and_the_chooser_the_same_colors() {
         let preferences = stored(ThemeMode::Dark, ColorSchemePreset::Nord);
         let chooser = compose(SystemLook::UNKNOWN, Some(&preferences), None);
-        let main_window = ApplicationTheme::new(SystemLook::UNKNOWN)
-            .active(ThemeMode::Dark, ColorSchemePreset::Nord);
+        let main_window = ApplicationTheme::new(SystemLook::UNKNOWN).active(
+            ThemeMode::Dark,
+            ColorSchemePreset::Nord,
+            AccentColor::Scheme,
+        );
         assert_eq!(chooser, main_window);
     }
 

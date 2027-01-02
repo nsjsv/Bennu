@@ -719,7 +719,8 @@ fn loaded_user_config_applies_saved_theme_selection() {
             .application_theme
             .active(
                 browser.user_config.theme_mode,
-                browser.user_config.color_scheme
+                browser.user_config.color_scheme,
+                browser.user_config.accent_color
             )
             .mode
             == bennu_theme::AppearanceMode::Dark

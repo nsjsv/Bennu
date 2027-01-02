@@ -1,8 +1,9 @@
 //! 选着的那个底下垫着的一块（导航、标签条、停靠栏叠着的标签）。在一排里的（[`ChosenBlock`]）换了选着的就滑过去，走的时候
-//! 拉长、到了晃一下；选着的那个自己挪了、变宽了，跟着它。
+//! 拉长、到了晃一下；选着的那个自己挪了、变宽了，跟着它；没有选着的了在原处淡掉。
 
 use tondo::Painter;
 
+use super::appear::Appear;
 use super::jelly::JellySpan;
 use crate::theme::Tone;
 use crate::tree::NodeId;
@@ -17,6 +18,7 @@ pub(super) struct ChosenBlock {
     under: Option<(NodeId, f32, f32)>,
     /// 两头离选着的那个的两头还有多远，单位是 [`UNIT`]。
     behind: JellySpan,
+    appear: Appear,
 }
 
 impl ChosenBlock {
@@ -24,6 +26,7 @@ impl ChosenBlock {
         Self {
             under: None,
             behind: JellySpan::new(0.0, 0.0),
+            appear: Appear::shown(),
         }
     }
 
@@ -39,22 +42,36 @@ impl ChosenBlock {
         let drawn = |edge: f32, behind: f64| edge + (behind * UNIT) as f32;
         let (left, right) = (drawn(left, start).round(), drawn(right, end).round());
         self.under = Some((chosen, left, right));
+        self.appear.come();
         (left, right)
     }
 
-    /// 没有选着的：再选上时直接在那里，不从老地方滑过去。
-    pub(super) fn vanish(&mut self) {
-        self.under = None;
+    /// 没有选着的了：留在原处淡掉。淡完再选上时在那里淡出来，不从老地方滑过去。
+    pub(super) fn leave(&mut self) -> (f32, f32) {
+        self.appear.leave();
+        match self.under.filter(|_| !self.appear.is_settled()) {
+            Some((_, left, right)) => (left, right),
+            None => {
+                self.under = None;
+                self.appear = Appear::hidden();
+                (0.0, 0.0)
+            }
+        }
+    }
+
+    pub(super) fn opacity(&self) -> f32 {
+        self.appear.look().opacity()
     }
 
     pub(super) fn is_settled(&self) -> bool {
-        self.behind.is_settled()
+        self.behind.is_settled() && self.appear.is_settled()
     }
 
     /// 推一帧。返回这之前在不在动。
     pub(super) fn step(&mut self, seconds: f64) -> bool {
         let moving = !self.is_settled();
         self.behind.step(seconds);
+        self.appear.step(seconds);
         moving
     }
 }

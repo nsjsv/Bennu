@@ -10,7 +10,7 @@ use super::toolbar_file_drop::DroppedFilesCommand;
 use super::toolbar_icons::ToolbarGlyph;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
-use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode, Message};
+use crate::model::{BrowserLocation, BrowserPaneLayout, Message};
 use crate::operation_history::HistoryDirection;
 use crate::right_dock::DockPanel;
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
@@ -284,15 +284,11 @@ impl FileBrowser {
 
     fn command_is_on(&self, action: ShortcutAction) -> bool {
         use ShortcutAction as A;
+        if let Some(mode) = action.view_mode() {
+            return self.tab().chosen_view_mode() == mode;
+        }
         let dock = self.right_dock.layout();
         match action {
-            A::ColumnsView => self.tab().chosen_view_mode() == BrowserViewMode::Columns,
-            A::ListView => self.tab().chosen_view_mode() == BrowserViewMode::List,
-            A::IconsView => self.tab().chosen_view_mode() == BrowserViewMode::Icons,
-            A::GalleryView => self.tab().chosen_view_mode() == BrowserViewMode::Gallery,
-            A::CompactView => self.tab().chosen_view_mode() == BrowserViewMode::Compact,
-            A::TilesView => self.tab().chosen_view_mode() == BrowserViewMode::Tiles,
-            A::ContentView => self.tab().chosen_view_mode() == BrowserViewMode::Content,
             A::ToggleRightDock => dock.is_visible(),
             A::TogglePreviewPanel => dock.shows(DockPanel::Preview),
             A::ToggleInfoPanel => dock.shows(DockPanel::Info),

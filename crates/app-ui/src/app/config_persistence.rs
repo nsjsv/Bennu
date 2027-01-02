@@ -8,7 +8,7 @@ use crate::commands::{save_app_config_command, save_user_preferences_command};
 use crate::config;
 use crate::model::Message;
 use bennu_theme::file_icons::FileIconStyle;
-use bennu_theme::ColorSchemePreset;
+use bennu_theme::{AccentColor, ColorSchemePreset};
 use desktop_linux::IconTheme;
 
 impl FileBrowser {
@@ -20,6 +20,22 @@ impl FileBrowser {
             return Task::none();
         }
         self.user_config.color_scheme = preset;
+        // 选这一套就是要系统的强调色，自己挑的让开。
+        if preset == ColorSchemePreset::System {
+            self.user_config.accent_color = AccentColor::Scheme;
+        }
+        self.persist_user_preferences_command()
+    }
+
+    /// 自己挑强调色。正用着「系统强调色」那套时换回默认配色：两套只差这个颜色，挑了就不是系统的了。
+    pub(super) fn select_accent_color(&mut self, accent: AccentColor) -> Task<Message> {
+        if self.user_config.accent_color == accent {
+            return Task::none();
+        }
+        self.user_config.accent_color = accent;
+        if self.user_config.color_scheme == ColorSchemePreset::System {
+            self.user_config.color_scheme = ColorSchemePreset::Default;
+        }
         self.persist_user_preferences_command()
     }
 

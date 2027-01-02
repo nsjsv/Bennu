@@ -48,6 +48,8 @@ pub enum Dot {
     Hue(f32),
     /// 和标签色一样亮的灰。
     Gray,
+    /// 就是这个颜色，深浅都不变（设置里挑颜色的）。
+    Exact(Color),
 }
 
 impl Dot {
@@ -55,6 +57,7 @@ impl Dot {
         match self {
             Dot::Hue(hue) => palette.tag(hue),
             Dot::Gray => palette.tag_gray(),
+            Dot::Exact(color) => color,
         }
     }
 }

@@ -660,6 +660,7 @@ impl FileBrowser {
             }
             Message::ThemeModeSelected(theme_mode) => self.select_theme_mode(theme_mode),
             Message::FileIconStyleSelected(style) => self.select_file_icon_style(style),
+            Message::AccentColorSelected(accent) => self.select_accent_color(accent),
             Message::ColorSchemePresetSelected(color_scheme) => {
                 self.select_color_scheme_preset(color_scheme)
             }

@@ -101,16 +101,14 @@ impl<S: 'static> Widget<S> for DockCell {
         }
         // 只有一个面板时头是一整条小标题，底下不垫。
         let (left, right) = match heads.len() {
-            1 => {
-                self.block.vanish();
-                (0.0, 0.0)
-            }
+            1 => self.block.leave(),
             _ => {
                 let (chosen, left, right) = self.drawn[self.active];
                 self.block.follow(chosen, left, right)
             }
         };
         let tab = rects[self.active];
+        cx.fade(*block, self.block.opacity());
         cx.measure(*block, Constraints::tight(right - left, tab.height as f32));
         cx.place(*block, left, tab.y as f32);
         if !self.moved.is_settled() || !self.block.is_settled() {

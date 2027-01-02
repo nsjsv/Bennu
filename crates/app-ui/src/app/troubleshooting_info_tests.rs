@@ -7,6 +7,7 @@ fn app() -> AppSummary {
         interface_scale: 1.0,
         theme_mode: "dark",
         color_scheme: "default",
+        accent_color: "scheme",
         language_setting: "system",
     }
 }
@@ -30,7 +31,7 @@ fn text_lists_the_environment_line_by_line() {
              Renderer: CPU\n\
              Startup probe: vulkan, GPU preference: display\n\
              Scale: window 1.25, interface 1.00\n\
-             Theme: dark, color scheme default\n\
+             Theme: dark, color scheme default, accent scheme\n\
              Language: system (zh_CN.UTF-8)",
             env!("CARGO_PKG_VERSION")
         )

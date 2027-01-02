@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::network_connections::SavedNetworkConnection;
 use crate::shortcuts::ShortcutConfig;
-use bennu_theme::{ColorSchemePreset, ThemeMode};
+use bennu_theme::{AccentColor, ColorSchemePreset, ThemeMode};
 
 mod app_config;
 pub(crate) use app_config::{
@@ -371,6 +371,7 @@ pub(crate) struct UserConfig {
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
+    pub(crate) accent_color: AccentColor,
     /// 可点的控件上显示手形指针；关掉时只有真链接显示手形。
     pub(crate) hand_pointer_on_controls: bool,
     /// 关掉时所有窗口的动画直接到位；系统要少动画时，开着也直接到位。
@@ -535,6 +536,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
+        accent_color: AccentColor::default(),
         hand_pointer_on_controls: false,
         animations: true,
         gpu_use: bennu_tondo::GpuUse::default(),
@@ -619,6 +621,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
+        accent_color: AccentColor::default(),
         hand_pointer_on_controls: false,
         animations: true,
         gpu_use: bennu_tondo::GpuUse::default(),

@@ -110,6 +110,7 @@ mod sidebar_resize;
 pub(crate) mod slow_ui_trace;
 pub(crate) use modal::Modal;
 mod sidebar_order;
+mod size_shares;
 mod smart_extract;
 mod smart_folders;
 pub(crate) mod space_shortage;
@@ -527,9 +528,10 @@ impl FileBrowser {
     pub(crate) fn color_scheme_roles(
         &self,
         color_scheme: bennu_theme::ColorSchemePreset,
+        accent: bennu_theme::AccentColor,
     ) -> bennu_theme::UiColorRoles {
         self.application_theme
-            .scheme_roles(self.user_config.theme_mode, color_scheme)
+            .scheme_roles(self.user_config.theme_mode, color_scheme, accent)
     }
 
     pub(crate) fn system_accent_available(&self) -> bool {
@@ -553,8 +555,9 @@ impl FileBrowser {
     }
 
     pub(crate) fn theme(&self, _window: window::Id) -> bennu_theme::UiColorRoles {
+        let config = &self.user_config;
         self.application_theme
-            .active(self.user_config.theme_mode, self.user_config.color_scheme)
+            .active(config.theme_mode, config.color_scheme, config.accent_color)
     }
 
     /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。

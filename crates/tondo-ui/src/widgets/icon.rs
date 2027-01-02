@@ -407,6 +407,9 @@ pub struct IconButton<S: 'static> {
     destructive: bool,
     /// 切换按钮开着（正在从手机接收这类开了就一直在做的）：垫一块强调色的淡底。
     toggled: bool,
+    ground: Ground,
+    /// 开着的样子显出来几成：开、关都化过去。
+    lit: Spring,
     /// 按下去的那件事还在做（刷新这一轮还没完）：图标一直转，点不了。
     busy: bool,
     /// 图标转到第几圈的哪儿（0..1）：忙完了接着转到正位才停，不一下跳回去。
@@ -423,6 +426,14 @@ enum Weight {
     Prominent,
     /// 附带的（小标题旁的「+」、一行里的箭头）：小一圈，平时颜色淡，指针停上来才和字一样亮。
     Minor,
+}
+
+/// 开着时垫在底下的那块谁画。
+#[derive(Clone, Copy, PartialEq)]
+enum Ground {
+    Own,
+    /// 它在的那一排画：换了选着的滑过去。
+    Row,
 }
 
 /// 忙着时图标转一圈多久（秒）。
@@ -449,6 +460,8 @@ pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
         weight: Weight::Regular,
         destructive: false,
         toggled: false,
+        ground: Ground::Own,
+        lit: Spring::new(0.0, SpringParams::FADE),
         busy: false,
         turned: 0.0,
         on_press: None,
@@ -514,7 +527,15 @@ impl<S: 'static> IconButton<S> {
     /// 当切换按钮用：`on` 时垫一块强调色的淡底，读屏软件念「按下」。
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
+        self.lit.jump_to(f64::from(u8::from(on)));
         self
+    }
+
+    /// 挨着的几个里选一个（[`crate::choice_row`]、[`crate::OverflowRow::chosen`]），`on` 是选着它：和 [`Self::toggled`] 一样，
+    /// 只是底下那块由那一排画，从一个滑到另一个。
+    pub fn chosen_in_row(mut self, on: bool) -> Self {
+        self.ground = Ground::Row;
+        self.toggled(on)
     }
 
     /// 按了以后的事还在做：图标照常的颜色一直转，点不了，读屏软件念「忙」。不再给它 `on_press`。
@@ -541,7 +562,8 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         let mut change = Change::paint_if(&looks(self), &looks(&incoming));
         // 开没开读屏软件也要知道；忙不忙还要转起来或者转到正位。
         if self.toggled != incoming.toggled {
-            change |= Change::ACCESS;
+            self.lit.set_target(incoming.lit.target());
+            change |= Change::ACCESS | Change::ANIMATE;
         }
         if self.busy != incoming.busy {
             change |= Change::ACCESS | Change::ANIMATE;
@@ -571,6 +593,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         self.weight = incoming.weight;
         self.destructive = incoming.destructive;
         self.toggled = incoming.toggled;
+        self.ground = incoming.ground;
         self.busy = incoming.busy;
         self.on_press = incoming.on_press;
         change
@@ -647,8 +670,10 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             };
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), fill);
         }
-        if self.toggled {
-            painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), palette.accent_soft);
+        let lit = self.lit.value().clamp(0.0, 1.0) as f32;
+        if lit > 0.0 && self.ground == Ground::Own {
+            let ground = palette.accent_soft.faded(lit);
+            painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), ground);
         }
         let layer = match self.destructive {
             true => palette.danger_soft.faded(hover_layer.max(press)),
@@ -672,9 +697,13 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             _ if prominent => palette.on_accent,
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
-            (true, false) if self.toggled => palette.on_accent_soft,
-            (true, false) if self.weight == Weight::Minor => palette.muted.mix(palette.text, hover),
-            (true, false) => palette.text,
+            (true, false) => {
+                let unlit = match self.weight {
+                    Weight::Minor => palette.muted.mix(palette.text, hover),
+                    Weight::Regular | Weight::Prominent => palette.text,
+                };
+                unlit.mix(palette.on_accent_soft, lit)
+            }
         };
         let color = color.faded(bare);
         let turn = (self.turned * std::f64::consts::TAU) as f32;
@@ -741,6 +770,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             self.bare.step(seconds);
             animation.change |= Change::LAYOUT | Change::PAINT;
             animation.running |= !self.bare.is_settled();
+        }
+        if !self.lit.is_settled() {
+            self.lit.step(seconds);
+            animation.change |= Change::PAINT;
+            animation.running |= !self.lit.is_settled();
         }
         if self.busy || self.turned > 0.0 {
             let turned = self.turned + seconds / SPIN;

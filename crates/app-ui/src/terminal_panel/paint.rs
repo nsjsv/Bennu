@@ -366,6 +366,7 @@ mod tests {
         bennu_theme::ApplicationTheme::new(bennu_theme::SystemLook::reported(true, None)).active(
             bennu_theme::ThemeMode::Dark,
             bennu_theme::ColorSchemePreset::Default,
+            bennu_theme::AccentColor::Scheme,
         )
     }
 

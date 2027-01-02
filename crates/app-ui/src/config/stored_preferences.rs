@@ -202,6 +202,9 @@ pub(crate) struct StoredUserPreferences {
     pub theme_mode: String,
     #[serde(default = "default_color_scheme")]
     pub color_scheme: String,
+    /// 自己挑的强调色；None = 还没挑过，跟着配色。
+    #[serde(default)]
+    pub accent_color: Option<String>,
     /// 可点的控件上显示手形指针；None = 还没改过，用默认（关）。
     #[serde(default)]
     pub hand_pointer_on_controls: Option<bool>,
@@ -416,6 +419,7 @@ impl Default for StoredUserPreferences {
             last_search_scope: None,
             theme_mode: default_theme_mode(),
             color_scheme: default_color_scheme(),
+            accent_color: None,
             hand_pointer_on_controls: None,
             animations: None,
             gpu_acceleration: false,

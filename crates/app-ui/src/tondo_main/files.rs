@@ -14,9 +14,9 @@ use file_operations::IncomingMember;
 use tondo::{DragOrigin, Image, KeyInput, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
-    list, menu_item, progress_ring, row, see_through, space, swap, tag_strip, text, unfold, Align,
-    Column, Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder,
-    TextSize, Tone,
+    list, menu_item, progress_ring, row, see_through, share_line, space, swap, tag_strip, text,
+    unfold, Align, Column, Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection,
+    SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
@@ -485,6 +485,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let row_height = (search_rows::row_height(location, ROW_HEIGHT) * scale).round();
     let icon_side = (ROW_ICON * scale).round();
     let items = browser.list_items(pane);
+    let largest = browser.largest_listed(pane);
     let list = details(items.item_count(), row_height, columns, {
         let items = Rc::clone(&items);
         let kinds = Rc::clone(&kinds);
@@ -493,7 +494,14 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             let kind = kinds[column];
             match items.row(view, items.item_row(item)).expect("项都在行流里") {
                 ListTransferRow::Entry { visible } => {
-                    entry_cell(shell, pane, visible.entry, kind, icon_side)
+                    let cell = entry_cell(shell, pane, visible.entry, kind, icon_side);
+                    match kind {
+                        ListColumnKind::Size => {
+                            let share = |largest| shell.browser.share_of(largest, visible.entry);
+                            share_line(cell, largest.map(share))
+                        }
+                        _ => cell,
+                    }
                 }
                 ListTransferRow::DirectoryStatusRow { status, .. } => match kind {
                     ListColumnKind::Name => status_line(status),

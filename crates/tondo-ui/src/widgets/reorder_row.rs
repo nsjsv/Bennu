@@ -260,11 +260,9 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 let end = starts[seat] + sizes[seat].width;
                 self.block.follow(tabs[seat], starts[seat], end)
             }
-            None => {
-                self.block.vanish();
-                (0.0, 0.0)
-            }
+            None => self.block.leave(),
         };
+        cx.fade(block, self.block.opacity());
         cx.measure(block, Constraints::tight(right - left, height));
         cx.place(block, left - scrolled, 0.0);
         if self.slide.is_moving() || !self.block.is_settled() {

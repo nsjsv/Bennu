@@ -805,3 +805,26 @@ fn menu_buttons_stored_before_they_existed_fall_back_and_unknown_ones_are_noted(
         vec!["context_menu_layouts"]
     );
 }
+
+/// 没挑过强调色的老设置跟着配色；读不懂的说出来；挑了的存下来再读还是它。
+#[test]
+fn the_accent_color_follows_the_scheme_until_chosen() {
+    let default = default_user_config();
+    let read = |stored| UserPreferences::from_stored(stored, &default);
+    let untouched = read(StoredUserPreferences::default());
+    assert_eq!(untouched.preferences.accent_color, AccentColor::Scheme);
+    assert!(untouched.unrecognized.into_keys().is_empty());
+
+    let mut config = default_user_config();
+    config.accent_color = AccentColor::Teal;
+    let mut stored = UserPreferences::from_user_config(&config).to_stored();
+    assert_eq!(
+        read(stored.clone()).preferences.accent_color,
+        AccentColor::Teal
+    );
+
+    stored.accent_color = Some("sepia".to_owned());
+    let unreadable = read(stored);
+    assert_eq!(unreadable.preferences.accent_color, AccentColor::Scheme);
+    assert_eq!(unreadable.unrecognized.into_keys(), vec!["accent_color"]);
+}

@@ -155,7 +155,7 @@ pub(crate) fn status_bar<H: PreviewHost>(host: &H, document: &TextPreviewDocumen
             .tone(Tone::Muted),
     )
     .padding(Edges::symmetric(ITEM_PADDING.0, ITEM_PADDING.1));
-    let bar = overflow_row(items, more, move |host: &H, folded| {
+    let bar = overflow_row(items, more, tr!("More"), move |host: &H, folded| {
         folded
             .iter()
             .map(|index| {

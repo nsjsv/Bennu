@@ -73,7 +73,7 @@ impl ThemeMode {
     }
 }
 
-pub use catalog::ColorSchemePreset;
+pub use catalog::{AccentColor, ColorSchemePreset};
 pub use matugen::{parse_matugen_colors, read_matugen_colors_file, MatugenColors};
 pub use scheme::label_on;
 
@@ -154,8 +154,13 @@ impl ApplicationTheme {
     }
 
     /// 所有窗口的主题都从这里来：选中的配色在当前深浅下的三色，经同一个层次计算。
-    pub fn active(&self, theme_mode: ThemeMode, color_scheme: ColorSchemePreset) -> UiColorRoles {
-        self.scheme_roles(theme_mode, color_scheme)
+    pub fn active(
+        &self,
+        theme_mode: ThemeMode,
+        color_scheme: ColorSchemePreset,
+        accent: AccentColor,
+    ) -> UiColorRoles {
+        self.scheme_roles(theme_mode, color_scheme, accent)
     }
 
     /// 设置页缩略图用：与 `active` 同源，不会和真正换上的颜色有出入。
@@ -163,12 +168,16 @@ impl ApplicationTheme {
         &self,
         theme_mode: ThemeMode,
         color_scheme: ColorSchemePreset,
+        accent: AccentColor,
     ) -> UiColorRoles {
         let mode = self.effective_mode(theme_mode);
-        let colors = match (color_scheme, &self.matugen) {
+        let mut colors = match (color_scheme, &self.matugen) {
             (ColorSchemePreset::Matugen, Some(matugen)) => matugen.for_mode(mode),
             _ => presets::colors(color_scheme, mode, self.system.accent),
         };
+        if let Some(chosen) = accent.color(mode) {
+            colors.accent = chosen;
+        }
         UiColorRoles::derive(mode, colors)
     }
 

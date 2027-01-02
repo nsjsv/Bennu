@@ -12,9 +12,9 @@ use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::window_controls::window_controls;
 use bennu_ui_types::window;
 use tondo_ui::{
-    container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, squeeze,
-    suggestions, swap, text, text_input, tooltip, with_pointer, Align, Corner, Edges, Element,
-    PointerShape, Tone, WindowState,
+    choice_row, container, drag_window, fill, gestures, icon, icon_button, item, row,
+    scroll_across, squeeze, suggestions, swap, text, text_input, tooltip, with_pointer, Align,
+    Corner, Edges, Element, PointerShape, Tone, WindowState,
 };
 
 use super::PortalShell;
@@ -64,7 +64,7 @@ pub(super) fn toolbar(
         items.push(super::editing::new_folder_button(shell, portal, session));
     }
     items.push(search(shell, portal, session));
-    for (mode, glyph, name) in [
+    let views = [
         (
             PickerViewMode::Columns,
             IconSymbol::Columns,
@@ -72,12 +72,16 @@ pub(super) fn toolbar(
         ),
         (PickerViewMode::List, IconSymbol::List, tr!("List View")),
         (PickerViewMode::Icons, IconSymbol::Grid, tr!("Icons View")),
-    ] {
-        let chosen = icon_button(symbol(glyph))
-            .toggled(session.chosen_view_mode() == mode)
+    ];
+    let viewed = session.chosen_view_mode();
+    let chosen = views.iter().position(|(mode, ..)| *mode == viewed);
+    let buttons = views.map(|(mode, glyph, name)| {
+        let button = icon_button(symbol(glyph))
+            .chosen_in_row(mode == viewed)
             .on_press(send(SessionMessage::ViewModeSelected { mode }));
-        items.push(tooltip(chosen, name).into());
-    }
+        tooltip(button, name).into()
+    });
+    items.push(choice_row(buttons.into(), chosen).gap(TOP_GAP).into());
     items.extend(window_controls(
         &shell.daemon.look.window_controls,
         WindowControlSide::Right,

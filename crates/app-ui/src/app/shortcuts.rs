@@ -7,9 +7,7 @@ use super::tags::TagMessage;
 use super::FileBrowser;
 use crate::actions::ActionId;
 use crate::config::{ViewDensityLevel, ViewDensityStep};
-use crate::model::{
-    AdvancedNewFolderMessage, BrowserViewMode, Message, PathSuggestionDirection, PendingOperation,
-};
+use crate::model::{AdvancedNewFolderMessage, Message, PathSuggestionDirection, PendingOperation};
 use crate::shortcuts::{
     fixed_key, CaptureRejection, CaptureSlot, FileContentKey, FixedKey, KeyArea, KeyPress,
     LetterMode, LiveKeymap, NamedKey, ShortcutAction, ShortcutCaptureState, ShortcutReach,
@@ -337,26 +335,15 @@ impl FileBrowser {
             ShortcutAction::PreviousTab => self.select_neighbor_tab(TabDirection::Left),
             ShortcutAction::MoveTabLeft => self.move_active_tab(TabDirection::Left),
             ShortcutAction::MoveTabRight => self.move_active_tab(TabDirection::Right),
-            ShortcutAction::ColumnsView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Columns)
-            }
-            ShortcutAction::ListView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::List)
-            }
-            ShortcutAction::IconsView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Icons)
-            }
-            ShortcutAction::GalleryView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Gallery)
-            }
-            ShortcutAction::CompactView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Compact)
-            }
-            ShortcutAction::TilesView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Tiles)
-            }
-            ShortcutAction::ContentView => {
-                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Content)
+            ShortcutAction::ColumnsView
+            | ShortcutAction::ListView
+            | ShortcutAction::IconsView
+            | ShortcutAction::GalleryView
+            | ShortcutAction::CompactView
+            | ShortcutAction::TilesView
+            | ShortcutAction::ContentView => {
+                let mode = action.view_mode().expect("都是换看法的");
+                self.select_browser_view_mode(self.active_pane_id(), mode)
             }
             ShortcutAction::ZoomIn => {
                 self.change_active_view_density(|density| density.step(ViewDensityStep::Increase))

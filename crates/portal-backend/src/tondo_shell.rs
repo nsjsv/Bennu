@@ -526,6 +526,7 @@ impl App for PortalShell {
         bennu_tondo::theme::of(
             &look.theme,
             look.color_scheme,
+            look.accent_color,
             look.sidebar_style,
             look.window_transparency,
             look.corner_roundness,

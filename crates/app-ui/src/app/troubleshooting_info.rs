@@ -19,6 +19,7 @@ pub(crate) struct AppSummary {
     pub(crate) interface_scale: f32,
     pub(crate) theme_mode: &'static str,
     pub(crate) color_scheme: &'static str,
+    pub(crate) accent_color: &'static str,
     pub(crate) language_setting: &'static str,
 }
 
@@ -108,8 +109,8 @@ pub(crate) fn troubleshooting_text(
             app.interface_scale
         ),
         format!(
-            "Theme: {}, color scheme {}",
-            app.theme_mode, app.color_scheme
+            "Theme: {}, color scheme {}, accent {}",
+            app.theme_mode, app.color_scheme, app.accent_color
         ),
         format!(
             "Language: {} ({})",
@@ -148,6 +149,7 @@ impl FileBrowser {
             interface_scale: self.interface_scale(),
             theme_mode: config.theme_mode.config_value(),
             color_scheme: config.color_scheme.config_value(),
+            accent_color: config.accent_color.config_value(),
             language_setting: config.language_setting.config_value(),
         }
     }

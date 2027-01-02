@@ -7,7 +7,7 @@
 //! 只动明度、不动色相，推到够清楚为止；配色给的够清楚就原样用。
 
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
-use bennu_theme::{label_on, AppearanceMode, ColorSchemePreset, UiColorRoles};
+use bennu_theme::{label_on, AccentColor, AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
 use tondo::{Backdrop, Color, PointerShape};
 use tondo_ui::{Dot, Grounds, Palette, Theme, Tint, HOVER_LAYER};
@@ -26,10 +26,11 @@ const SELECTED_TEXT_CONTRAST: f32 = 4.5;
 /// 选中的和悬停的至少差多少：一眼分得出。
 const SELECTED_FROM_HOVERED: f32 = 1.25;
 
-/// 用户现在的配色：`roles` 是这套配色按现在的深浅铺开的颜色，`preset` 是选的哪一套。
+/// 用户现在的配色：`roles` 是这套配色按现在的深浅铺开的颜色，`preset` 是选的哪一套，`accent` 是挑的强调色。
 pub fn of(
     roles: &UiColorRoles,
     preset: ColorSchemePreset,
+    accent: AccentColor,
     sidebar: SidebarStyle,
     transparency: WindowTransparency,
     roundness: CornerRoundness,
@@ -41,16 +42,21 @@ pub fn of(
     };
     theme.clickable_pointer = clickable_pointer;
     theme.palette.see_through = transparency.amount();
-    theme.palette = match preset {
-        ColorSchemePreset::Default => legible(&theme.palette),
-        ColorSchemePreset::System => accented(&theme.palette, roles.primary),
-        ColorSchemePreset::Claude
-        | ColorSchemePreset::Catppuccin
-        | ColorSchemePreset::Everforest
-        | ColorSchemePreset::Gruvbox
-        | ColorSchemePreset::Nord
-        | ColorSchemePreset::TokyoNight
-        | ColorSchemePreset::Matugen => tinted(&theme.palette, roles),
+    theme.palette = match (preset, accent) {
+        (ColorSchemePreset::Default, AccentColor::Scheme) => legible(&theme.palette),
+        (ColorSchemePreset::Default | ColorSchemePreset::System, _) => {
+            accented(&theme.palette, roles.primary)
+        }
+        (
+            ColorSchemePreset::Claude
+            | ColorSchemePreset::Catppuccin
+            | ColorSchemePreset::Everforest
+            | ColorSchemePreset::Gruvbox
+            | ColorSchemePreset::Nord
+            | ColorSchemePreset::TokyoNight
+            | ColorSchemePreset::Matugen,
+            _,
+        ) => tinted(&theme.palette, roles),
     };
     match sidebar {
         // 贴着边的就是窗口底。
@@ -248,7 +254,8 @@ pub fn tag_dot(color: TagColor) -> Dot {
 mod tests {
     use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
     use bennu_theme::{
-        parse_matugen_colors, ApplicationTheme, ColorSchemePreset, SystemLook, ThemeMode,
+        parse_matugen_colors, AccentColor, ApplicationTheme, ColorSchemePreset, SystemLook,
+        ThemeMode,
     };
     use tondo::{Backdrop, Color, PointerShape};
     use tondo_ui::{Grounds, Palette, Theme, Tone, HOVER_LAYER};
@@ -256,7 +263,7 @@ mod tests {
     use super::of;
     use crate::rail::{rail_margin, RAIL_CORNER};
 
-    /// 每套配色（自动生成的用样例文件）、深浅两样；跟系统的多配几种难看清的强调色。
+    /// 每套配色（自动生成的用样例文件）、深浅两样，各配一遍能挑的强调色；跟系统的多配几种难看清的强调色。
     fn every_scheme(transparency: WindowTransparency) -> Vec<(String, Palette, Color)> {
         let mut schemes = ApplicationTheme::new(SystemLook::UNKNOWN);
         let generated = include_str!("../../bennu-theme/test-data/matugen.toml");
@@ -274,18 +281,20 @@ mod tests {
             .map(|preset| (preset, None))
             .chain(followed)
             .flat_map(|scheme| [(scheme, ThemeMode::Dark), (scheme, ThemeMode::Light)])
-            .map(|((preset, accent), mode)| {
+            .flat_map(|scheme| AccentColor::ALL.map(|chosen| (scheme, chosen)))
+            .map(|(((preset, accent), mode), chosen)| {
                 schemes.replace_system(SystemLook::reported(false, accent));
-                let roles = schemes.scheme_roles(mode, preset);
+                let roles = schemes.scheme_roles(mode, preset, chosen);
                 let theme = of(
                     &roles,
                     preset,
+                    chosen,
                     SidebarStyle::Floating,
                     transparency,
                     CornerRoundness::default(),
                     PointerShape::Default,
                 );
-                let name = format!("{preset:?} {accent:?} {mode:?}");
+                let name = format!("{preset:?} {accent:?} {mode:?} {chosen:?}");
                 (name, theme.palette, roles.background)
             })
             .collect()
@@ -367,12 +376,12 @@ mod tests {
                 true => Theme::dark().palette,
                 false => Theme::light().palette,
             };
-            if name.starts_with("Default") {
+            if name.starts_with("Default") && name.ends_with("Scheme") {
                 assert_eq!(palette, base);
                 continue;
             }
-            // 跟系统的只在默认配色上换强调色，底也是 Tondo 那两套的。
-            let sheet = match name.starts_with("System") {
+            // 跟系统的、自己挑的只在默认配色上换强调色，底也是 Tondo 那两套的。
+            let sheet = match name.starts_with("System") || name.starts_with("Default") {
                 true => base.card,
                 false => background,
             };
@@ -394,12 +403,16 @@ mod tests {
     /// 悬浮的侧栏和窗口的圆角同心：窗口的圆角正好大出侧栏四周空的那一圈；嵌入的窗口圆角不变。
     #[test]
     fn a_floating_rail_shares_its_corner_centre_with_the_window() {
-        let roles = ApplicationTheme::new(SystemLook::UNKNOWN)
-            .scheme_roles(ThemeMode::Light, ColorSchemePreset::Default);
+        let roles = ApplicationTheme::new(SystemLook::UNKNOWN).scheme_roles(
+            ThemeMode::Light,
+            ColorSchemePreset::Default,
+            AccentColor::Scheme,
+        );
         let radius = |sidebar, roundness| {
             of(
                 &roles,
                 ColorSchemePreset::Default,
+                AccentColor::Scheme,
                 sidebar,
                 WindowTransparency::default(),
                 roundness,
@@ -431,10 +444,11 @@ mod tests {
     fn an_embedded_rail_is_the_window_ground_in_every_scheme() {
         let schemes = ApplicationTheme::new(SystemLook::reported(true, None));
         for preset in ColorSchemePreset::ALL {
-            let roles = schemes.scheme_roles(ThemeMode::Dark, preset);
+            let roles = schemes.scheme_roles(ThemeMode::Dark, preset, AccentColor::Scheme);
             let theme = of(
                 &roles,
                 preset,
+                AccentColor::Scheme,
                 SidebarStyle::Embedded,
                 WindowTransparency::default(),
                 CornerRoundness::default(),

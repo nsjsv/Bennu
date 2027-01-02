@@ -658,14 +658,13 @@ fn a_filter_bar_works_on_its_own_side_of_the_split() {
         (true, false)
     );
 
-    // 顶上的、在哪找的，第三个是类型。
-    let types = window
-        .runtime
-        .bounds_of::<tondo_ui::MenuButton<MainShell>>(MAIN_WINDOW)[2];
-    window.press(
-        (f64::from(types.x + 8), f64::from(types.y + 8)),
-        PointerButton::Primary,
-    );
+    let types = window.runtime.accessibility_tree(MAIN_WINDOW).nodes;
+    let types = types
+        .iter()
+        .find(|(_, node)| node.has_popup().is_some() && node.label() == Some(&tr!("All types")))
+        .and_then(|(_, node)| node.bounds())
+        .expect("有筛类型的");
+    window.press((types.x0 + 8.0, types.y0 + 8.0), PointerButton::Primary);
     assert!(window.menu_is_open());
     window.key(Key::Down);
     window.key(Key::Enter);

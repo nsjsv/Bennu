@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use bennu_theme::{ColorSchemePreset, MatugenColors, SystemLook, ThemeMode};
+use bennu_theme::{AccentColor, ColorSchemePreset, MatugenColors, SystemLook, ThemeMode};
 use bennu_ui_types::keyboard;
 use bennu_ui_types::{mouse, window, Point};
 use desktop_linux::{
@@ -626,6 +626,7 @@ pub(crate) enum Message {
     SettingsResetCanceled,
     ThemeModeSelected(ThemeMode),
     ColorSchemePresetSelected(ColorSchemePreset),
+    AccentColorSelected(AccentColor),
     WindowControlVisibilityToggled(WindowControlKind),
     /// 设置里的标题栏预览上拖完一个按钮：放到 `side`，排在 `before` 前面（`None` 排在这一边最后）。
     WindowControlPlaced {

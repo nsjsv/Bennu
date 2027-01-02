@@ -20,8 +20,8 @@ use crate::app::toolbar::{
     HEADER_HEIGHT, SEARCHING_INPUT_WIDTH, SEARCH_INPUT_WIDTH, SECOND_ROW_HEIGHT,
 };
 use crate::app::toolbar_icons::ToolbarGlyph;
-use crate::model::Message;
-use crate::shortcuts::KeyPress;
+use crate::model::{BrowserViewMode, Message};
+use crate::shortcuts::{KeyPress, ShortcutTarget};
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::update_dot::update_dot;
 use crate::view::keyboard_status;
@@ -127,22 +127,51 @@ fn items_strip(
         .map(|(_, (_, item))| item.clone())
         .collect();
     let addressed = items.contains(&ToolbarItem::AddressBar);
+    let element = |item: &ToolbarItem| match view_mode(item) {
+        Some(mode) => view_button(shell, item, mode),
+        None => item_element(shell, item),
+    };
     let elements = items
         .iter()
-        .map(|item| (item_element(shell, item), yields(item, addressed)))
+        .map(|item| (element(item), yields(item, addressed)))
         .collect();
+    let viewed = Some(browser.tab().chosen_view_mode());
+    let chosen = items.iter().position(|item| view_mode(item) == viewed);
     let more = container(icon(shell.pictures.symbol(IconSymbol::ChevronsRight)))
         .center()
         .width(MORE_SIDE)
         .height(MORE_SIDE);
-    overflow_row(elements, more, move |shell: &MainShell, folded| {
-        folded
-            .iter()
-            .map(|index| folded_item(shell, &items[*index]))
-            .collect()
-    })
+    overflow_row(
+        elements,
+        more,
+        tr!("More"),
+        move |shell: &MainShell, folded| {
+            folded
+                .iter()
+                .map(|index| folded_item(shell, &items[*index]))
+                .collect()
+        },
+    )
     .gap(gap(bar))
+    .chosen(chosen)
     .into()
+}
+
+/// 换看法的按钮换成哪一种。
+fn view_mode(item: &ToolbarItem) -> Option<BrowserViewMode> {
+    match item {
+        ToolbarItem::Button(ShortcutTarget::Builtin(action)) => action.view_mode(),
+        _ => None,
+    }
+}
+
+/// 换看法的按钮：现在这一种底下垫的那块在一排里滑（[`tondo_ui::OverflowRow::chosen`]）。
+fn view_button(shell: &MainShell, item: &ToolbarItem, mode: BrowserViewMode) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let press = browser.toolbar_press(item).expect("是个按钮");
+    let button = glyph_button(shell, &press.icon);
+    let button = button.chosen_in_row(browser.tab().chosen_view_mode() == mode);
+    hinted(shell, item, button, press)
 }
 
 /// 一行里各项之间空多少（逻辑像素）。
@@ -201,7 +230,7 @@ fn folded_item(shell: &MainShell, item: &ToolbarItem) -> MenuItem<MainShell> {
 pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let browser = &shell.browser;
     if let Some(press) = browser.toolbar_press(item) {
-        let pressed = pressable(shell, press, item_keys(shell, item));
+        let pressed = pressable(shell, item, press);
         return match browser.toolbar_item_drop_target(item) {
             Some(target) => dropped_into(pressed, target).lit(Corner::Control).into(),
             None => pressed,
@@ -286,25 +315,29 @@ pub(super) fn glyph_face(
     }
 }
 
-/// 能按的一项：开着的画成按下去的样子，这一刻做不了的不接按。
-fn pressable(shell: &MainShell, press: ToolbarPress, keys: Option<String>) -> Element<MainShell> {
-    let mut pressed = glyph_button(shell, &press.icon);
-    match press.state {
-        ToolbarButtonState::Ready => {}
-        ToolbarButtonState::Lit => pressed = pressed.toggled(true),
-        ToolbarButtonState::Unavailable => {
-            return tooltip(pressed, press.name)
-                .keys(keys.unwrap_or_default())
-                .into();
-        }
-    }
+/// 能按的一项：开着的画成按下去的样子。
+fn pressable(shell: &MainShell, item: &ToolbarItem, press: ToolbarPress) -> Element<MainShell> {
+    let button = glyph_button(shell, &press.icon);
+    let button = button.toggled(press.state == ToolbarButtonState::Lit);
+    hinted(shell, item, button, press)
+}
+
+/// `button` 停一会儿说名字和快捷键，按了做 `press` 的那件事；这一刻做不了的不接按。
+fn hinted(
+    shell: &MainShell,
+    item: &ToolbarItem,
+    button: IconButton<MainShell>,
+    press: ToolbarPress,
+) -> Element<MainShell> {
     let message = press.message;
-    tooltip(
-        pressed.on_press(move |shell: &mut MainShell| shell.dispatch(message.clone())),
-        press.name,
-    )
-    .keys(keys.unwrap_or_default())
-    .into()
+    let button = match press.state {
+        ToolbarButtonState::Ready | ToolbarButtonState::Lit => {
+            button.on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+        }
+        ToolbarButtonState::Unavailable => button,
+    };
+    let keys = item_keys(shell, item).unwrap_or_default();
+    tooltip(button, press.name).keys(keys).into()
 }
 
 /// 搜索框拿着焦点时下面列出最近搜过的词：点一条再搜它，右边的叉从记录里拿掉，末尾一条全清掉。

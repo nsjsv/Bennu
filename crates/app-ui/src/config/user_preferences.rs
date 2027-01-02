@@ -36,7 +36,7 @@ use bennu_preview::preview_config::{
 use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
-use bennu_theme::{ColorSchemePreset, ThemeMode};
+use bennu_theme::{AccentColor, ColorSchemePreset, ThemeMode};
 use bennu_tondo::GpuUse;
 
 use list_view_storage::{list_view_preferences_from_stored, stored_list_view_columns};
@@ -102,6 +102,7 @@ pub(crate) struct UserPreferences {
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
+    pub(crate) accent_color: AccentColor,
     pub(crate) hand_pointer_on_controls: bool,
     pub(crate) animations: bool,
     pub(crate) gpu_use: GpuUse,
@@ -184,6 +185,7 @@ impl UserPreferences {
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
+            accent_color: config.accent_color,
             hand_pointer_on_controls: config.hand_pointer_on_controls,
             animations: config.animations,
             gpu_use: config.gpu_use,
@@ -265,6 +267,7 @@ impl UserPreferences {
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
+        config.accent_color = self.accent_color;
         config.hand_pointer_on_controls = self.hand_pointer_on_controls;
         config.animations = self.animations;
         config.gpu_use = self.gpu_use;
@@ -390,6 +393,7 @@ impl UserPreferences {
         });
         stored.theme_mode = self.theme_mode.config_value().to_owned();
         stored.color_scheme = self.color_scheme.config_value().to_owned();
+        stored.accent_color = Some(self.accent_color.config_value().to_owned());
         stored.hand_pointer_on_controls = Some(self.hand_pointer_on_controls);
         stored.animations = Some(self.animations);
         stored.gpu_use = Some(self.gpu_use.config_value().to_owned());
@@ -442,6 +446,14 @@ impl UserPreferences {
                 default_preferences.theme_mode,
                 default_preferences.color_scheme,
             ),
+        };
+        let accent_color = match &stored.accent_color {
+            Some(stored) => unrecognized.value_or_default(
+                "accent_color",
+                AccentColor::from_config_value(stored),
+                default_preferences.accent_color,
+            ),
+            None => default_preferences.accent_color,
         };
         let startup_location_policy = unrecognized.value_or_default(
             "startup_location",
@@ -678,6 +690,7 @@ impl UserPreferences {
             }),
             theme_mode,
             color_scheme,
+            accent_color,
             hand_pointer_on_controls: stored
                 .hand_pointer_on_controls
                 .unwrap_or(default_preferences.hand_pointer_on_controls),

@@ -1,9 +1,11 @@
-//! 「更多」的菜单开着时，这一排变了、窗口变了：菜单里总是现在收进去的那几个。
+//! 「更多」的菜单开着时，这一排变了、窗口变了：菜单里总是现在收进去的那几个。几个里选一个的，底下那块滑过去。
 
 use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, Size};
 
 use super::harness::Harness;
-use crate::{menu_item, overflow_row, space, text, App, Element, WindowId, Yields, MAIN_WINDOW};
+use crate::{
+    choice_row, menu_item, overflow_row, space, text, App, Element, WindowId, Yields, MAIN_WINDOW,
+};
 
 const HEIGHT: u32 = 400;
 const TILE: f32 = 40.0;
@@ -23,12 +25,17 @@ impl App for Bar {
         let items = items.chain([(tile(&count), Yields::Never)]).collect();
         let names = self.names.clone();
         crate::column![
-            overflow_row(items, space(TILE, TILE), move |_: &Bar, folded| {
-                let pick = |name: &'static str| {
-                    menu_item(name).on_press(move |bar: &mut Bar| bar.picked.push(name))
-                };
-                folded.iter().map(|index| pick(names[*index])).collect()
-            }),
+            overflow_row(
+                items,
+                space(TILE, TILE),
+                "更多",
+                move |_: &Bar, folded| {
+                    let pick = |name: &'static str| {
+                        menu_item(name).on_press(move |bar: &mut Bar| bar.picked.push(name))
+                    };
+                    folded.iter().map(|index| pick(names[*index])).collect()
+                }
+            ),
             space(1.0, 1.0),
         ]
         .into()
@@ -103,4 +110,56 @@ fn an_open_overflow_menu_follows_what_is_folded_now() {
         "都放得下，菜单收起了"
     );
     assert_eq!(menu_height(&harness), None);
+}
+
+struct Choices(Option<usize>);
+
+impl App for Choices {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let tiles = (0..3).map(|_| space(TILE, TILE).into()).collect();
+        crate::column![choice_row(tiles, self.0), space(1.0, 1.0)].into()
+    }
+}
+
+/// 三格各自正中的颜色。
+fn grounds(harness: &Harness<Choices>) -> [[u8; 4]; 3] {
+    [0, 1, 2].map(|tile| harness.pixel(20 + 40 * tile, 20))
+}
+
+/// 换了选着的，底下那块从原来那个滑到新的那个，经过中间。
+#[test]
+fn the_ground_slides_from_one_choice_to_the_next() {
+    let mut harness = Harness::new(Choices(Some(0)), 200, 60);
+    harness.settle();
+    let [ground, bare, _] = grounds(&harness);
+    assert_ne!(ground, bare);
+    harness.change(|choices| choices.0 = Some(2));
+    let mut crossed = false;
+    while harness.wants_frame() {
+        harness.frame();
+        crossed |= grounds(&harness)[1] == ground;
+    }
+    assert!(crossed, "从中间那个底下经过");
+    assert_eq!(grounds(&harness), [bare, bare, ground]);
+}
+
+/// 一个都没选着了，那块在原处淡掉；再选上别的时在那里淡出来，不从老地方滑过去。
+#[test]
+fn the_ground_fades_where_it_was_when_nothing_is_chosen() {
+    let mut harness = Harness::new(Choices(Some(0)), 200, 60);
+    harness.settle();
+    let [ground, bare, _] = grounds(&harness);
+    harness.change(|choices| choices.0 = None);
+    harness.frame();
+    harness.frame();
+    assert_ne!(grounds(&harness)[0], bare, "不是一下没了");
+    harness.settle();
+    assert_eq!(grounds(&harness), [bare; 3]);
+
+    harness.change(|choices| choices.0 = Some(2));
+    while harness.wants_frame() {
+        harness.frame();
+        assert_eq!(grounds(&harness)[..2], [bare; 2]);
+    }
+    assert_eq!(grounds(&harness)[2], ground);
 }

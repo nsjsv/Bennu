@@ -3,10 +3,10 @@
 
 use std::rc::Rc;
 
-use tondo::FontWeight;
+use tondo::{Color, FontWeight};
 use tondo_ui::{
-    column, container, gathering, icon, item, row, rule, segmented, select, space, swap, text,
-    unfold, Align, Edges, Element, Icon, TextSize, Tone,
+    choice_row, column, container, dots, gathering, icon, icon_button, item, row, rule, segmented,
+    select, space, swap, text, tooltip, unfold, Align, Dot, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::app::WindowsApp;
@@ -19,6 +19,9 @@ pub(super) const ROW_INSET: f32 = 12.0;
 const ROW_HEIGHT: f32 = 44.0;
 /// 右边控件那一栏多宽：下拉框、输入框占满它，左边都对齐；开关、分段这些贴着右边。
 const CONTROL_WIDTH: f32 = 260.0;
+/// 一排颜色里每个圆点多大，两个之间多少（逻辑像素）：九个刚好占满右边那一栏。
+const COLOR_DOT: f32 = 16.0;
+const COLOR_GAP: f32 = 3.0;
 
 pub(super) type Item = Element<WindowsApp>;
 
@@ -311,6 +314,28 @@ impl<T: Clone + PartialEq + 'static> Choices<T> {
     pub(super) fn segmented(&self, message: impl Fn(T) -> Message + 'static) -> Item {
         segmented(self.names(), self.selected)
             .on_select(self.pick(message))
+            .into()
+    }
+
+    /// 一排圆点里挑一个颜色，`color_of` 是各项的颜色；指着写名字，选着的那个底下垫一块，换了滑过去。
+    pub(super) fn colors(
+        &self,
+        color_of: impl Fn(&T) -> Color,
+        message: impl Fn(T) -> Message,
+    ) -> Item {
+        let options = self.options.iter().enumerate();
+        let buttons = options.map(|(index, (value, name))| {
+            let picked = message(value.clone());
+            let dot = dots(vec![Dot::Exact(color_of(value))]).size(COLOR_DOT);
+            let button = icon_button(Icon::Check)
+                .small()
+                .picture(dot)
+                .chosen_in_row(index == self.selected)
+                .on_press(move |app: &mut WindowsApp| app.send(picked.clone()));
+            tooltip(button, name.clone()).into()
+        });
+        choice_row(buttons.collect(), Some(self.selected))
+            .gap(COLOR_GAP)
             .into()
     }
 }

@@ -90,6 +90,7 @@ mod widgets {
     pub mod segmented;
     pub mod select;
     pub(crate) mod selection_edges;
+    pub mod share_line;
     pub mod shortcuts;
     mod slide;
     pub mod slider;
@@ -187,7 +188,7 @@ pub use widgets::menu_item::{
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, nav_entry, sizes as nav_sizes, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
-pub use widgets::overflow_row::{drop_row, overflow_row, OverflowRow, Yields};
+pub use widgets::overflow_row::{choice_row, drop_row, overflow_row, OverflowRow, Yields};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 pub use widgets::pile::{pile, Pile};
@@ -210,6 +211,7 @@ pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
 pub use widgets::popover::{popover, Popover};
 pub use widgets::segmented::{segmented, Segmented};
 pub use widgets::select::{select, Select};
+pub use widgets::share_line::share_line;
 pub use widgets::shortcuts::{shortcuts, Shortcuts};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};

@@ -222,7 +222,7 @@ impl TagsPage {
             return dot(each.tag.color);
         }
         let (branch, current) = (each.branch.clone(), each.tag.color);
-        menu_button(
+        let recolor = menu_button(
             dot(current),
             move |_: &WindowsApp| -> Vec<MenuItem<WindowsApp>> {
                 let colors = TagColor::ALL.map(|color| {
@@ -232,8 +232,8 @@ impl TagsPage {
                 });
                 vec![menu_dots(tr!("Color"), colors.into())]
             },
-        )
-        .into()
+        );
+        tooltip(recolor, tr!("Color")).into()
     }
 
     /// 名字只占字那么宽：后面空着的地方按住能拖。

@@ -424,17 +424,20 @@ pub(super) fn edit_listing(
             ResolvedEntryChange::Removed { path } => (Some(path), None),
             ResolvedEntryChange::RescanRequired => (None, None),
         };
-        let listed = to.filter(|entry| order.options().includes_path(entry.path()));
-        if let Some(entry) = listed.filter(|entry| settled.insert(entry.path())) {
-            arrived.push(entry);
+        if let Some(entry) = to.filter(|entry| settled.insert(entry.path())) {
+            match (order.options()).includes_path(entry.path(), entry.is_hidden()) {
+                true => arrived.push(entry),
+                // 列着的也可能现在才知道要藏：自己改成了写在 `.hidden` 里的名字。
+                false => gone.push(entry.path()),
+            }
         }
-        gone.extend(from.filter(|path| settled.insert(path.as_path())));
+        let from = from.map(PathBuf::as_path);
+        gone.extend(from.filter(|path| settled.insert(path)));
     }
     // 一起落地的多半已经排好了，照来的先后交过去排得快。
     let arrived = (arrived.into_iter().rev())
         .map(|entry| source.number(entry.display_entry()))
         .collect();
-    let gone = gone.into_iter().map(PathBuf::as_path);
     entries.apply_edit(gone, arrived, order)
 }
 

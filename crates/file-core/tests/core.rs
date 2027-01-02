@@ -51,6 +51,8 @@ mod archive_members;
 mod archive_round_trip;
 #[path = "core/archive_tar.rs"]
 mod archive_tar;
+#[path = "core/hidden_list.rs"]
+mod hidden_list;
 #[path = "core/ops.rs"]
 mod ops;
 #[path = "core/planted.rs"]

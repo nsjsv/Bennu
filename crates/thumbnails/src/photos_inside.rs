@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use file_core::{compare_names, media_by_name};
+use file_core::{compare_names, media_by_name, HiddenNames};
 
 use crate::{is_supported_thumbnail_media, ThumbnailSourceMetadata};
 
@@ -16,10 +16,11 @@ pub fn photos_inside(folder: &Path, most: usize) -> Vec<(PathBuf, ThumbnailSourc
     let Ok(listing) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
+    let hidden_names = HiddenNames::of(folder);
     let mut photos: Vec<OsString> = listing
         .take(MOST_NAMES)
         .filter_map(|entry| Some(entry.ok()?.file_name()))
-        .filter(|name| !name.as_encoded_bytes().starts_with(b"."))
+        .filter(|name| !hidden_names.includes(name))
         .filter(|name| {
             let media = media_by_name(Path::new(name));
             media.image_kind().is_some() && is_supported_thumbnail_media(media)
@@ -47,10 +48,13 @@ mod tests {
     #[test]
     fn the_first_photos_by_name_are_taken_and_nothing_else() {
         let folder = tempfile::tempdir().expect("临时目录");
-        let names = ["10.jpg", "2.png", "1.txt", ".0.jpg", "3.webp", "b.jpg"];
+        let names = [
+            "10.jpg", "2.png", "1.txt", ".0.jpg", "0.jpg", "3.webp", "b.jpg",
+        ];
         for name in names {
             std::fs::write(folder.path().join(name), "x").expect("写文件");
         }
+        std::fs::write(folder.path().join(".hidden"), "0.jpg").expect("写清单");
         std::fs::create_dir(folder.path().join("0.png")).expect("名字像照片的文件夹");
         std::os::unix::fs::symlink("/nowhere", folder.path().join("1.jpg")).expect("坏链接");
         let found = photos_inside(folder.path(), 3);

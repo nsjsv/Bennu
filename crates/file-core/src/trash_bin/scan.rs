@@ -8,7 +8,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::directory_metadata::{complete_entry_from_metadata, AccountNames};
-use crate::scan::is_hidden_name;
+use crate::is_dot_name;
 use crate::{compare_entries, FileError, ScanOptions, ScanWarning};
 
 use super::catalog::{discover_trash_locations, trash_object_identity, TrashLocationCatalog};
@@ -113,9 +113,9 @@ pub(super) fn scan_trash_with_catalog(
                 .file_name()
                 .map(OsStr::to_os_string)
                 .unwrap_or_else(|| item_name.clone());
-            let is_hidden = is_hidden_name(&display_name);
+            let is_hidden = is_dot_name(&display_name);
             // 回收站视图按原名显示，隐藏与否也看原名。
-            if !options.includes_entry(&location.files.path, &display_name) {
+            if !options.includes_entry(&location.files.path, &display_name, is_hidden) {
                 continue;
             }
             let trash_path = location.files.path.join(&item_name);

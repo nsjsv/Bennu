@@ -2,6 +2,7 @@ use crate::archive_extraction::ArchiveKind;
 use crate::directory_metadata::{DirectoryMetadataRequirement, DirectoryMetadataState};
 use crate::entry_record::EntryRecord;
 use crate::folder_style::{FolderCover, FolderStyle};
+use crate::hidden_names::is_dot_name;
 use crate::media::MediaByName;
 use crate::mime::TypeName;
 use crate::tags::Tag;
@@ -329,7 +330,12 @@ impl DirectoryEntry {
     /// 句柄，别的列表里指向原记录的不受影响。
     pub fn relocate(&mut self, path: PathBuf) {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
-        self.record = Arc::new(self.record.renamed_to(path, name));
+        // 名字没变的是上级文件夹搬走了，里面的 `.hidden` 也跟着走。
+        let is_hidden = match name == self.name() {
+            true => self.is_hidden(),
+            false => is_dot_name(&name),
+        };
+        self.record = Arc::new(self.record.renamed_to(path, name, is_hidden));
     }
 
     pub fn media_by_name(&self) -> MediaByName {

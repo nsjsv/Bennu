@@ -80,6 +80,27 @@ async fn skipped_hidden_entries_are_neither_counted_nor_entered() {
     );
 }
 
+/// 每一层看自己的 `.hidden`，和看得见的行对得上。
+#[tokio::test]
+async fn names_in_a_folders_hidden_list_are_skipped_like_dot_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::create_dir_all(root.join("sub/cache")).unwrap();
+    for file in ["cache", "sub/cache/big.bin", "sub/kept.txt"] {
+        std::fs::write(root.join(file), b"x").unwrap();
+    }
+    std::fs::write(root.join("sub/.hidden"), "cache").unwrap();
+
+    let usage = async |hidden| {
+        let measurement = UsageMeasurement::start(root.to_path_buf(), hidden);
+        let usage = measurement.finished().await.usage;
+        (usage.files, usage.folders)
+    };
+
+    assert_eq!(usage(HiddenEntries::Skipped).await, (2, 1));
+    assert_eq!(usage(HiddenEntries::Counted).await, (4, 2));
+}
+
 #[tokio::test]
 async fn symbolic_links_count_as_themselves_and_are_not_followed() {
     let directory = tempfile::tempdir().unwrap();

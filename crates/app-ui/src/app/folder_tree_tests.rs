@@ -95,7 +95,7 @@ fn a_level_lists_only_folders_in_name_order() {
             .collect::<Vec<_>>()
     };
 
-    let shown = |name: &OsStr| !file_core::is_hidden_name(name);
+    let shown = |name: &OsStr| !file_core::is_dot_name(name);
     assert_eq!(names(shown), ["A", "b9", "b10", "link"]);
     assert_eq!(names(|_| true), [".hidden", "A", "b9", "b10", "link"]);
     assert_eq!(read_folders(&directory.path().join("missing"), shown), None);

@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use file_core::HiddenNames;
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
@@ -121,11 +122,13 @@ fn list_folders(request: ListingRequest) -> Task<Message> {
     Task::perform(
         async move {
             let reading = directory.clone();
-            let listed = move |name: &OsStr| include_hidden || !file_core::is_hidden_name(name);
-            let folders = tokio::task::spawn_blocking(move || read_folders(&reading, listed))
-                .await
-                .ok()
-                .flatten();
+            let read = move || {
+                let hidden_names = HiddenNames::of(&reading);
+                read_folders(&reading, |name| {
+                    include_hidden || !hidden_names.includes(name)
+                })
+            };
+            let folders = tokio::task::spawn_blocking(read).await.ok().flatten();
             (directory, folders)
         },
         move |(directory, folders)| {

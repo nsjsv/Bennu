@@ -90,6 +90,48 @@ async fn typed_hidden_folder_opens_beside_the_first_column_and_is_its_only_hidde
     assert_eq!(listed_names(&browser, &config_dir).await, ["fish"]);
 }
 
+/// 第一栏读出来放上。
+async fn land_listing(browser: &mut FileBrowser, home: &Path) {
+    let discovery = discover_directory_with_progress(
+        home,
+        browser.listing_options(BrowserPaneId::PRIMARY, home),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
+    browser.set_entries(listing.display_entries);
+    browser.tab_mut().listing_source = Some(listing.source);
+    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
+}
+
+/// 写在 `.hidden` 里的和点开头的一样：点名去时第一栏重读、列出它，点名别处时重读、收回去；本来就看得见的不用重读。
+#[tokio::test]
+async fn a_typed_folder_in_the_hidden_list_is_shown_until_another_is_typed() {
+    let (_temp, home, mut browser) = home_in_columns();
+    for folder in ["Public", "Music"] {
+        std::fs::create_dir(home.join(folder)).unwrap();
+    }
+    std::fs::write(home.join(".hidden"), "Public").unwrap();
+    land_listing(&mut browser, &home).await;
+    assert_eq!(root_names(&browser), ["Documents", "Music"]);
+    let reading = DirectoryCollectionPhase::Refreshing;
+
+    type_address(&mut browser, &home.join("Public"));
+    assert_eq!(browser.tab().directory_collection_phase, reading);
+    land_listing(&mut browser, &home).await;
+    assert_eq!(root_names(&browser), ["Documents", "Music", "Public"]);
+
+    type_address(&mut browser, &home.join("Documents"));
+    assert_eq!(browser.tab().directory_collection_phase, reading);
+    land_listing(&mut browser, &home).await;
+    assert_eq!(root_names(&browser), ["Documents", "Music"]);
+
+    type_address(&mut browser, &home.join("Music"));
+    assert_ne!(browser.tab().directory_collection_phase, reading);
+}
+
 #[tokio::test]
 async fn typed_folder_outside_the_first_column_becomes_the_first_column() {
     let (_temp, home, mut browser) = home_in_columns();
@@ -166,17 +208,7 @@ async fn disk_changes_to_the_revealed_entry_follow_and_other_hidden_changes_do_n
     let (_temp, home, mut browser) = home_in_columns();
     let config_dir = home.join(".config");
     browser.tab_mut().revealed_path = Some(config_dir.join("fish"));
-    let discovery = discover_directory_with_progress(
-        &home,
-        browser.listing_options(BrowserPaneId::PRIMARY, &home),
-        CancellationToken::new(),
-        |_| {},
-    )
-    .await
-    .unwrap();
-    let listing = crate::model::PrebuiltDirectoryDiscovery::build(discovery);
-    browser.set_entries(listing.display_entries);
-    browser.tab_mut().listing_source = Some(listing.source);
+    land_listing(&mut browser, &home).await;
     assert_eq!(root_names(&browser), [".config", "Documents"]);
 
     let removed = ResolvedEntryChange::Removed {
@@ -270,6 +302,28 @@ async fn found_hidden_file_is_listed_and_selected_in_its_folder() {
         listed_names(&browser, &home).await,
         [".bashrc", "Documents"]
     );
+}
+
+/// 先点名再读：要找的是隐藏的（点开头的、写在 `.hidden` 里的）也读一遍就列着、选中着，不是读起来了再重来。
+#[tokio::test]
+async fn a_hidden_entry_looked_for_is_listed_by_the_first_read() {
+    for name in [".bashrc", "listed.txt"] {
+        let (_temp, home, mut browser) = home_in_columns();
+        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+        std::fs::write(home.join("listed.txt"), b"").unwrap();
+        std::fs::write(home.join(".hidden"), "listed.txt").unwrap();
+        browser.tab_mut().location = BrowserLocation::Directory(home.join("Documents"));
+        let generation = browser.pane().directory_load_generation;
+        let entry = home.join(name);
+
+        drop(browser.show_in_folder(home.clone(), entry.clone()));
+
+        let mut listed = [name, "Documents"];
+        listed.sort_unstable();
+        assert_eq!(listed_names(&browser, &home).await, listed);
+        assert_eq!(browser.tab().selected.as_ref(), Some(&entry));
+        assert_eq!(browser.pane().directory_load_generation, generation + 1);
+    }
 }
 
 /// 不管从哪里点名：别的程序和命令行（交给开着的窗口、自己开窗口）、搜索结果的「打开所在文件夹」、超级框里打的路径、

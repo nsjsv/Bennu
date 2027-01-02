@@ -1,4 +1,5 @@
 mod changed_elsewhere;
+mod hidden_list;
 mod while_scanning;
 
 use std::path::{Path, PathBuf};

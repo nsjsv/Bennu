@@ -546,7 +546,8 @@ impl FileBrowser {
                 let Some(parent) = path.parent().map(PathBuf::from) else {
                     return Task::none();
                 };
-                let navigation = self.navigate_to(parent, NavigationMode::RecordHistory);
+                let named = Some(path.clone());
+                let navigation = self.navigate_toward(parent, NavigationMode::RecordHistory, named);
                 Task::batch([navigation, self.reveal_and_select(path)])
             }
             Err(reason) => {

@@ -205,6 +205,17 @@ impl FileBrowser {
     }
 
     pub(crate) fn navigate_to(&mut self, path: PathBuf, mode: NavigationMode) -> Task<Message> {
+        self.navigate_toward(path, mode, None)
+    }
+
+    /// 去 `path`，为的是它下面的 `named`（定位找到的文件、要展开到的文件夹）。先点名再读：它是隐藏的也读一遍就
+    /// 列着，不用读到一半重来。
+    pub(super) fn navigate_toward(
+        &mut self,
+        path: PathBuf,
+        mode: NavigationMode,
+        named: Option<PathBuf>,
+    ) -> Task<Message> {
         let destination = BrowserLocation::Directory(path.clone());
         let stays_in_columns = self.view_mode_on_arrival(&destination) == BrowserViewMode::Columns;
         let came_out_of = self.came_out_of(&path, stays_in_columns);
@@ -232,6 +243,9 @@ impl FileBrowser {
             None => tab.choose_as_before(),
             Some(_) => None,
         };
+        if let Some(named) = named.or_else(|| came_out_of.as_ref().map(CameOutOf::named)) {
+            tab.revealed_path = Some(named);
+        }
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
         self.set_entries(empty_directory_entry_snapshot());
         let pane = self.pane_mut();
@@ -265,7 +279,8 @@ impl FileBrowser {
             Some(CameOutOf::Folder(child)) => {
                 let tab = self.tab();
                 tab.seen_places.list(&tab.location).show_choice();
-                Task::batch([navigated, self.reveal_and_select(child)])
+                self.select_path(child);
+                navigated
             }
         }
     }
@@ -542,6 +557,16 @@ enum CameOutOf {
         folder: PathBuf,
         selection: Option<PathBuf>,
     },
+}
+
+impl CameOutOf {
+    /// 到了上级要看得见的那一个。
+    fn named(&self) -> PathBuf {
+        match self {
+            Self::Folder(child) => child.clone(),
+            Self::Columns { folder, selection } => selection.as_ref().unwrap_or(folder).clone(),
+        }
+    }
 }
 
 #[cfg(test)]

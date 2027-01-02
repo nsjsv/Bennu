@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::{
-    is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
+    is_dot_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, LinkTarget, ScanOptions,
 };
 use file_operations::access_error_text;
@@ -240,7 +240,7 @@ fn listed_entries(
 ) -> Vec<DirectoryEntry> {
     let mut entries = entries
         .into_iter()
-        .filter(|entry| options.includes_entry(directory, &entry.name))
+        .filter(|entry| options.includes_entry(directory, &entry.name, is_dot_name(&entry.name)))
         .map(|entry| directory_entry(directory, entry))
         .collect::<Vec<_>>();
     sort_entries(&mut entries, options);
@@ -275,7 +275,7 @@ fn directory_entry(directory: &Path, entry: AdminEntry) -> DirectoryEntry {
         directory.join(&entry.name),
         kind,
         metadata,
-        is_hidden_name(&entry.name),
+        is_dot_name(&entry.name),
     )
 }
 

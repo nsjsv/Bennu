@@ -8,6 +8,7 @@ use tokio::task::{spawn_blocking, JoinSet};
 use tokio::time::sleep;
 
 use crate::directory_metadata::DiscoveredDirectoryEntry;
+use crate::hidden_names::{is_dot_name, is_hidden_list, HiddenNames};
 use crate::scan::ScanOptions;
 
 /// watcher 产出的一条条目级变更。新增/改名目标/内容变化的条目都在
@@ -28,14 +29,15 @@ pub enum ResolvedEntryChange {
 
 impl ResolvedEntryChange {
     /// 这条变化会不会改动按 `options` 列出的列表。看不见的变化（不显示隐藏文件时
-    /// 隐藏条目的增删改）不必叫醒界面，更不能让它重扫。
+    /// 点开头的条目的增删改）不必叫醒界面，更不能让它重扫。写在 `.hidden` 里的照样报：列表自己
+    /// 改名、移动时还不知道新名字写在里面，正列着它，要靠这条变化拿掉。
     pub fn affects_listing(&self, options: &ScanOptions) -> bool {
+        let may_be_listed =
+            |path: &Path| options.includes_path(path, path.file_name().is_some_and(is_dot_name));
         match self {
-            Self::Added(entry) | Self::ContentChanged(entry) => options.includes_path(entry.path()),
-            Self::Removed { path } => options.includes_path(path),
-            Self::Renamed { from, to } => {
-                options.includes_path(from) || options.includes_path(to.path())
-            }
+            Self::Added(entry) | Self::ContentChanged(entry) => may_be_listed(entry.path()),
+            Self::Removed { path } => may_be_listed(path),
+            Self::Renamed { from, to } => may_be_listed(from) || may_be_listed(to.path()),
             Self::RescanRequired => true,
         }
     }
@@ -252,7 +254,9 @@ impl Watching {
                     return gone;
                 }
             } else {
-                let resolving = spawn_blocking(move || resolve_touched(touched_paths(window)));
+                let folder = directory.clone();
+                let resolving =
+                    spawn_blocking(move || resolve_touched(&folder, touched_paths(window)));
                 report(resolving.await.expect("看一遍磁盘不会崩"));
             }
         }
@@ -366,11 +370,13 @@ fn touched_paths(raw: Vec<RawEntryChange>) -> Vec<Touched> {
 
 /// 每个路径看一次磁盘（stat，顺带读标签），整窗在线程池里一趟做完。还在的报新增、改名或内容变了，
 /// 不在了的报删除；这一窗里才出现又没了的（临时文件）也报：中间正好有人读过一遍目录的话它就在列表里，
-/// 不说就一直留着。改名的原名又有了同名的新东西时不当改名，两头各报各的。
-fn resolve_touched(touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
+/// 不说就一直留着。改名的原名又有了同名的新东西时不当改名，两头各报各的。`.hidden` 变了时没碰过的条目也
+/// 可能要藏、要露出来，还得整个重读。
+fn resolve_touched(directory: &Path, touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
+    let hidden_names = HiddenNames::of(directory);
     let found: Vec<Option<DiscoveredDirectoryEntry>> = touched
         .iter()
-        .map(|touched| DiscoveredDirectoryEntry::read(&touched.path).ok())
+        .map(|touched| DiscoveredDirectoryEntry::read(&touched.path, &hidden_names).ok())
         .collect();
     let present: HashSet<&Path> = touched
         .iter()
@@ -386,6 +392,9 @@ fn resolve_touched(touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
         .filter(|from| !present.contains(from))
         .collect();
     let mut resolved = Vec::with_capacity(touched.len());
+    if touched.iter().any(|touched| is_hidden_list(&touched.path)) {
+        resolved.push(ResolvedEntryChange::RescanRequired);
+    }
     for (touched, entry) in touched.iter().zip(found) {
         match entry {
             Some(entry) => resolved.push(match &touched.renamed_from {
@@ -418,11 +427,8 @@ mod tests {
 
     /// 监视器对一个改过的路径报来的条目。
     fn resolved_entry(path: &Path) -> DiscoveredDirectoryEntry {
-        match resolve_touched(touched_paths(vec![RawEntryChange::ContentChanged(
-            path.to_path_buf(),
-        )]))
-        .pop()
-        {
+        let touched = touched_paths(vec![RawEntryChange::ContentChanged(path.to_path_buf())]);
+        match resolve_touched(path.parent().unwrap(), touched).pop() {
             Some(ResolvedEntryChange::ContentChanged(entry)) => entry,
             other => panic!("{}: {other:?}", path.display()),
         }

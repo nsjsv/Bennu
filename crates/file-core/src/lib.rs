@@ -24,6 +24,7 @@ mod extended_attributes;
 pub mod external_tools;
 pub mod folder_style;
 pub mod git_status;
+mod hidden_names;
 pub mod log_detail;
 pub mod media;
 pub mod mime;
@@ -31,6 +32,7 @@ pub mod mount_table;
 pub mod native_program;
 pub mod ops;
 pub mod pinyin;
+mod regular_file;
 pub mod scan;
 mod seven_zip_job;
 pub mod seven_zip_password;
@@ -100,6 +102,7 @@ pub use folder_style::{
     change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
     FolderStyleChangeReport, FolderStyleEdit,
 };
+pub use hidden_names::{is_dot_name, HiddenNames};
 pub use media::{
     is_video_content, is_video_file, media_by_name, ImageKind, MediaByName, RasterSource,
 };
@@ -137,9 +140,9 @@ pub use ops::{
     METADATA_LOSS_SAMPLE_LIMIT,
 };
 pub use scan::{
-    discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,
-    scan_directory_with_progress, ArchiveDamage, DirectoryDiscovery, DirectoryDiscoveryBatch,
-    DirectoryScan, DirectoryScanBatch, FileError, Refusal, ScanOptions, ScanWarning,
+    discover_directory_with_progress, scan_directory, scan_directory_with_progress, ArchiveDamage,
+    DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryScan, DirectoryScanBatch, FileError,
+    Refusal, ScanOptions, ScanWarning,
 };
 pub use sort::{
     compare_entries, compare_names, sort_by_standing, sort_discovered_entry_indices, sort_entries,

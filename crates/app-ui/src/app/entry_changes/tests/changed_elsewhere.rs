@@ -415,6 +415,43 @@ async fn the_lists_match_the_disk_after_other_programs_change_it() {
     }
 }
 
+/// 开着文件夹时别的程序写了、改了、删了 `.hidden`：列表和文件夹树马上照它说的藏起来、露出来。
+#[tokio::test]
+async fn the_lists_follow_the_hidden_list_as_it_is_edited() {
+    let home = tempfile::tempdir().unwrap();
+    for folder in ["Music", "Public", "Public2"] {
+        fs::create_dir(home.path().join(folder)).unwrap();
+    }
+    let list = home.path().join(".hidden");
+    let mut shell = Shell::new(home.path());
+    let opened = (shell.browser).navigate_to(home.path().into(), NavigationMode::RecordHistory);
+    shell.run(opened);
+    shell.settle().await;
+
+    let edits: [(&dyn Fn(), &[&str]); 4] = [
+        (&|| (), &["Music", "Public", "Public2"]),
+        (
+            &|| fs::write(&list, "Public").unwrap(),
+            &["Music", "Public2"],
+        ),
+        (&|| fs::write(&list, "Music\nPublic2").unwrap(), &["Public"]),
+        (
+            &|| fs::remove_file(&list).unwrap(),
+            &["Music", "Public", "Public2"],
+        ),
+    ];
+    for (edit, shown) in edits {
+        edit();
+        shell.settle().await;
+        let tab = shell.browser.tab();
+        let listed: Vec<_> = tab.entries.iter().map(|entry| entry.name()).collect();
+        assert_eq!(listed, shown);
+        let tree = shell.browser.folder_tree.as_ref().unwrap().rows();
+        let in_tree: Vec<_> = tree.iter().map(|row| row.name).collect();
+        assert_eq!(in_tree, shown);
+    }
+}
+
 /// 列表和监听一起开始，列完到听上之间的变化没人报：刚变过的、已经没了的，一听上就要求重读一遍。
 #[tokio::test]
 async fn a_folder_that_changed_just_before_it_was_watched_is_read_again() {

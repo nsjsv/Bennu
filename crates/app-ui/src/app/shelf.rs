@@ -7,7 +7,7 @@ use bennu_localization::io_error_text;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use file_core::{DirectoryEntry, DiscoveredDirectoryEntry};
+use file_core::{DirectoryEntry, DiscoveredDirectoryEntry, HiddenNames};
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 
 use super::FileBrowser;
@@ -167,7 +167,8 @@ impl FileBrowser {
 fn inspect(paths: Vec<PathBuf>) -> ShelfMessage {
     let (mut found, mut unreadable) = (Vec::with_capacity(paths.len()), Vec::new());
     for path in paths {
-        match DiscoveredDirectoryEntry::read(&path) {
+        // 书架上的都列着，写没写在 `.hidden` 里不用管。
+        match DiscoveredDirectoryEntry::read(&path, &HiddenNames::default()) {
             Ok(entry) => found.push(entry.display_entry()),
             Err(error) => unreadable.push((path, io_error_text(&error))),
         }

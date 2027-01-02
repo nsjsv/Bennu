@@ -163,12 +163,14 @@ impl FileBrowser {
         selection: Option<PathBuf>,
     ) -> Task<Message> {
         let root = self.first_column_toward(&folder);
+        let named = selection.clone().unwrap_or_else(|| folder.clone());
         let mut tasks = Vec::new();
         if self.tab().current_directory() != Some(root.as_path()) {
-            tasks.push(self.navigate_to(root.clone(), NavigationMode::RecordHistory));
+            let mode = NavigationMode::RecordHistory;
+            tasks.push(self.navigate_toward(root.clone(), mode, Some(named.clone())));
         }
         // 先换点名再开栏：要重读的上级和新开的栏都按新规则列。
-        tasks.push(self.reveal_path(selection.clone().unwrap_or_else(|| folder.clone())));
+        tasks.push(self.reveal_path(named));
         tasks.push(self.open_columns_down_to(&folder));
         if let Some(selection) = selection {
             self.select_path(selection);

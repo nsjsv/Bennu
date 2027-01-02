@@ -3,7 +3,7 @@
 //!
 //! 元数据来自归档头并在条目构造处预填 Complete，后续 demand 自然
 //! 短路；排序复用真实目录同一套 `sort_discovered_entry_indices`，
-//! 隐藏过滤复用 `is_hidden_name` 权威。包内无外部变更源，不产生
+//! 隐藏只看点开头（`.hidden` 清单要解出来才读得到）。包内无外部变更源，不产生
 //! discovery hint 批次（合同允许丢弃任意批次）。
 
 use std::path::Path;
@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 use crate::directory_metadata::{DirectoryMetadataResolver, DiscoveredDirectoryEntry};
 use crate::{
     archive_extraction_format_for_path, archive_listing::list_archive_members_with_format,
-    archive_vfs::temp_store, is_hidden_name, sort_discovered_entry_indices,
-    ArchiveExtractionFormat, DirectoryDiscovery, FileError, ScanOptions,
+    archive_vfs::temp_store, is_dot_name, sort_discovered_entry_indices, ArchiveExtractionFormat,
+    DirectoryDiscovery, FileError, ScanOptions,
 };
 
 use super::tree::ArchiveMemberTree;
@@ -49,9 +49,9 @@ pub(crate) async fn discover_archive_directory(
     let mut entries = Vec::with_capacity(children.len());
     let mut hidden_entries = 0;
     for (name, info) in children {
-        let is_hidden = is_hidden_name(&name);
+        let is_hidden = is_dot_name(&name);
         hidden_entries += usize::from(is_hidden);
-        if !options.includes_entry(virtual_directory, &name) {
+        if !options.includes_entry(virtual_directory, &name, is_hidden) {
             continue;
         }
         entries.push(DiscoveredDirectoryEntry::with_archive_member_metadata(

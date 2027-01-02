@@ -51,13 +51,14 @@ fn the_arrow_between_two_segments_goes_to_a_folder_beside_this_one() {
     assert!(window.browser().tab().location == gamma);
 }
 
-/// 不显示隐藏文件，人却在一个隐藏的文件夹里：列着它、打着勾，别的隐藏的还是不列。
+/// 不显示隐藏文件，人却在一个隐藏的文件夹里：列着它、打着勾，别的隐藏的（点开头的、写在 `.hidden` 里的）还是不列。
 #[test]
 fn the_hidden_folder_one_is_in_is_listed_beside_the_others() {
     let root = tempfile::tempdir().unwrap();
-    for folder in [".here", ".other", "plain"] {
+    for folder in [".here", ".other", "listed", "plain"] {
         std::fs::create_dir(root.path().join(folder)).unwrap();
     }
+    std::fs::write(root.path().join(".hidden"), "listed").unwrap();
     let mut window = Window::showing(BrowserViewMode::List, Vec::new());
     let (parent, here) = (root.path().to_path_buf(), root.path().join(".here"));
     let opened = Message::CrumbFoldersOpened(parent.clone(), here);

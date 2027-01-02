@@ -123,7 +123,7 @@ impl ArchiveMemberTree {
     }
 
     /// 列出目录节点的子项。隐藏过滤交给目录发现边界（与真实目录
-    /// 共用 `is_hidden_name` 权威），树保持全量。
+    /// 共用 `is_dot_name`），树保持全量。
     pub(crate) fn children_of(&self, inner: &Path) -> Option<Vec<(OsString, ArchiveMemberInfo)>> {
         let node = self.lookup(inner)?;
         if !node.is_directory() {

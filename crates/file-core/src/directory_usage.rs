@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use crate::is_hidden_name;
+use crate::HiddenNames;
 
 const WORKER_STACK_BYTES: usize = 256 * 1024;
 
-/// 隐藏条目（名字以点开头）算不算：属性窗口这类要实际占用，全算；文件夹预览没开
+/// 隐藏条目算不算：属性窗口这类要实际占用，全算；文件夹预览没开
 /// 「显示隐藏文件」时要和看得见的对上，隐藏的不算、隐藏文件夹也不进去。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HiddenEntries {
@@ -156,6 +156,10 @@ impl Job {
                 return Vec::new();
             }
         };
+        let skipped = match self.hidden {
+            HiddenEntries::Counted => None,
+            HiddenEntries::Skipped => Some(HiddenNames::of(directory)),
+        };
         let mut layer = DirectoryUsage::default();
         let mut subdirectories = Vec::new();
         for entry in entries {
@@ -170,7 +174,8 @@ impl Job {
                 layer.unreadable += 1;
                 continue;
             };
-            if self.hidden == HiddenEntries::Skipped && is_hidden_name(&entry.file_name()) {
+            let name = entry.file_name();
+            if skipped.as_ref().is_some_and(|names| names.includes(&name)) {
                 continue;
             }
             if file_type.is_dir() {

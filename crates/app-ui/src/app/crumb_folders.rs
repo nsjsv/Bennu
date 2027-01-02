@@ -1,9 +1,8 @@
 //! 地址栏里点开一个箭头：列着左边那一段里的文件夹，去旁边的不用先退回上一级。点开时才读，读到以前先说正在读。
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use file_core::is_hidden_name;
+use file_core::HiddenNames;
 
 use super::folder_tree::read_folders;
 use super::FileBrowser;
@@ -37,10 +36,14 @@ impl FileBrowser {
         Task::perform(
             async move {
                 let reading = parent.clone();
-                let listed = move |name: &OsStr| {
-                    include_hidden || !is_hidden_name(name) || here.file_name() == Some(name)
+                let read = move || {
+                    let hidden_names = HiddenNames::of(&reading);
+                    read_folders(&reading, |name| {
+                        include_hidden
+                            || !hidden_names.includes(name)
+                            || here.file_name() == Some(name)
+                    })
                 };
-                let read = move || read_folders(&reading, listed);
                 let folders = tokio::task::spawn_blocking(read).await;
                 (parent, folders.expect("读文件夹不会崩"))
             },

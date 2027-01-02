@@ -3,15 +3,14 @@
 //! 图标）；ext4 一个文件的扩展属性一共只有约 4 KiB，存图片本身只能存很小的。
 
 use std::ffi::OsStr;
-use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::chosen_icon::ChosenIcon;
 use crate::extended_attributes::{read_attribute, write_attribute, AttributeAccessError};
+use crate::regular_file::open_regular_file;
 use crate::tags::TagColor;
 
 /// `键\0值\0` 一对对：路径里不会有 NUL，有换行也分得开。
@@ -181,16 +180,7 @@ const DIRECTORY_FILE_READ_LIMIT: u64 = 64 * 1024;
 /// 一套，不认。值不反转义：图片路径里难得有反斜杠，有就是找不到图、回到默认图标。阻塞：一次 `open`，
 /// 绝大多数文件夹没有这个文件。
 fn directory_file_icon(folder: &Path) -> Option<PathBuf> {
-    // 不阻塞地打开、只读普通文件：别人的文件夹里 `.directory` 可以是管道，照常打开会一直等有人写，
-    // 这一屏剩下的条目都读不到；也可以指向终端，不能让它成了本进程的控制终端。
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(folder.join(".directory"))
-        .ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
+    let file = open_regular_file(&folder.join(".directory")).ok()??;
     let mut text = Vec::new();
     file.take(DIRECTORY_FILE_READ_LIMIT)
         .read_to_end(&mut text)

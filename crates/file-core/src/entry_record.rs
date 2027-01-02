@@ -180,12 +180,12 @@ impl EntryRecord {
 
     /// 换到新路径（改名、移动）：文件信息和标签不变（扩展属性跟着文件走），已补的照用；
     /// 类别按新名字重新推断。
-    pub(crate) fn renamed_to(&self, path: PathBuf, name: OsString) -> Self {
+    pub(crate) fn renamed_to(&self, path: PathBuf, name: OsString, is_hidden: bool) -> Self {
         let mut renamed = Self::new(
             path,
             name,
             self.kind,
-            self.is_hidden,
+            is_hidden,
             self.filesystem_metadata.clone(),
             self.identity_names.clone(),
         );
@@ -197,7 +197,8 @@ impl EntryRecord {
     /// 同一个条目换上已知的标签（刚写进去的、索引给的）。还没读过的文件夹样式不知道，就整个留着不读：
     /// 显示时连标签一起再读一次，不能把样式当成没有。没读过的链接可能指向文件夹，一样留着。
     pub(crate) fn with_tags(&self, tags: Vec<Tag>) -> Self {
-        let mut tagged = self.renamed_to(self.path.clone(), self.name().to_os_string());
+        let name = self.name().to_os_string();
+        let mut tagged = self.renamed_to(self.path.clone(), name, self.is_hidden);
         let mut attributes = match self.attributes.get() {
             Some(attributes) => attributes.as_deref().cloned().unwrap_or_default(),
             None if matches!(self.kind, FileKind::Directory | FileKind::Symlink) => return tagged,

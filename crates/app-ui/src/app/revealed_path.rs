@@ -6,10 +6,14 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use file_core::{revealed_hidden_entries, ScanOptions};
+use file_core::{is_dot_name, DirectoryEntry, ScanOptions};
 
 use super::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
+
+fn is_dot_entry(path: &Path) -> bool {
+    path.file_name().is_some_and(is_dot_name)
+}
 
 impl FileBrowser {
     /// 窗格活动标签列 `directory` 的规则。扫描都从这里取，同一个目录不论哪条路径去读，列出来的都一样。
@@ -21,18 +25,25 @@ impl FileBrowser {
     }
 
     /// 活动标签改为点名 `path`。不显示隐藏文件时，新旧路径上的隐藏部分有出入的，所在目录的
-    /// 列表会多一项或少一项：已经列着的按新规则重读，正在读的重新发起。
+    /// 列表会多一项或少一项：已经列着的按新规则重读，正在读的重新发起。写在 `.hidden` 里的只有
+    /// 读过盘才知道，看列表：点过名的带着隐藏的记号列着，还没列出来的重读一遍就有了。
     pub(super) fn reveal_path(&mut self, path: PathBuf) -> Task<Message> {
         let previous = self.tab_mut().revealed_path.replace(path.clone());
         if self.options.include_hidden || previous.as_ref() == Some(&path) {
             return Task::none();
         }
+        let is_hidden = DirectoryEntry::is_hidden;
         let before = previous
-            .as_deref()
-            .into_iter()
-            .flat_map(revealed_hidden_entries)
+            .iter()
+            .flat_map(|previous| previous.ancestors())
+            .filter(|entry| {
+                is_dot_entry(entry) || self.entry_for_path(entry).is_some_and(is_hidden)
+            })
             .collect::<HashSet<_>>();
-        let after = revealed_hidden_entries(&path).collect::<HashSet<_>>();
+        let after = path
+            .ancestors()
+            .filter(|entry| is_dot_entry(entry) || self.entry_for_path(entry).is_none_or(is_hidden))
+            .collect::<HashSet<_>>();
         let stale_directories = before
             .symmetric_difference(&after)
             .filter_map(|entry| entry.parent())
@@ -69,7 +80,8 @@ impl FileBrowser {
             .into_iter()
             .filter_map(|pane_id| self.pane_by_id(pane_id))
             .filter_map(|pane| pane.tab().revealed_path.as_deref())
-            .flat_map(revealed_hidden_entries)
+            .flat_map(Path::ancestors)
+            .filter(|entry| is_dot_entry(entry))
             .filter_map(Path::parent)
             .collect()
     }

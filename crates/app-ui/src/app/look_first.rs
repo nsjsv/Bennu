@@ -88,7 +88,8 @@ impl FileBrowser {
     }
 
     pub(super) fn show_in_folder(&mut self, folder: PathBuf, path: PathBuf) -> Task<Message> {
-        let navigation = self.navigate_to(folder, NavigationMode::RecordHistory);
+        let named = Some(path.clone());
+        let navigation = self.navigate_toward(folder, NavigationMode::RecordHistory, named);
         let selected = self.reveal_and_select(path);
         Task::batch([navigation, selected, self.request_browser_session_save()])
     }

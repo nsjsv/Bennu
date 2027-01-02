@@ -10,7 +10,7 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::entry_record::EntryRecord;
-use crate::scan::is_hidden_name;
+use crate::hidden_names::{is_dot_name, HiddenNames};
 use crate::{DirectoryEntry, FileError, FileKind, LinkTarget, ScanWarning};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,10 +244,12 @@ impl DiscoveredDirectoryEntry {
     }
 
     /// rename 不改变文件元数据：已填写的 metadata/identity cells 照用，
-    /// 仅替换 path/name。未填写的 cell 克隆后仍是待解析状态。
+    /// 仅替换 path/name。未填写的 cell 克隆后仍是待解析状态。新名字写没写在那边的 `.hidden` 里
+    /// 要读盘才知道，这里只看点开头，监视器随后报来的条目会说准。
     pub fn renamed_to(&self, path: PathBuf, name: OsString) -> Self {
+        let is_hidden = is_dot_name(&name);
         Self {
-            inner: Arc::new(self.inner.renamed_to(path, name)),
+            inner: Arc::new(self.inner.renamed_to(path, name, is_hidden)),
         }
     }
 
@@ -281,10 +283,11 @@ impl DiscoveredDirectoryEntry {
 
     /// 磁盘上这个路径现在是什么（监视器报来的变化、放到书架上的）。阻塞。顺带读扩展属性：带标签的文件被编辑
     /// 后，换上的新条目一进列表就有标签，圆点不会先消失再出现；改了样式的文件夹马上换样子。
-    pub fn read(path: &Path) -> std::io::Result<Self> {
+    /// `hidden_names` 是它所在文件夹的。
+    pub fn read(path: &Path, hidden_names: &HiddenNames) -> std::io::Result<Self> {
         let metadata = std::fs::symlink_metadata(path)?;
         let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
-        let is_hidden = is_hidden_name(&name);
+        let is_hidden = hidden_names.includes(&name);
         let kind = FileKind::of(metadata.file_type());
         let entry = Self::with_complete_filesystem_metadata(
             path.to_path_buf(),

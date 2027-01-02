@@ -119,7 +119,8 @@ impl FileBrowser {
                 crate::commands::open_file_command(file, self.terminal_emulator.clone())
             }
             (_, selection) => {
-                let navigation = self.navigate_to(folder, NavigationMode::RecordHistory);
+                let named = selection.clone();
+                let navigation = self.navigate_toward(folder, NavigationMode::RecordHistory, named);
                 match selection {
                     Some(selection) => Task::batch([navigation, self.reveal_and_select(selection)]),
                     None => navigation,

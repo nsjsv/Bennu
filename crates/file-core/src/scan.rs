@@ -1,13 +1,14 @@
 use std::ffi::CStr;
 use std::ffi::OsString;
 use std::mem::MaybeUninit;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use tokio::fs;
+use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
+use crate::hidden_names::HiddenNames;
 use crate::{
     resolve_directory_metadata, sort_discovered_entry_indices, sort_entries, DirectoryEntry,
     DirectoryMetadataRequest, DirectoryMetadataRequirement, DirectoryMetadataResolver,
@@ -29,10 +30,16 @@ pub struct ScanOptions {
 
 impl ScanOptions {
     /// `directory` 里名叫 `name` 的条目会不会出现在列表里。全量扫描、增量变化、文件监听、
-    /// 归档和回收站都用这一条规则，否则增量与重扫得到的列表会不一样。
-    pub fn includes_entry(&self, directory: &Path, name: &std::ffi::OsStr) -> bool {
+    /// 归档和回收站都用这一条规则，否则增量与重扫得到的列表会不一样。算不算隐藏由调用方说：
+    /// 条目上记着（见 [`HiddenNames`]）。
+    pub fn includes_entry(
+        &self,
+        directory: &Path,
+        name: &std::ffi::OsStr,
+        is_hidden: bool,
+    ) -> bool {
         self.include_hidden
-            || !is_hidden_name(name)
+            || !is_hidden
             || self
                 .revealed_path
                 .as_deref()
@@ -42,18 +49,12 @@ impl ScanOptions {
     }
 
     /// 只有条目完整路径时的同一条规则。
-    pub fn includes_path(&self, path: &Path) -> bool {
+    pub fn includes_path(&self, path: &Path, is_hidden: bool) -> bool {
         match (path.parent(), path.file_name()) {
-            (Some(directory), Some(name)) => self.includes_entry(directory, name),
+            (Some(directory), Some(name)) => self.includes_entry(directory, name, is_hidden),
             _ => true,
         }
     }
-}
-
-/// 点名 `path` 时额外列出的隐藏条目：路径上每个隐藏的部分。它们的上一级就是列表因此多一项的目录。
-pub fn revealed_hidden_entries(path: &Path) -> impl Iterator<Item = &Path> {
-    path.ancestors()
-        .filter(|ancestor| ancestor.file_name().is_some_and(is_hidden_name))
 }
 
 impl Default for ScanOptions {
@@ -127,12 +128,17 @@ pub async fn discover_directory_with_progress(
         )
         .await;
     }
-    let mut reader = fs::read_dir(&path)
-        .await
-        .map_err(|source| FileError::ReadDirectory {
-            path: path.clone(),
-            source,
-        })?;
+    // 一起读：网络盘上先读清单再读目录要多等一个来回。
+    let folder = path.clone();
+    let (reader, hidden_names) = tokio::join!(
+        fs::read_dir(&path),
+        spawn_blocking(move || HiddenNames::of(&folder)),
+    );
+    let mut reader = reader.map_err(|source| FileError::ReadDirectory {
+        path: path.clone(),
+        source,
+    })?;
+    let hidden_names = hidden_names.expect("读清单不会崩");
     let mut entries = Vec::new();
     let mut warnings = Vec::new();
     let mut batch_entries = Vec::new();
@@ -155,9 +161,9 @@ pub async fn discover_directory_with_progress(
             }
         };
         let name = dir_entry.file_name();
-        let is_hidden = is_hidden_name(&name);
+        let is_hidden = hidden_names.includes(&name);
         hidden_entries += usize::from(is_hidden);
-        if !options.includes_entry(&path, &name) {
+        if !options.includes_entry(&path, &name, is_hidden) {
             continue;
         }
         let entry_path = dir_entry.path();
@@ -390,11 +396,6 @@ fn unix_group_lookup_buffer_len() -> usize {
     } else {
         1024
     }
-}
-
-/// 隐藏判定的唯一权威：点前缀。列表过滤与目录摘要统计必须共用此规则。
-pub fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
-    name.as_bytes().first() == Some(&b'.')
 }
 
 /// 要做的事本身不成立，再试几次也一样。

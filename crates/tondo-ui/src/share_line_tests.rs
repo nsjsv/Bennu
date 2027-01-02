@@ -1,7 +1,7 @@
 //! 数下面那条说占比的细线：从右边量起，变了长短滑过去，格子矮了也不画到外面。
 
 use super::harness::Harness;
-use crate::{container, share_line, space, App, Element, WindowId};
+use crate::{column, container, share_line, space, App, Element, WindowId};
 
 const WIDTH: i32 = 100;
 
@@ -12,7 +12,8 @@ impl App for Shares {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let number = share_line(space(20.0, 10.0), self.0);
         let cell = container(number).width(WIDTH as f32);
-        cell.height(self.1 as f32).into()
+        // 最外面那个总是占满窗口。
+        column![cell.height(self.1 as f32)].into()
     }
 }
 

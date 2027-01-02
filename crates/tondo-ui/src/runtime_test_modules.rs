@@ -14,6 +14,8 @@ mod busy_tests;
 mod carry_tests;
 #[path = "checkerboard_tests.rs"]
 mod checkerboard_tests;
+#[path = "columnar_tests.rs"]
+mod columnar_tests;
 #[path = "controls_tests.rs"]
 mod controls_tests;
 #[path = "ctrl_wheel_tests.rs"]
@@ -144,6 +146,8 @@ mod reorder_bar_tests;
 mod reorder_row_tests;
 #[path = "reorder_tests.rs"]
 mod reorder_tests;
+#[path = "rested_text_tests.rs"]
+mod rested_text_tests;
 #[path = "reveal_tests.rs"]
 mod reveal_tests;
 #[path = "ring_tests.rs"]
@@ -160,6 +164,8 @@ mod scroll_tests;
 mod select_tests;
 #[path = "settings_tests.rs"]
 mod settings_tests;
+#[path = "share_line_tests.rs"]
+mod share_line_tests;
 #[path = "shortcuts_tests.rs"]
 mod shortcuts_tests;
 #[path = "slider_hint_tests.rs"]
@@ -172,6 +178,8 @@ mod split_button_tests;
 mod split_fold_tests;
 #[path = "split_tests.rs"]
 mod split_tests;
+#[path = "spotlight_tests.rs"]
+mod spotlight_tests;
 #[path = "stack_tests.rs"]
 mod stack_tests;
 #[path = "stage_tests.rs"]

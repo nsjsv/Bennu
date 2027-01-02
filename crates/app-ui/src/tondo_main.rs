@@ -41,6 +41,8 @@ mod gallery;
 #[cfg(test)]
 mod garbled_names_tests;
 mod icon_grid;
+#[cfg(test)]
+mod jump_tests;
 mod keys;
 mod launcher_editor;
 mod launcher_lists;

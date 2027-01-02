@@ -77,6 +77,7 @@ pub(crate) struct UserPreferences {
     pub(crate) list_view_density: ViewDensityLevel,
     pub(crate) icons_view_density: ViewDensityLevel,
     pub(crate) compact_view_density: ViewDensityLevel,
+    pub(crate) photo_wall_view_density: ViewDensityLevel,
     pub(crate) list_view_preferences: ListViewPreferences,
     pub(crate) list_directory_size_display_mode: ListDirectorySizeDisplayMode,
     pub(crate) file_grouping: FileGroupingMode,
@@ -158,6 +159,7 @@ impl UserPreferences {
             list_view_density: config.list_view_density,
             icons_view_density: config.icons_view_density,
             compact_view_density: config.compact_view_density,
+            photo_wall_view_density: config.photo_wall_view_density,
             list_view_preferences: config.list_view_preferences.clone(),
             list_directory_size_display_mode: config.list_directory_size_display_mode,
             file_grouping: config.file_grouping,
@@ -238,6 +240,7 @@ impl UserPreferences {
         config.list_view_density = self.list_view_density;
         config.icons_view_density = self.icons_view_density;
         config.compact_view_density = self.compact_view_density;
+        config.photo_wall_view_density = self.photo_wall_view_density;
         config.list_view_preferences = self.list_view_preferences.clone();
         config.list_directory_size_display_mode = self.list_directory_size_display_mode;
         config.file_grouping = self.file_grouping;
@@ -350,6 +353,7 @@ impl UserPreferences {
         stored.list_view_density = Some(self.list_view_density.index());
         stored.icons_view_density = Some(self.icons_view_density.index());
         stored.compact_view_density = Some(self.compact_view_density.index());
+        stored.photo_wall_view_density = Some(self.photo_wall_view_density.index());
         stored.list_view_columns = stored_list_view_columns(&self.list_view_preferences);
         stored.list_sort_field =
             sort_field_config_value(self.list_view_preferences.sort().field).to_owned();
@@ -496,6 +500,10 @@ impl UserPreferences {
             .compact_view_density
             .map(ViewDensityLevel::from_index)
             .unwrap_or(default_preferences.compact_view_density);
+        let photo_wall_view_density = stored
+            .photo_wall_view_density
+            .map(ViewDensityLevel::from_index)
+            .unwrap_or(default_preferences.photo_wall_view_density);
         // None = 旧版本数据未持久化过分组设置，不算读不懂；有值但不认识才算。
         let file_grouping = match stored.file_grouping.as_deref() {
             Some(value) => unrecognized.value_or_default(
@@ -598,6 +606,7 @@ impl UserPreferences {
             list_view_density,
             icons_view_density,
             compact_view_density,
+            photo_wall_view_density,
             list_view_preferences,
             list_directory_size_display_mode: unrecognized.value_or_default(
                 "list_directory_size_display_mode",

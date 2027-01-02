@@ -107,16 +107,19 @@ pub(crate) enum BrowserViewMode {
     Gallery,
     /// 小图标加名字，从上往下排满一列再换列，横着滚。
     Compact,
+    /// 照片按各自的长宽比拼满一行行，不裁成方的。
+    PhotoWall,
 }
 
 impl BrowserViewMode {
     /// 菜单、设置里的先后，和快捷键的数字一样。
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Columns,
         Self::List,
         Self::Icons,
         Self::Gallery,
         Self::Compact,
+        Self::PhotoWall,
     ];
 
     pub(crate) fn label(self) -> String {
@@ -126,6 +129,7 @@ impl BrowserViewMode {
             Self::Icons => tr!("Icons View"),
             Self::Gallery => tr!("Gallery View"),
             Self::Compact => tr!("Compact View"),
+            Self::PhotoWall => tr!("Photo Wall View"),
         }
     }
 }

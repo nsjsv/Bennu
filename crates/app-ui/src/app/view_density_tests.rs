@@ -76,9 +76,12 @@ fn every_view_keeps_a_size_of_its_own() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     let up = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
     drop(browser.handle_view_density_wheel(BrowserViewMode::Compact, up));
+    drop(browser.handle_view_density_wheel(BrowserViewMode::PhotoWall, up));
+    drop(browser.handle_view_density_wheel(BrowserViewMode::PhotoWall, up));
     drop(browser.handle_view_density_wheel(BrowserViewMode::Gallery, up));
 
     let config = &browser.user_config;
+    assert_eq!(config.photo_wall_view_density.index(), 4);
     assert_eq!(config.compact_view_density.index(), 3);
     let others = [
         config.columns_view_density,

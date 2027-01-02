@@ -66,6 +66,7 @@ pub(crate) enum ShortcutAction {
     IconsView,
     GalleryView,
     CompactView,
+    PhotoWallView,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -181,6 +182,7 @@ impl ShortcutAction {
             Self::IconsView => BrowserViewMode::Icons,
             Self::GalleryView => BrowserViewMode::Gallery,
             Self::CompactView => BrowserViewMode::Compact,
+            Self::PhotoWallView => BrowserViewMode::PhotoWall,
             _ => return None,
         })
     }

@@ -151,6 +151,11 @@ impl UserConfig {
     pub(crate) fn icons_icon_side(&self) -> f32 {
         (self.icons_icon_edge() as f32 * 0.6).round()
     }
+
+    /// 照片墙一行大约多高（逻辑像素，连着四边的空）。
+    pub(crate) fn photo_wall_row(&self) -> f32 {
+        (self.photo_wall_view_density.icon_grid_size() * 2) as f32
+    }
 }
 
 // 纯搬移：UiLanguage 枚举本体已下沉 bennu-localization（翻译表按它
@@ -232,6 +237,7 @@ pub(crate) fn browser_view_mode_from_config_value(value: &str) -> Option<Browser
         "icons" => Some(BrowserViewMode::Icons),
         "gallery" => Some(BrowserViewMode::Gallery),
         "compact" => Some(BrowserViewMode::Compact),
+        "photo_wall" => Some(BrowserViewMode::PhotoWall),
         _ => None,
     }
 }
@@ -243,6 +249,7 @@ pub(crate) fn browser_view_mode_config_value(view_mode: BrowserViewMode) -> &'st
         BrowserViewMode::Icons => "icons",
         BrowserViewMode::Gallery => "gallery",
         BrowserViewMode::Compact => "compact",
+        BrowserViewMode::PhotoWall => "photo_wall",
     }
 }
 
@@ -382,6 +389,7 @@ pub(crate) struct UserConfig {
     pub(crate) list_view_density: ViewDensityLevel,
     pub(crate) icons_view_density: ViewDensityLevel,
     pub(crate) compact_view_density: ViewDensityLevel,
+    pub(crate) photo_wall_view_density: ViewDensityLevel,
     pub(crate) list_view_preferences: crate::model::ListViewPreferences,
     pub(crate) list_directory_size_display_mode: ListDirectorySizeDisplayMode,
     /// 文件分组维度，全局一份（列表/大图共用，多栏不读）；默认无分组。
@@ -540,6 +548,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         list_view_density: ViewDensityLevel::DEFAULT,
         icons_view_density: ViewDensityLevel::DEFAULT,
         compact_view_density: ViewDensityLevel::DEFAULT,
+        photo_wall_view_density: ViewDensityLevel::DEFAULT,
         list_view_preferences: crate::model::ListViewPreferences::default(),
         list_directory_size_display_mode: ListDirectorySizeDisplayMode::ItemCount,
         file_grouping: FileGroupingMode::None,
@@ -623,6 +632,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         list_view_density: ViewDensityLevel::DEFAULT,
         icons_view_density: ViewDensityLevel::DEFAULT,
         compact_view_density: ViewDensityLevel::DEFAULT,
+        photo_wall_view_density: ViewDensityLevel::DEFAULT,
         list_view_preferences: crate::model::ListViewPreferences::default(),
         list_directory_size_display_mode: ListDirectorySizeDisplayMode::ItemCount,
         file_grouping: FileGroupingMode::None,

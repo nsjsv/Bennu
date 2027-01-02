@@ -56,6 +56,8 @@ mod group_tests;
 mod handle_tests;
 #[path = "header_tests.rs"]
 mod header_tests;
+#[path = "hover_caption_tests.rs"]
+mod hover_caption_tests;
 #[path = "hover_overlay_tests.rs"]
 mod hover_overlay_tests;
 #[path = "in_place_tests.rs"]
@@ -214,6 +216,8 @@ mod unfolded_tests;
 mod video_tests;
 #[path = "view_change_tests.rs"]
 mod view_change_tests;
+#[path = "wall_tests.rs"]
+mod wall_tests;
 #[path = "windows_tests.rs"]
 mod windows_tests;
 #[path = "zoom_image_tests.rs"]

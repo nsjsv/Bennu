@@ -150,7 +150,7 @@ impl<S: 'static> List<S> {
     }
 
     pub(super) fn paint_menu_ring(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
-        let ((unit_x, unit_y), scale) = (self.glow_unit(), f64::from(self.scroller.scale()));
+        let (unit_x, scale) = (self.cell_pixels, f64::from(self.scroller.scale()));
         let (beside, above) = self.glow_gap();
         let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
         let left = self.start_beside() as i32;
@@ -159,13 +159,12 @@ impl<S: 'static> List<S> {
         let ink = ink.with_alpha(ink.a * self.menu_ring.painted.opacity());
         let ringed = self.menu_ring.around.iter();
         for item in ringed.filter(|item| self.items.contains(item)) {
-            let (y, _, column) = self.lines.place(item);
-            let (x, y) = (column as f64 * unit_x, y * scale);
+            let slot = self.lines.slot(item);
             let rect = Rect::from_edges(
-                left + x.round() as i32 + beside,
-                top + y.round() as i32 + above,
-                left + (x + unit_x).round() as i32 - beside,
-                top + (y + unit_y).round() as i32 - above,
+                left + (slot.left * unit_x).round() as i32 + beside,
+                top + (slot.top * scale).round() as i32 + above,
+                left + (slot.right * unit_x).round() as i32 - beside,
+                top + (slot.bottom * scale).round() as i32 - above,
             );
             let rect = self.course.turn_rect(rect);
             let rect = rect.translate(cx.bounds.x, cx.bounds.y);

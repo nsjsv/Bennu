@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tondo::InputEvent;
 
 use super::harness::Harness;
-use crate::{grid, list, text, App, Branch, Element, Fold, Selection, WindowId};
+use crate::{grid, list, text, wall, App, Branch, Element, Fold, Selection, WindowId};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -20,6 +20,7 @@ enum Shape {
     Tree,
     Grid,
     Groups,
+    Wall,
 }
 
 /// 编号是十的倍数的是文件夹，后面九个号是它里面的。
@@ -31,8 +32,19 @@ fn is_folder(id: u32) -> bool {
 struct Files {
     ids: Rc<Vec<u32>>,
     shape: Shape,
+    /// 照片墙各项的长宽比；一部分还不知道，当成方的。
+    photos: Rc<[f32]>,
+    unknown: u32,
     selection: Selection,
     animated: bool,
+}
+
+fn photos(ids: &[u32], unknown: u32) -> Rc<[f32]> {
+    let shape = |id: &u32| match id % 7 == unknown {
+        true => 1.0,
+        false => [1.5, 0.7, 1.0, 2.2, 0.5][(id / 10 + id) as usize % 5],
+    };
+    ids.iter().map(shape).collect()
 }
 
 impl App for Files {
@@ -46,9 +58,10 @@ impl App for Files {
         let items = match self.shape {
             Shape::Rows | Shape::Tree => list(count, 26.0, name),
             Shape::Grid | Shape::Groups => grid(count, (80.0, 50.0), name),
+            Shape::Wall => wall(70.0, Rc::clone(&self.photos), name),
         };
         let items = match self.shape {
-            Shape::Rows | Shape::Grid => items,
+            Shape::Rows | Shape::Grid | Shape::Wall => items,
             Shape::Groups => items.groups([("前", count / 3), ("后", count - count / 3)]),
             Shape::Tree => items.outline(
                 |app: &Files, index| {
@@ -125,7 +138,17 @@ fn change(files: &mut Files, dice: &mut Dice) {
         6 => (1..ids.len())
             .rev()
             .for_each(|last| ids.swap(last, dice.below(last + 1))),
-        7 => files.shape = [Shape::Rows, Shape::Tree, Shape::Grid, Shape::Groups][dice.below(4)],
+        7 if dice.one_in(3) => files.unknown = dice.below(8) as u32,
+        7 => {
+            let shapes = [
+                Shape::Rows,
+                Shape::Tree,
+                Shape::Grid,
+                Shape::Groups,
+                Shape::Wall,
+            ];
+            files.shape = shapes[dice.below(shapes.len())];
+        }
         8 if !ids.is_empty() => files.selection = Selection::only(dice.below(ids.len())),
         _ => {
             for id in 0..40 {
@@ -138,6 +161,7 @@ fn change(files: &mut Files, dice: &mut Dice) {
     if files.selection.iter().any(|index| index >= ids.len()) {
         files.selection = Selection::default();
     }
+    files.photos = photos(&ids, files.unknown);
     files.ids = Rc::new(ids);
 }
 
@@ -154,8 +178,8 @@ fn resting(harness: &mut Harness<Files>) -> Vec<u8> {
         .collect()
 }
 
-/// 抓到过毛病的几遍：拿掉了的又要一次、换显示方式时多出来好多、滑块和内容正好挪得一样远。
-const CAUGHT: [u64; 6] = [14, 17, 1025, 1026, 2069, 5061];
+/// 抓到过毛病的几遍：拿掉了的又要一次、换显示方式时多出来好多、滑块和内容正好挪得一样远、正收起时换成照片墙又一项不剩。
+const CAUGHT: [u64; 7] = [14, 17, 1025, 1026, 2069, 5061, 900063];
 
 /// 平时走 [`CAUGHT`] 和头几遍，`LIST_SECONDS=60` 连着走这么久，`LIST_SEED` 从第几遍起。
 #[test]
@@ -187,8 +211,11 @@ fn walk(seed: u64) {
     // 崩了时看得到是哪一遍。
     println!("LIST_SEED={seed}");
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let ids: Vec<u32> = (0..dice.below(40) as u32).map(|id| id * 10).collect();
     let files = Files {
-        ids: Rc::new((0..dice.below(40) as u32).map(|id| id * 10).collect()),
+        photos: photos(&ids, 0),
+        unknown: 0,
+        ids: Rc::new(ids),
         shape: Shape::Tree,
         selection: Selection::default(),
         animated: !dice.one_in(5),

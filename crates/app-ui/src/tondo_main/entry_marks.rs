@@ -53,16 +53,20 @@ pub(super) fn with_pending_badge(
     entry: &DirectoryEntry,
     side: f32,
 ) -> Element<MainShell> {
-    let badge = match shell.browser.file_entry_content_modifier(entry.path()) {
-        FileEntryContentModifier::Cut => Some(EntryBadge::Cut),
-        FileEntryContentModifier::Copied => Some(EntryBadge::Copied),
-        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => None,
-    };
+    let badge = pending_badge(shell, entry);
     let icon = match badge {
         Some(badge) => shell.pictures.with_badge(icon, badge, side),
         None => icon,
     };
     swap(icon.key(badge)).into()
+}
+
+pub(super) fn pending_badge(shell: &MainShell, entry: &DirectoryEntry) -> Option<EntryBadge> {
+    match shell.browser.file_entry_content_modifier(entry.path()) {
+        FileEntryContentModifier::Cut => Some(EntryBadge::Cut),
+        FileEntryContentModifier::Copied => Some(EntryBadge::Copied),
+        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => None,
+    }
 }
 
 /// 剪切了还没粘贴的、被 `.gitignore` 忽略的整条画淡（图标和名字一起）。

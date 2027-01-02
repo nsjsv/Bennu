@@ -8,6 +8,7 @@ use tondo_ui::ScrollMotion;
 
 use super::folder_photos::folder_photo_edge;
 use super::gallery::FILM_ICON;
+use super::photo_shapes::{wall_icon_side, wall_photo_edge};
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
@@ -188,6 +189,12 @@ impl FileBrowser {
                         }
                     }
                 }
+                if outcome.work.request.cover_of.is_none() {
+                    self.learn_shape_of_thumbnail(
+                        &outcome.work.request.source,
+                        (thumbnail.width, thumbnail.height),
+                    );
+                }
                 let ready = self
                     .thumbnail_cache
                     .insert_ready(thumbnail, outcome.work.request.max_edge);
@@ -247,7 +254,8 @@ impl FileBrowser {
                 BrowserViewMode::List | BrowserViewMode::Columns => false,
                 BrowserViewMode::Icons
                 | BrowserViewMode::Gallery
-                | BrowserViewMode::Compact => true,
+                | BrowserViewMode::Compact
+                | BrowserViewMode::PhotoWall => true,
             })
         {
             return;
@@ -301,7 +309,8 @@ impl FileBrowser {
             Some(
                 BrowserViewMode::Icons
                 | BrowserViewMode::Gallery
-                | BrowserViewMode::Compact,
+                | BrowserViewMode::Compact
+                | BrowserViewMode::PhotoWall,
             ) => {
                 self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
                 return;
@@ -323,6 +332,7 @@ impl FileBrowser {
     }
 
     fn schedule_visible_icon_grid_thumbnails_for_pane(&mut self, pane_id: BrowserPaneId) {
+        self.want_photo_shapes(pane_id);
         let (Some(pane), Some(items)) = (self.pane_view(pane_id), self.grid_items_shown(pane_id))
         else {
             return;
@@ -731,6 +741,7 @@ impl FileBrowser {
             BrowserViewMode::List | BrowserViewMode::Gallery | BrowserViewMode::Compact => {
                 LIST_THUMBNAIL_EDGE
             }
+            BrowserViewMode::PhotoWall => wall_photo_edge(self.user_config.photo_wall_row()),
         }
     }
 
@@ -739,6 +750,7 @@ impl FileBrowser {
         folder_photo_edge(match view_mode {
             BrowserViewMode::Icons => self.user_config.icons_icon_side(),
             BrowserViewMode::Gallery => FILM_ICON,
+            BrowserViewMode::PhotoWall => wall_icon_side(self.user_config.photo_wall_row()),
             BrowserViewMode::List | BrowserViewMode::Compact | BrowserViewMode::Columns => {
                 return None
             }

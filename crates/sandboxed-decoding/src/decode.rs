@@ -332,6 +332,19 @@ impl DecoderPool {
         }
     }
 
+    /// 转正后的原图大小，只问内置解码器：不认的没有，不为它另开一个程序（一次看几百张的）。
+    pub async fn builtin_dimensions(
+        &self,
+        path: &Path,
+        kind: RasterSource,
+    ) -> Result<Option<(u32, u32)>, DecodeError> {
+        let source = open(path)?;
+        Ok(match self.probe_image(&source, kind).await? {
+            BuiltinOutcome::Done(probe) => Some((probe.width, probe.height)),
+            BuiltinOutcome::NeedsFfmpeg { .. } => None,
+        })
+    }
+
     /// 按路径解一张图，最大不超过 `bound`；内置解码器不认的交给 ffmpeg。
     pub async fn decode_picture(
         &self,

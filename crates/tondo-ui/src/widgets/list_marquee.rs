@@ -196,6 +196,9 @@ impl<S: 'static> List<S> {
     /// 框（左、上、右、下，内容里的物理像素）碰到了哪些条目的内容：按组算，组里的格子一排排等距。
     fn covered(&self, band: (f64, f64, f64, f64), content: Rect) -> Vec<Range<usize>> {
         let scale = f64::from(self.scroller.scale());
+        if self.shapes.is_some() {
+            return self.covered_on_wall(band, content, scale);
+        }
         let row = f64::from(self.row_height) * scale;
         let width = self.lines.columns();
         let Some(columns) = touched(
@@ -229,6 +232,37 @@ impl<S: 'static> List<S> {
                 ranges.push(at(rows.start, 0)..at(rows.end, 0));
             } else {
                 ranges.extend(rows.map(|line| at(line, columns.start)..at(line, columns.end)));
+            }
+        }
+        ranges
+    }
+
+    /// 同 [`Self::covered`]，照片墙的一行行数：各项宽窄不一样，四边空的一样。
+    fn covered_on_wall(
+        &self,
+        band: (f64, f64, f64, f64),
+        content: Rect,
+        scale: f64,
+    ) -> Vec<Range<usize>> {
+        let (beside, above) = (f64::from(content.x), f64::from(content.y));
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for line in self.lines.lines_between(band.1 / scale, band.3 / scale) {
+            let (top, bottom) = self.line_pixels(line);
+            if band.3 <= top + above || band.1 >= bottom - above {
+                continue;
+            }
+            let mut touched = self.lines.line_items(line).filter(|item| {
+                let slot = self.lines.slot(*item);
+                band.0 < slot.right - beside && band.2 > slot.left + beside
+            });
+            let Some(first) = touched.next() else {
+                continue;
+            };
+            let end = touched.next_back().unwrap_or(first) + 1;
+            match ranges.last_mut() {
+                // 上一行框到了最后一项，这一行从第一项起：是连着的一段。
+                Some(last) if last.end == first => last.end = end,
+                _ => ranges.push(first..end),
             }
         }
         ranges

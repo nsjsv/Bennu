@@ -158,6 +158,7 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
             return with_file_menu(noted, tab.location.directory());
         }
         BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane).place(&place),
+        BrowserViewMode::PhotoWall => super::photo_wall::photo_wall(browser, pane).place(&place),
         BrowserViewMode::List => detail_list(browser, pane)
             .slides_under(room_under_rail(shell, pane))
             .place(&place),

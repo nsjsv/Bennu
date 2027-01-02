@@ -74,6 +74,7 @@ mod pane_reload;
 pub(crate) mod panes;
 mod path_suggestions;
 mod persistence_feedback;
+pub(crate) mod photo_shapes;
 pub(crate) mod placed_items;
 mod pointer_interactions;
 mod preferences_sync;
@@ -218,6 +219,7 @@ pub(crate) struct FileBrowser {
     entry_attribute_reads: entry_attributes::EntryAttributeReads,
     /// 大图里的文件夹露出来的照片。
     pub(crate) folder_photos: folder_photos::FolderPhotos,
+    photo_shapes: photo_shapes::PhotoShapes,
     /// 侧栏收藏、路径栏上的文件夹样式（它们不是目录条目）。
     pub(crate) folder_styles: folder_styles::FolderStyles,
     /// 显示着的目录在 git 仓库里时各条目的状态。

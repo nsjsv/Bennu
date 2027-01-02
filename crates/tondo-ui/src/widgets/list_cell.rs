@@ -18,6 +18,22 @@ pub(crate) enum Fit {
     Center,
     /// 撑满，左右、上下各空出这么多（逻辑像素）：一列列的。空出来的是空白，能从那里拉框；底色正好盖住能点的。
     Spaced(f32, f32),
+    /// 撑满，四边各空出这么多（逻辑像素）：照片墙。照片不透明，底色垫在下面看不见，在空出来的这一圈里露出一个框。
+    Framed(f32),
+}
+
+/// 照片墙上两个挨着的框之间留的缝，一边一半（逻辑像素）。
+pub(super) const FRAME_GAP: (f32, f32) = (1.0, 1.0);
+
+impl Fit {
+    /// 左右、上下各空多少（逻辑像素）。
+    fn margins(self) -> (f32, f32) {
+        match self {
+            Self::Fill | Self::Center => (0.0, 0.0),
+            Self::Spaced(beside, above) => (beside, above),
+            Self::Framed(margin) => (margin, margin),
+        }
+    }
 }
 
 /// 一格选中相关的样子，由列表按选中算好给它。选中、悬停的底色是列表垫在底下的果冻块
@@ -127,7 +143,8 @@ impl<S: 'static> Widget<S> for Cell<S> {
         let room = match self.fit {
             Fit::Fill => constraints,
             Fit::Center => Constraints::new(constraints.max.width, constraints.max.height),
-            Fit::Spaced(beside, above) => {
+            Fit::Spaced(..) | Fit::Framed(_) => {
+                let (beside, above) = self.fit.margins();
                 let room = |whole: f32, gap: f32| (whole - 2.0 * cx.px(gap).round()).max(0.0);
                 Constraints::tight(
                     room(constraints.max.width, beside),
@@ -155,6 +172,7 @@ impl<S: 'static> Widget<S> for Cell<S> {
         let (beside, above) = match self.fit {
             Fit::Fill | Fit::Center => (0.0, 1.0),
             Fit::Spaced(beside, above) => (beside, above),
+            Fit::Framed(_) => FRAME_GAP,
         };
         let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
         let bounds = cx.bounds;

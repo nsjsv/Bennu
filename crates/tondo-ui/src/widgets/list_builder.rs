@@ -70,6 +70,7 @@ pub(super) fn collection<S: 'static>(
         count,
         row_height,
         cell_width,
+        shapes: None,
         fit: match cell_width {
             Some(_) => Fit::Center,
             None => Fit::Fill,
@@ -176,6 +177,7 @@ impl<S: 'static> List<S> {
             course: self.course,
             grid: self.cell_width.is_some(),
             table: self.table().is_some(),
+            wall: self.shapes.is_some(),
         }
     }
 

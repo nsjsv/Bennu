@@ -29,7 +29,7 @@ pub(in crate::tondo_main) const SIZE: Size = Size {
     height: 900,
 };
 
-pub(in crate::tondo_main) const EVERY_VIEW: [BrowserViewMode; 5] = BrowserViewMode::ALL;
+pub(in crate::tondo_main) const EVERY_VIEW: [BrowserViewMode; 6] = BrowserViewMode::ALL;
 
 /// 一个开着的主窗口，看着 `/files`，里面是 `entries`。
 pub(in crate::tondo_main) struct Window {

@@ -627,6 +627,20 @@ mod entries {
         );
     }
 
+    /// 照片墙要的长宽比塞在小字段的空里，不让每条变大。
+    #[test]
+    fn knowing_a_photos_shape_costs_nothing_per_entry() {
+        use crate::entry_record::{AttributesCell, EntryRecord, FilesystemCell, IdentityCell};
+        let others = size_of::<std::path::PathBuf>()
+            + size_of::<Option<Box<std::ffi::OsStr>>>()
+            + size_of::<FilesystemCell>()
+            + size_of::<IdentityCell>()
+            + size_of::<std::sync::OnceLock<crate::type_family::NameTypes>>()
+            + size_of::<AttributesCell>();
+        let room = size_of::<EntryRecord>() - others;
+        assert_eq!(room, 4, "类别、隐藏不隐藏、长宽比一共占的");
+    }
+
     #[test]
     fn listed_entries_are_not_read_until_asked_and_then_seen_by_every_handle() {
         let directory = tempfile::tempdir().unwrap();

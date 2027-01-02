@@ -54,6 +54,7 @@ mod open_with;
 #[cfg(test)]
 mod outline_tests;
 mod over_files;
+mod photo_wall;
 mod preview_window;
 #[cfg(test)]
 mod scaling_tests;

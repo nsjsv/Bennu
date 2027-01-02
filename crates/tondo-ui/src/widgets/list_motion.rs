@@ -137,13 +137,18 @@ pub(super) fn key_at(order: Option<&Order>, index: usize) -> Key {
     order.map_or(index as Key, |order| order.key(index))
 }
 
-/// `index` 在 `from` 那份顺序里的条目在 `to` 那份里排第几：都没给顺序的按第几个认。
-fn moved_to(index: usize, from: Option<&Order>, to: Option<&Order>) -> Option<usize> {
-    match (from, to) {
+/// `index` 在 `from` 那份顺序里的条目在 `to` 那份（`count` 项）里排第几，没有了就没有：都没给顺序的按第几个认。
+fn moved_to(
+    index: usize,
+    from: Option<&Order>,
+    (to, count): (Option<&Order>, usize),
+) -> Option<usize> {
+    let now = match (from, to) {
         (Some(from), Some(to)) => from.position_in(index, to),
         (None, None) => Some(index),
         _ => None,
-    }
+    };
+    now.filter(|now| *now < count)
 }
 
 /// 一种摆法：顺序、各行在哪、格多宽行多高（物理像素）、看得见内容里的哪一段。
@@ -167,13 +172,12 @@ pub(super) struct Arrangement {
 impl Arrangement {
     /// 第 `index` 个条目在内容里的矩形（物理像素）。
     pub(super) fn rect(&self, index: usize) -> Rect {
-        let (top, _, column) = self.lines.place(index);
-        let (left, top) = (column as f64 * self.cell, top * self.unit);
+        let slot = self.lines.slot(index);
         Rect::from_edges(
-            left.round() as i32,
-            top.round() as i32,
-            (left + self.cell).round() as i32,
-            (top + self.row).round() as i32,
+            (slot.left * self.cell).round() as i32,
+            (slot.top * self.unit).round() as i32,
+            (slot.right * self.cell).round() as i32,
+            (slot.bottom * self.unit).round() as i32,
         )
     }
 }
@@ -190,6 +194,13 @@ fn corner(rect: Rect) -> (i32, i32) {
     (rect.x, rect.y)
 }
 
+/// 换了样子还留在屏幕上原来高度的那一项：现在排第几，上次画在内容里多高、那时看得见的从多高起（物理像素）。
+pub(super) struct Anchor {
+    pub(super) index: usize,
+    pub(super) was_at: f64,
+    pub(super) seen_from: f64,
+}
+
 /// 条目换位置的动画。
 #[derive(Default)]
 pub(super) struct Motion {
@@ -204,6 +215,8 @@ pub(super) struct Motion {
     shown: Option<Arrangement>,
     /// 描述里换了显示方式，下次排版条目从原来的地方走过去。
     restyled: bool,
+    /// 照片墙上有的项长宽比变了（刚知道它多大），还没照着排。
+    reshaped: bool,
 }
 
 impl Motion {
@@ -274,8 +287,8 @@ impl Motion {
                     // 没了的只剩原来节点里的样子；排版前的上一次描述已经拿掉了节点的，什么都不剩。
                     return placed.held.then_some((key, Seat::Gone));
                 }
-                let now = moved_to(index, shown.order.as_ref(), order)?;
-                (now < count && !visible.contains(&now)).then_some((key, Seat::At(now)))
+                let now = moved_to(index, shown.order.as_ref(), (order, count))?;
+                (!visible.contains(&now)).then_some((key, Seat::At(now)))
             })
             .collect();
         for placed in &mut self.placed {
@@ -292,6 +305,16 @@ impl Motion {
         for trip in self.trips.values_mut() {
             trip.mouth = None;
         }
+    }
+
+    /// 照片墙上有的项长宽比变了，下次排版看得见的从原来的样子走过去。
+    pub(super) fn reshape(&mut self) {
+        self.reshaped = true;
+    }
+
+    /// 只是知道了照片多大，不是用户换了显示方式。
+    pub(super) fn only_reshaped(&self) -> bool {
+        self.reshaped && !self.restyled
     }
 
     /// 现在的顺序和上次画的比，是不是只插进、拿掉了连着的一段。只看看得见的位置，和一共几个无关。还没列全时，添在最后的
@@ -421,9 +444,16 @@ impl Motion {
                 .any(|index| {
                     key_at(shown.order.as_ref(), index) != key_at(next.order.as_ref(), index)
                 });
-        match moved || came_last {
-            true => Rearrangement::Reordered,
-            false => Rearrangement::Unchanged,
+        // 后面又多了几张、别处的知道了多大，看着的都没动：不算。
+        let reshaped = self.reshaped
+            && visible
+                .clone()
+                .take_while(|index| *index < shown.count.min(next.count))
+                .any(|index| shown.rect(index) != next.rect(index));
+        match (moved || came_last, reshaped) {
+            (true, _) => Rearrangement::Reordered,
+            (false, true) => Rearrangement::Restyled,
+            (false, false) => Rearrangement::Unchanged,
         }
     }
 
@@ -441,9 +471,8 @@ impl Motion {
         self.shown.as_ref().is_some_and(|shown| shown.view.0 <= 0.0)
     }
 
-    /// 换了显示方式时留在原来高度的那一项：`cursor`（看得见的话）或画得最靠上的那一项；给出它现在排第几、
-    /// 原来离看得见的那一段顶上多远（物理像素）。
-    pub(super) fn anchor(&self, cursor: Option<usize>, next: &Arrangement) -> Option<(usize, f64)> {
+    /// 换了显示方式时留在原来高度的那一项：`cursor`（看得见的话）或画得最靠上的那一项。
+    pub(super) fn anchor(&self, cursor: Option<usize>, next: &Arrangement) -> Option<Anchor> {
         let shown = self.shown.as_ref()?;
         let in_view = |placed: &&Placed| f64::from(placed.slot.y) >= shown.view.0;
         let placed = cursor
@@ -456,13 +485,21 @@ impl Motion {
         let Seat::At(index) = placed.seat else {
             return None;
         };
-        let now = moved_to(index, shown.order.as_ref(), next.order.as_ref())?;
-        Some((now, f64::from(placed.slot.y) - shown.view.0))
+        let now = moved_to(
+            index,
+            shown.order.as_ref(),
+            (next.order.as_ref(), next.count),
+        )?;
+        Some(Anchor {
+            index: now,
+            was_at: f64::from(placed.slot.y),
+            seen_from: shown.view.0,
+        })
     }
 
     /// 排列变了：每个要画的条目（`drawn`：键、现在排第几）怎么从原来画的地方到该在的地方。
     pub(super) fn start(&mut self, next: &Arrangement, drawn: &[(Key, Seat)]) {
-        self.restyled = false;
+        (self.restyled, self.reshaped) = (false, false);
         // 条目都从屏幕上原来的地方出发，不先跳一下。
         let shift = self.shift(next) as i32;
         let Some(shown) = self.shown.take() else {
@@ -514,8 +551,8 @@ impl Motion {
                 },
                 // 原来没画：问旧顺序它原来排第几，从那一边来；问不到的（新插进来的）原地淡入。
                 None => {
-                    let before = moved_to(*index, next.order.as_ref(), shown.order.as_ref())
-                        .filter(|before| *before < shown.count);
+                    let shown_order = (shown.order.as_ref(), shown.count);
+                    let before = moved_to(*index, next.order.as_ref(), shown_order);
                     Path::Fade {
                         from: None,
                         drift: before.map_or((0, 0), |before| {
@@ -674,12 +711,16 @@ impl<S: 'static> List<S> {
                 edges.insert(key, target.bottom());
             }
             // 不在路上的照原来那样按小数摆（网格的格宽不是整数）。
-            let (top, _, column) = self.lines.place(index);
+            let slot = self.lines.slot(index);
             let at = (
-                column as f64 * next.cell + origin.0,
-                top * next.unit + origin.1,
+                slot.left * next.cell + origin.0,
+                slot.top * next.unit + origin.1,
             );
-            course.seat(cx, *child, at, (next.cell, next.row));
+            let size = (
+                (slot.right - slot.left) * next.cell,
+                (slot.bottom - slot.top) * next.unit,
+            );
+            course.seat(cx, *child, at, size);
             cx.detour(*child, (0, 0));
             cx.fade(*child, 1.0);
             cx.cut(*child, 0);
@@ -689,7 +730,10 @@ impl<S: 'static> List<S> {
             let target = match seat {
                 Seat::At(index) => next.rect(*index),
                 // 没了的只看这一趟走到哪，大小照原来的。
-                Seat::Gone => next.rect(0),
+                Seat::Gone => {
+                    let placed = motion.last_placed(*key);
+                    placed.expect("正缩回去的上次画过").slot
+                }
             };
             let spot = motion.now(*key, target, &edges);
             put(cx, *child, spot.slot, target);
@@ -699,6 +743,7 @@ impl<S: 'static> List<S> {
             placed.push(spot.placed(*key, *seat));
         }
         self.motion.shown = Some(next.clone());
+        self.motion.reshaped = false;
         self.motion.placed = placed;
         if !self.motion.is_settled() {
             cx.animate();

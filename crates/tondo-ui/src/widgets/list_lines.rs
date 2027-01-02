@@ -1,19 +1,23 @@
 //! 列表、网格一行行排在哪：分了组时每组前面一行组名，组里的格子另起一行，行不再都一样高；没分组
 //! 就是一组、没有组名那一行。网格里展开着的文件夹（[`super::weave`]）里面的也另起一行，上下空出一点垫底。按段记好从
 //! 第几个条目、第几行、多高起，查第几个条目、第几行、哪一段看得见都是在段里二分，O(log 段数)，和条目数无关。长度都是
-//! 逻辑像素。
+//! 逻辑像素。照片墙一段里的各行高矮、各项宽窄都不一样，在哪另问 [`super::shelves`]。
 
 use std::ops::Range;
+use std::rc::Rc;
 
+use super::shelves::Shelves;
 use super::weave::Strand;
 
 /// 展开的那一段上面空多少（垫的底、指着文件夹的小尖都在里面）、下面空多少。
 pub(super) const LEAD: f64 = 14.0;
 pub(super) const TRAIL: f64 = 12.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub(super) struct Lines {
     columns: usize,
+    /// 照片墙的各行；别的是一样大的格子。
+    shelves: Option<Rc<Shelves>>,
     /// 格子那一行多高、组名那一行多高。
     row: f64,
     title: f64,
@@ -33,14 +37,27 @@ pub(super) enum Heading {
     Beside(f64),
 }
 
-/// 连着的几行，中间没隔着别的：第一个条目、几个，第一行（有组名的是组名那一行）是第几行、上边在哪。
+/// 连着的几行，中间没隔着别的：第一个条目、几个、排成几行，第一行（有组名的是组名那一行）是第几行、上边在哪。照片墙的第一行
+/// 格子是 [`Shelves`] 里的第 `shelf` 行。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Span {
     first: usize,
     count: usize,
+    rows: usize,
+    shelf: usize,
     line: usize,
     top: f64,
     titled: bool,
+}
+
+/// 一项占的那一格：上下边（逻辑像素）；左右边，一样大的格子按第几列算，照片墙按物理像素算（一列多宽见
+/// [`super::List::layout`] 里的 `cell`）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Slot {
+    pub(super) top: f64,
+    pub(super) bottom: f64,
+    pub(super) left: f64,
+    pub(super) right: f64,
 }
 
 /// 展开着的文件夹里面占的那一段（连上下空的）：在哪一段里面、从多高到多高。
@@ -62,6 +79,28 @@ impl Lines {
         heading: Heading,
         strands: &[Strand],
     ) -> Self {
+        Self::laid(sizes, count, (columns, row), heading, strands, None)
+    }
+
+    /// 照片墙：各行由 `shelves` 排好了，一行大约 `row` 高。
+    pub(super) fn shelved(
+        sizes: &[usize],
+        count: usize,
+        row: f64,
+        heading: Heading,
+        shelves: Rc<Shelves>,
+    ) -> Self {
+        Self::laid(sizes, count, (1, row), heading, &[], Some(shelves))
+    }
+
+    fn laid(
+        sizes: &[usize],
+        count: usize,
+        (columns, row): (usize, f64),
+        heading: Heading,
+        strands: &[Strand],
+        shelves: Option<Rc<Shelves>>,
+    ) -> Self {
         let grouped = !sizes.is_empty();
         let whole = [count];
         let sizes = if grouped { sizes } else { &whole };
@@ -71,6 +110,7 @@ impl Lines {
         };
         let mut lines = Self {
             columns,
+            shelves,
             row,
             title,
             spans: Vec::with_capacity(sizes.len() + 2 * strands.len()),
@@ -81,7 +121,7 @@ impl Lines {
         // 还没排完的那几段，外面的在前面。
         let mut open: Vec<usize> = Vec::new();
         let (mut at, mut line) = (0, 0);
-        for count in sizes {
+        for (group, count) in sizes.iter().enumerate() {
             let end = at + count;
             let mut titled = grouped && matches!(heading, Heading::Line(_));
             if grouped {
@@ -110,15 +150,21 @@ impl Lines {
                     .last()
                     .map_or(end, |band| lines.bands[*band].strand.slots.end);
                 let stop = end.min(next).min(last);
+                let count = stop - at;
+                let shelves = lines.shelves.as_ref().map(|shelves| shelves.rows(group));
                 let span = Span {
                     first: at,
-                    count: stop - at,
+                    count,
+                    rows: shelves
+                        .as_ref()
+                        .map_or(count.div_ceil(columns), |rows| rows.len()),
+                    shelf: shelves.map_or(0, |rows| rows.start),
                     line,
                     top: lines.height,
                     titled,
                 };
                 lines.spans.push(span);
-                line += lines.line_count_of(&span);
+                line += Self::line_count_of(&span);
                 lines.height = lines.end(&span);
                 (at, titled) = (stop, false);
                 while let Some(band) = open
@@ -166,12 +212,12 @@ impl Lines {
         self.columns
     }
 
-    fn rows(&self, span: &Span) -> usize {
-        span.count.div_ceil(self.columns)
+    pub(super) fn shelves(&self) -> Option<&Rc<Shelves>> {
+        self.shelves.as_ref()
     }
 
-    fn line_count_of(&self, span: &Span) -> usize {
-        usize::from(span.titled) + self.rows(span)
+    fn line_count_of(span: &Span) -> usize {
+        usize::from(span.titled) + span.rows
     }
 
     /// 段里格子从哪儿起。
@@ -185,7 +231,12 @@ impl Lines {
     }
 
     fn end(&self, span: &Span) -> f64 {
-        self.items_top(span) + self.rows(span) as f64 * self.row
+        self.items_top(span)
+            + match &self.shelves {
+                None => span.rows as f64 * self.row,
+                Some(_) if span.rows == 0 => 0.0,
+                Some(shelves) => shelves.row_span(span.shelf + span.rows - 1).1,
+            }
     }
 
     pub(super) fn height(&self) -> f64 {
@@ -195,7 +246,7 @@ impl Lines {
     pub(super) fn line_count(&self) -> usize {
         self.spans
             .last()
-            .map_or(0, |span| span.line + self.line_count_of(span))
+            .map_or(0, |span| span.line + Self::line_count_of(span))
     }
 
     fn span_of_item(&self, item: usize) -> usize {
@@ -218,6 +269,14 @@ impl Lines {
     /// 第 `item` 个条目：所在那一行的上边、第几行（整个列表里数）、第几列。
     pub(super) fn place(&self, item: usize) -> (f64, usize, usize) {
         let span = &self.spans[self.span_of_item(item)];
+        if let Some(shelves) = &self.shelves {
+            let row = shelves.row_of(item);
+            return (
+                self.items_top(span) + shelves.row_span(row).0,
+                self.items_line(span) + row - span.shelf,
+                item - shelves.row_items(row).start,
+            );
+        }
         let local = item - span.first;
         let (row, column) = (local / self.columns, local % self.columns);
         (
@@ -227,11 +286,34 @@ impl Lines {
         )
     }
 
+    /// 第 `item` 个条目占的那一格。
+    pub(super) fn slot(&self, item: usize) -> Slot {
+        let (top, line, column) = self.place(item);
+        let (bottom, left, right) = match &self.shelves {
+            None => (top + self.row, column as f64, column as f64 + 1.0),
+            Some(shelves) => {
+                let (left, right) = shelves.across(item);
+                (self.line_span(line).1, left, right)
+            }
+        };
+        Slot {
+            top,
+            bottom,
+            left,
+            right,
+        }
+    }
+
     /// 第 `line` 行的上下边。
     pub(super) fn line_span(&self, line: usize) -> (f64, f64) {
         let span = &self.spans[self.span_of_line(line)];
         if line < self.items_line(span) {
             return (span.top, span.top + self.title);
+        }
+        if let Some(shelves) = &self.shelves {
+            let (top, bottom) = shelves.row_span(span.shelf + line - self.items_line(span));
+            let above = self.items_top(span);
+            return (above + top, above + bottom);
         }
         let top = self.items_top(span) + (line - self.items_line(span)) as f64 * self.row;
         (top, top + self.row)
@@ -242,6 +324,9 @@ impl Lines {
         let span = &self.spans[self.span_of_line(line)];
         if line < self.items_line(span) {
             return span.first..span.first;
+        }
+        if let Some(shelves) = &self.shelves {
+            return shelves.row_items(span.shelf + line - self.items_line(span));
         }
         let start = span.first + (line - self.items_line(span)) * self.columns;
         start..(start + self.columns).min(span.first + span.count)
@@ -258,8 +343,13 @@ impl Lines {
         if below_title < 0.0 {
             return span.line;
         }
-        let row =
-            ((below_title / self.row).floor() as usize).min(self.rows(span).saturating_sub(1));
+        let row = match &self.shelves {
+            None => ((below_title / self.row).floor() as usize).min(span.rows.saturating_sub(1)),
+            Some(_) if span.rows == 0 => 0,
+            Some(shelves) => {
+                shelves.row_at(span.shelf..span.shelf + span.rows, below_title) - span.shelf
+            }
+        };
         self.items_line(span) + row
     }
 
@@ -332,10 +422,32 @@ impl Lines {
         rows
     }
 
-    /// 从 `item` 往上（`down` 为假）或往下走一行：同一列，那一行没这么多格就到最后一格；到了组的
-    /// 头、尾接着走到上一组的最后一行、下一组的第一行（空的组跳过）。走不动是 `None`。
+    /// `items`（一行的，不是空的）里和 `item` 同一列的，没这么多格就是最后一格；照片墙是正对着它中间的。
+    fn in_line_with(&self, item: usize, items: Range<usize>) -> usize {
+        match &self.shelves {
+            None => (items.start + self.place(item).2).min(items.end - 1),
+            Some(shelves) => {
+                let (left, right) = shelves.across(item);
+                let last = items.end - 1;
+                let under = shelves.item_at(items, (left + right) / 2.0);
+                under.unwrap_or(last)
+            }
+        }
+    }
+
+    /// 第 `line` 行里盖着 `x`（同 [`Slot::left`] 的算法）的条目。
+    pub(super) fn item_at(&self, line: usize, x: f64) -> Option<usize> {
+        let items = self.line_items(line);
+        match &self.shelves {
+            None => Some(items.start + x.floor() as usize).filter(|item| items.contains(item)),
+            Some(shelves) => shelves.item_at(items, x),
+        }
+    }
+
+    /// 从 `item` 往上（`down` 为假）或往下走一行（[`Self::in_line_with`]）；到了组的头、尾接着走到上一组的最后一行、下一组
+    /// 的第一行（空的组跳过）。走不动是 `None`。
     pub(super) fn step_line(&self, item: usize, down: bool) -> Option<usize> {
-        let (_, line, column) = self.place(item);
+        let (_, line, _) = self.place(item);
         let mut next = line;
         loop {
             next = match down {
@@ -347,17 +459,17 @@ impl Lines {
             }
             let items = self.line_items(next);
             if !items.is_empty() {
-                return Some((items.start + column).min(items.end - 1));
+                return Some(self.in_line_with(item, items));
             }
         }
     }
 
-    /// 高度 `y` 附近那一行里第 `column` 列的条目（那一行是组名、或者格子不够时找最近的）：翻页用。
-    pub(super) fn item_near(&self, y: f64, column: usize, count: usize) -> Option<usize> {
+    /// 高度 `y` 附近那一行里和 `item` 在一条竖线上的条目（那一行是组名、或者格子不够时找最近的）：翻页用。
+    pub(super) fn item_near(&self, y: f64, item: usize, count: usize) -> Option<usize> {
         let line = self.line_at(y.clamp(0.0, self.height()));
         let items = self.line_items(line);
         if !items.is_empty() {
-            return Some((items.start + column).min(items.end - 1));
+            return Some(self.in_line_with(item, items));
         }
         // 组名那一行：落到这组第一行，空组再往下找，到底了往上找。
         (items.start < count)

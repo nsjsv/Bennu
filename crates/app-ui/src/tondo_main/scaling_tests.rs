@@ -112,7 +112,8 @@ impl Window {
             BrowserViewMode::List
             | BrowserViewMode::Icons
             | BrowserViewMode::Columns
-            | BrowserViewMode::Compact => (60, 20 + 30 * row as i32),
+            | BrowserViewMode::Compact
+            | BrowserViewMode::PhotoWall => (60, 20 + 30 * row as i32),
         };
         (f64::from(area.x + x), f64::from(area.y + y))
     }

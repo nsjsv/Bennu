@@ -365,6 +365,16 @@ impl DirectoryEntry {
         self.record.folder_cover()
     }
 
+    /// 照片墙上宽是高的几倍；还没看过是 None。
+    pub fn photo_shape(&self) -> Option<f32> {
+        self.record.photo_shape()
+    }
+
+    /// 看到了宽是高的几倍，记在条目上，指向它的句柄都看得到。和原来知道的不一样为真。
+    pub fn learn_photo_shape(&self, shape: f32) -> bool {
+        self.record.learn_photo_shape(shape)
+    }
+
     /// 换上已知的标签（刚写进去的、索引给的）。只换自己这个句柄。
     pub fn with_tags(&self, tags: Vec<Tag>) -> Self {
         Self {

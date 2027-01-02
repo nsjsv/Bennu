@@ -8,6 +8,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::OnceLock;
 
 use tokio::sync::OnceCell;
@@ -74,7 +75,15 @@ pub(crate) struct EntryRecord {
     name_types: OnceLock<NameTypes>,
     /// 只给显示出来的条目读（文件名旁的圆点、标签列、文件夹样式），列目录时不读。
     pub(crate) attributes: AttributesCell,
+    /// 照片墙上宽是高的几倍（[`SHAPE_UNIT`] 的几倍），0 是还不知道。先照文件头记，缩略图做好了再照它改准，所以不是一次性
+    /// 的格子；两个字节正好塞在小字段的空里，每条不多占。
+    photo_shape: AtomicU16,
 }
+
+/// 长宽比按这么细记：常见的（4:3、3:2、16:9）都正好，最扁能记到五十几倍。
+const SHAPE_UNIT: f32 = 1.0 / 1152.0;
+/// 两个长宽比差得比这还少（几倍）就算一样：缩略图的边取了整，和原图总差一点。
+const SAME_SHAPE: f32 = 0.02;
 
 impl EntryRecord {
     pub(crate) fn new(
@@ -95,7 +104,27 @@ impl EntryRecord {
             identity_names,
             name_types: OnceLock::new(),
             attributes: OnceLock::new(),
+            photo_shape: AtomicU16::new(0),
         }
+    }
+
+    pub(crate) fn photo_shape(&self) -> Option<f32> {
+        match self.photo_shape.load(Ordering::Relaxed) {
+            0 => None,
+            units => Some(f32::from(units) * SHAPE_UNIT),
+        }
+    }
+
+    /// 知道了长宽比。和原来知道的不一样为真。
+    pub(crate) fn learn_photo_shape(&self, shape: f32) -> bool {
+        let same = |known: f32| (shape / known - 1.0).abs() < SAME_SHAPE;
+        if self.photo_shape().is_some_and(same) {
+            return false;
+        }
+        // 比五十几倍还扁的、还窄的照头记：画的时候早就裁掉两头了。
+        let units = (shape / SHAPE_UNIT).round().clamp(1.0, f32::from(u16::MAX));
+        self.photo_shape.store(units as u16, Ordering::Relaxed);
+        true
     }
 
     /// 由一份现成的文件信息建条目（搜索命中、占位条目等，不经扫描）：按各部分的状态填格子，
@@ -161,6 +190,7 @@ impl EntryRecord {
             self.identity_names.clone(),
         );
         renamed.attributes = self.attributes.clone();
+        renamed.photo_shape = AtomicU16::new(self.photo_shape.load(Ordering::Relaxed));
         renamed
     }
 

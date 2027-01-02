@@ -167,14 +167,14 @@ impl<S: 'static> List<S> {
             Key::End => last,
             Key::PageUp | Key::PageDown => {
                 // 翻一屏：落到一屏以外那一行的同一列。
-                let (top, _, column) = lines.place(at);
+                let (top, ..) = lines.place(at);
                 let page = self.scroller.viewport();
                 let y = if key == Key::PageUp {
                     top - page
                 } else {
                     top + page
                 };
-                lines.item_near(y, column, self.count).unwrap_or(at)
+                lines.item_near(y, at, self.count).unwrap_or(at)
             }
             _ => return None,
         };
@@ -193,22 +193,17 @@ impl<S: 'static> List<S> {
             .cursor()
             .filter(|&cursor| cursor < self.count)?;
         let scale = f64::from(scale);
-        let (top, _, column) = self.lines.place(cursor);
+        let slot = self.lines.slot(cursor);
         let view = self.course.turn_rect(bounds);
         let (start, cell) = (self.start_beside() as f64, self.cell_pixels);
-        let bottom = (top + f64::from(self.row_height)) * scale
-            - self.scroller.pixel_offset() as f64
-            + f64::from(self.pinned);
+        let bottom =
+            slot.bottom * scale - self.scroller.pixel_offset() as f64 + f64::from(self.pinned);
         // 选中的那一项滚到看不见了：菜单不跟着它弹到外面去。
         (bottom > f64::from(self.pinned) && bottom <= f64::from(view.height)).then(|| {
             // 左边、下沿，按窗口里的看。
-            let row = f64::from(self.row_height) * scale;
-            let (left, _) = self
-                .course
-                .turn((start + column as f64 * cell, bottom - row));
-            let (_, bottom) = self
-                .course
-                .turn((start + (column + 1) as f64 * cell, bottom));
+            let row = (slot.bottom - slot.top) * scale;
+            let (left, _) = self.course.turn((start + slot.left * cell, bottom - row));
+            let (_, bottom) = self.course.turn((start + slot.right * cell, bottom));
             (
                 f64::from(bounds.x) + left + f64::from(MENU_INSET_X) * scale,
                 f64::from(bounds.y) + bottom,
@@ -225,11 +220,11 @@ impl<S: 'static> List<S> {
     /// 光标那一项（按排的方向，[`super::course`]）要露着的那一段。
     fn cursor_span(&self, viewport: f64) -> Option<Range<f64>> {
         let cursor = self.selection.cursor();
-        let (top, ..) = self
+        let slot = self
             .lines
-            .place(cursor.filter(|&cursor| cursor < self.count)?);
-        let row = top..top + f64::from(self.row_height);
-        let free = viewport - f64::from(self.row_height);
+            .slot(cursor.filter(|&cursor| cursor < self.count)?);
+        let row = slot.top..slot.bottom;
+        let free = viewport - (slot.bottom - slot.top);
         let covered = f64::from(self.covered_below).min(free.max(0.0));
         Some(self.course.shows(row, viewport, covered))
     }

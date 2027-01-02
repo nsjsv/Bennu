@@ -39,6 +39,7 @@ pub(super) struct Look {
     pub(super) course: Course,
     pub(super) grid: bool,
     pub(super) table: bool,
+    pub(super) wall: bool,
 }
 
 /// `count` 个条目横着排成一条，每个 `cell.0` 宽、`cell.1` 高（逻辑像素），占满给它的宽；底下留着滚动条那一条。选、拖、

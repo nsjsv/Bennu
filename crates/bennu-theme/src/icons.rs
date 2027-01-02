@@ -37,6 +37,8 @@ pub enum IconSymbol {
     Grid,
     /// 上面一张大的，底下一排小的。
     Gallery,
+    /// 一行行宽窄不一的框。
+    PhotoWall,
     Ghost,
     GhostX,
     GripVertical,
@@ -185,6 +187,7 @@ impl IconSymbol {
             Self::FolderPlus => include_bytes!("../assets/icons/lucide/folder-plus.svg"),
             Self::Grid => GRID_ICON,
             Self::Gallery => include_bytes!("../assets/icons/lucide/gallery-thumbnails.svg"),
+            Self::PhotoWall => include_bytes!("../assets/icons/photo-wall.svg"),
             Self::Ghost => include_bytes!("../assets/icons/lucide/ghost.svg"),
             Self::GhostX => include_bytes!("../assets/icons/lucide/ghost-x.svg"),
             Self::GripVertical => include_bytes!("../assets/icons/lucide/grip-vertical.svg"),

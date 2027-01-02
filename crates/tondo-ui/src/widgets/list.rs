@@ -1,5 +1,5 @@
 //! 列表和网格：几十万个条目也只生成看得见的那几行；滚动时挪像素，只画新露出来的行。网格是每行
-//! 放好几格的列表，列数按宽度定；详细列表是每行分几列、上面钉着列头的列表（[`header`]）。选中由
+//! 放好几格的列表，列数按宽度定；照片墙一行放几项按各项的长宽比定（[`shelves`]）；详细列表是每行分几列、上面钉着列头的列表（[`header`]）。选中由
 //! 应用存着，点、框选、方向键怎么选由列表管（[`select`]）。
 
 use std::ops::Range;
@@ -13,6 +13,7 @@ pub use course::{columnar, filmstrip};
 pub use outline::{Branch, Fold};
 pub use place::ListPlace;
 pub use select::Settled;
+pub use shelves::wall;
 pub use shown::ScrollMotion;
 pub use weave::Unfolded;
 
@@ -41,6 +42,7 @@ use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::Outline;
 use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction, SettledAction};
+use shelves::Shapes;
 use shown::{Report, ShownAction};
 use weave::Weave;
 
@@ -86,6 +88,8 @@ mod place;
 mod rail;
 #[path = "list_select.rs"]
 mod select;
+#[path = "list_shelves.rs"]
+mod shelves;
 #[path = "list_shown.rs"]
 mod shown;
 #[path = "list_stripes.rs"]
@@ -97,6 +101,8 @@ mod weave;
 
 /// 滚轮一格滚几行。
 const ROWS_PER_STEP: f64 = 3.0;
+/// 照片墙的一行有好几行字那么高。
+const WALL_ROWS_PER_STEP: f64 = 1.0;
 /// 分组时组名那一行多高、组名离这一行下边多远（逻辑像素）：组名贴近它下面那组。
 const TITLE_HEIGHT: f32 = 40.0;
 const TITLE_BOTTOM: f32 = 8.0;
@@ -127,6 +133,8 @@ pub struct List<S: 'static> {
     row_height: f32,
     /// 网格的最小格宽（逻辑像素）；列表没有，一行一个条目、占满宽。
     cell_width: Option<f32>,
+    /// 照片墙各项的长宽比；别的没有。
+    shapes: Option<Shapes>,
     fit: cell::Fit,
     /// 分组（应用给的组名、每组几个）；空的是不分组。
     groups: Rc<[(String, usize)]>,
@@ -260,6 +268,11 @@ impl<S: 'static> Widget<S> for List<S> {
         if looks_new || style != incoming_style {
             self.motion.restyle();
         }
+        if !same_shapes(self.shapes.as_ref(), incoming.shapes.as_ref()) {
+            self.motion.reshape();
+            change |= Change::LAYOUT;
+        }
+        self.shapes = incoming.shapes.take();
         // 换了一种看法（网格、列表、详细列表）：选中的那一项原来滚在外面也露出来。
         if looks_new {
             self.cursor_due = CursorDue::Arriving;
@@ -361,6 +374,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.item_order = incoming.item_order;
         self.order = incoming.order;
         self.frame = incoming.frame;
+        self.keep_shelved();
         self.on_select = incoming.on_select;
         self.on_settled = incoming.on_settled;
         self.on_menu_target = incoming.on_menu_target;
@@ -431,11 +445,12 @@ impl<S: 'static> Widget<S> for List<S> {
         };
         let taken = gutter + self.rail_room(cx, constraints.max, gutter + columns_width);
         let view_width = (constraints.inside(frame, scale).max.width - taken).max(0.0);
-        let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
-        let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
         let (heading, head) = match self.course {
-            Course::Down | Course::Film => (Heading::Line(f64::from(title_height)), 0.0),
-            Course::Columns => (Heading::Beside(GROUP_GAP), (title_height * scale).round()),
+            Course::Down | Course::Film => (Heading::Line(f64::from(self.title_height())), 0.0),
+            Course::Columns => (
+                Heading::Beside(GROUP_GAP),
+                (self.title_height() * scale).round(),
+            ),
         };
         self.head = head as i32;
         let width = (view_width.max(columns_width) - head).max(0.0);
@@ -445,17 +460,15 @@ impl<S: 'static> Widget<S> for List<S> {
         };
         let stripes_before = self.stripes();
         let rewoven = self.reweave(columns);
-        self.lines = Lines::new(
-            &sizes,
-            self.count,
-            columns,
-            f64::from(self.row_height),
-            heading,
-            self.weave.strands(),
-        );
-        let cell = match (self.course, self.cell_width) {
+        self.lines = match &self.shapes {
+            None => self.even_lines(columns, heading),
+            Some(shapes) => self.shelved_lines(shapes, f64::from(width.floor()), scale.into()),
+        };
+        let cell = match (self.course, self.cell_width, &self.shapes) {
+            // 照片墙各项的左右边本来就是物理像素。
+            (_, _, Some(_)) => 1.0,
             // 每项的高不跟着窗口伸缩，余下的空在底下。
-            (Course::Columns, Some(cell)) => f64::from((cell * scale).round()),
+            (Course::Columns, Some(cell), None) => f64::from((cell * scale).round()),
             _ => f64::from(width) / columns as f64,
         };
         let content = self.lines.height();
@@ -489,14 +502,19 @@ impl<S: 'static> Widget<S> for List<S> {
         // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。原来停在顶上、那一项在头一屏里的还在顶上：
         // 刚出来的第一个组名不顶到外面去。
         if rearrangement == Rearrangement::Restyled {
-            if let Some((index, from_top)) = self.motion.anchor(self.selection.cursor(), &next) {
-                let item = next.rect(index);
+            if let Some(anchor) = self.motion.anchor(self.selection.cursor(), &next) {
+                let item = next.rect(anchor.index);
                 let stays = self.motion.was_at_start() && item.bottom() as f32 <= visible;
-                let offset = match stays {
-                    true => 0.0,
-                    false => (f64::from(item.y) - from_top) / f64::from(scale),
-                };
-                self.scroller.hold(offset);
+                let moved = (f64::from(item.y) - anchor.was_at) / f64::from(scale);
+                match (stays, self.motion.only_reshaped()) {
+                    (true, true) => {}
+                    // 照片多大是滚着的时候一批批知道的：正滚着的接着滚。
+                    (false, true) => self.scroller.follow(moved),
+                    (true, false) => self.scroller.hold(0.0),
+                    (false, false) => self
+                        .scroller
+                        .hold(moved + anchor.seen_from / f64::from(scale)),
+                }
             }
         }
         // 横着的滚动条压在最下面一条上：竖着多滚这么一点，最后一行能滚到它上面。
@@ -601,8 +619,10 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.reach.is_some() || !self.dress.is_settled() || !self.bands.is_settled() {
             cx.animate();
         }
-        // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。
-        cx.restyling(rearrangement == Rearrangement::Restyled, |cx| {
+        // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。照片墙上换了先后，落到哪一行就是那一行的大小。
+        let resized = self.shapes.is_some() && rearrangement == Rearrangement::Reordered;
+        let restyled = resized || rearrangement == Rearrangement::Restyled;
+        cx.restyling(restyled, |cx| {
             self.place_items(
                 cx,
                 &children[1..titles_at],
@@ -761,7 +781,11 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.first_look(event, cx) == Status::Handled {
             return Status::Handled;
         }
-        let step = self.course.rows_per_step() * f64::from(self.row_height);
+        let rows = match &self.shapes {
+            None => self.course.rows_per_step(),
+            Some(_) => WALL_ROWS_PER_STEP,
+        };
+        let step = rows * f64::from(self.row_height);
         let scrolled = match self.course {
             Course::Down => self.scroller.event(event, cx, step),
             Course::Film | Course::Columns => self.scroller.event_either_way(event, cx, step),
@@ -826,6 +850,14 @@ impl<S: 'static> Widget<S> for List<S> {
             wake: report.wake,
             ..Animation::IDLE
         }
+    }
+}
+
+fn same_shapes(a: Option<&Shapes>, b: Option<&Shapes>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
     }
 }
 

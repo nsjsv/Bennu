@@ -19,7 +19,7 @@ use std::ops::Range;
 
 use tondo::{Painter, PointerShape, Rect, Spring, SpringParams};
 
-use super::cell::Fit;
+use super::cell::{Fit, FRAME_GAP};
 use super::motion::{key_at, Rearrangement};
 use super::List;
 use crate::element::{hash_key, Element};
@@ -43,6 +43,8 @@ const DROP_EDGE: f32 = 1.5;
 pub(super) enum Shade {
     /// 选中：强调色的淡底。
     Selected,
+    /// 照片墙上选中：强调色的框，中间被照片盖着。
+    Frame,
     /// 指针停着：主题的状态层。
     Hover,
     /// 拖着文件停在能放进去的那一项上：强调色的淡底围一圈强调色的边。
@@ -191,10 +193,14 @@ impl<S: 'static> List<S> {
     /// 第 `items` 这一段（同一行或连着的几行）底色该在的地方：上下边（按行高算）、左右边（第几列）。
     fn glow_target(&self, items: &Range<usize>) -> ((f64, f64), (f64, f64)) {
         let row = f64::from(self.row_height);
-        let (top, _, column) = self.lines.place(items.start);
-        let (last, _, _) = self.lines.place(items.end - 1);
-        let column = column as f64;
-        ((top / row, last / row + 1.0), (column, column + 1.0))
+        let (first, last) = (self.lines.slot(items.start), self.lines.slot(items.end - 1));
+        // 照片墙的左右边记的是像素，一样大的格子本来就按列记。
+        let column = match &self.shapes {
+            None => 1.0,
+            Some(_) => self.glow_unit().0,
+        };
+        let columns = (first.left / column, first.right / column);
+        ((first.top / row, last.bottom / row), columns)
     }
 
     /// `items` 这一段画出来是不是一块（列表里同一组的几行，网格里一格）。
@@ -519,11 +525,7 @@ impl<S: 'static> List<S> {
         if y >= self.lines.line_span(line).1 {
             return None;
         }
-        let items = self.lines.line_items(line);
-        let column = (x / self.cell_pixels).floor() as usize;
-        (column < self.lines.columns())
-            .then(|| items.start + column)
-            .filter(|item| items.contains(item))
+        self.lines.item_at(line, x / self.cell_pixels)
     }
 
     /// 排版时把各块摆到托底上，托底放在内容的原点（`origin`，见 [`List::to_content`]）。
@@ -541,6 +543,10 @@ impl<S: 'static> List<S> {
     /// 托底的描述，各块按上次排版摆的样子。
     pub(super) fn backdrop(&self) -> Element<S> {
         let turned = |&(key, rect, alpha, shade): &(u64, Rect, u8, Shade)| {
+            let shade = match (self.fit, shade) {
+                (Fit::Framed(_), Shade::Selected) => Shade::Frame,
+                (_, shade) => shade,
+            };
             (key, self.course.turn_rect(rect), alpha, shade)
         };
         Element::new(Backdrop {
@@ -586,15 +592,18 @@ impl<S: 'static> List<S> {
             Fit::Fill => ROW_GAP,
             Fit::Center => TILE_GAP,
             Fit::Spaced(beside, above) => self.course.turn((beside, above)),
+            Fit::Framed(_) => FRAME_GAP,
         }
     }
 
-    /// 一列多宽、一行多高（物理像素）：底色的位置按它们换算。
+    /// 一列多宽、一行多高（物理像素）：底色的位置按它们换算。照片墙没有列，一格大约多大就按多大算：一块从另一块分出来时
+    /// 多长、多粗是按格算的。
     pub(super) fn glow_unit(&self) -> (f64, f64) {
-        (
-            self.cell_pixels,
-            f64::from(self.row_height * self.scroller.scale()),
-        )
+        let row = f64::from(self.row_height * self.scroller.scale());
+        match &self.shapes {
+            None => (self.cell_pixels, row),
+            Some(_) => (row, row),
+        }
     }
 }
 
@@ -682,6 +691,7 @@ impl<S: 'static> Widget<S> for Glow {
                 painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
             }
             Shade::Selected => cx.lay(painter, rect, radius, palette.accent_soft, alpha),
+            Shade::Frame => painter.fill_rounded_rect(rect, radius, palette.accent.faded(alpha)),
             Shade::Drop => paint_drop_target(painter, cx, rect, radius, alpha),
         }
     }

@@ -47,7 +47,8 @@ fn gallery_foot(tab: &BrowserTab) -> f32 {
         BrowserViewMode::Columns
         | BrowserViewMode::List
         | BrowserViewMode::Icons
-        | BrowserViewMode::Compact => 0.0,
+        | BrowserViewMode::Compact
+        | BrowserViewMode::PhotoWall => 0.0,
     }
 }
 

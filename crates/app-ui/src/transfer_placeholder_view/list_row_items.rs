@@ -24,6 +24,42 @@ impl ListRowLayout {
             .partition_point(|header| header.first_item <= item)
     }
 
+    /// 各项的条目，按先后；占位、状态行没有。整份走一遍时用：一段里挨着往下数，不每项都去找它在哪一段。
+    pub(crate) fn item_entries<'p>(
+        &'p self,
+        pane: BrowserPaneView<'p>,
+    ) -> impl Iterator<Item = Option<&'p DirectoryEntry>> + 'p {
+        self.pieces.iter().flat_map(move |piece| {
+            let (run, items) = match piece.rows {
+                PieceRows::Entries {
+                    segment,
+                    first_index,
+                    count,
+                    ..
+                } => {
+                    let segment = &self.segments[segment as usize];
+                    let entries = self.segment_entries(pane, segment);
+                    let entries = entries.expect("行流和窗格是同一份");
+                    (Some((entries, &segment.order, first_index)), count)
+                }
+                PieceRows::Single {
+                    slot: ListRowSlot::GroupHeader { .. },
+                    ..
+                } => (None, 0),
+                PieceRows::Waiting { .. } | PieceRows::Single { .. } => (None, piece.len()),
+            };
+            (0..items).map(move |item| {
+                let (entries, order, first) = run?;
+                let position = (first + item) as usize;
+                let index = match order {
+                    None => position,
+                    Some((order, _)) => order[position] as usize,
+                };
+                Some(&entries[index])
+            })
+        })
+    }
+
     /// 第 `row` 行（不是组头）是第几项。
     fn row_item(&self, row: usize) -> usize {
         row - self.headers.partition_point(|header| header.row < row)

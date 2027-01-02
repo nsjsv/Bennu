@@ -38,6 +38,7 @@ impl FileBrowser {
             BrowserViewMode::List => &mut config.list_view_density,
             BrowserViewMode::Icons => &mut config.icons_view_density,
             BrowserViewMode::Compact => &mut config.compact_view_density,
+            BrowserViewMode::PhotoWall => &mut config.photo_wall_view_density,
             // 大图占满给它的地方，小图一样大：没有疏密可调。
             BrowserViewMode::Gallery => return Task::none(),
         };

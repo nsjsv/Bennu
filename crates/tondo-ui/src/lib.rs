@@ -52,6 +52,7 @@ mod widgets {
     pub mod gathering;
     pub mod gestures;
     mod glass;
+    pub mod hover_caption;
     pub mod hover_overlay;
     pub mod icon;
     pub mod in_place;
@@ -170,6 +171,7 @@ pub use widgets::flow::{wrap, Flow};
 pub use widgets::fluid::{fluid, Fluid};
 pub use widgets::gathering::{gathering, Gathering};
 pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
+pub use widgets::hover_caption::{hover_caption, HoverCaption};
 pub use widgets::hover_overlay::{hover_overlay, HoverOverlay, HOVER_OVERLAY_IDLE};
 pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView, BUTTON_ICON};
 pub use widgets::in_place::{in_place, InPlace};
@@ -181,7 +183,7 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
-    columnar, details, filmstrip, grid, list, Branch, Column, Fold, List, ListPlace,
+    columnar, details, filmstrip, grid, list, wall, Branch, Column, Fold, List, ListPlace,
     ScrollMotion, Settled, SortOrder, Unfolded,
 };
 pub use widgets::menu::button_row::menu_button_grid;

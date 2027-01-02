@@ -339,7 +339,8 @@ impl FileBrowser {
             | ShortcutAction::ListView
             | ShortcutAction::IconsView
             | ShortcutAction::GalleryView
-            | ShortcutAction::CompactView => {
+            | ShortcutAction::CompactView
+            | ShortcutAction::PhotoWallView => {
                 let mode = action.view_mode().expect("都是换看法的");
                 self.select_browser_view_mode(self.active_pane_id(), mode)
             }

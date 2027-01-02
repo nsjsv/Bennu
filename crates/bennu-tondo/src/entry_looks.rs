@@ -332,25 +332,34 @@ impl Pictures {
         badge: EntryBadge,
         side: f32,
     ) -> Element<A> {
-        let (symbol, corner) = match badge {
-            EntryBadge::Link => (IconSymbol::ArrowUpRight, Align::End),
-            EntryBadge::Cut => (IconSymbol::Scissors, Align::Start),
-            EntryBadge::Copied => (IconSymbol::Copy, Align::Start),
+        let corner = match badge {
+            EntryBadge::Link => Align::End,
+            EntryBadge::Cut | EntryBadge::Copied => Align::Start,
         };
-        let plate_side = entry_badge_size(side);
-        let plate = container(icon(self.symbol(symbol)).size(plate_side * BADGE_ICON_RATIO))
-            .center()
-            .width(plate_side)
-            .height(plate_side)
-            .background(Tone::Popover)
-            .border(Tone::Outline, 1.0)
-            .corner(Corner::Inner);
-        let corner = container(plate)
+        let corner = container(self.badge(badge, side))
             .align_x(corner)
             .align_y(Align::End)
             .width(side)
             .height(side);
         layers(vec![content, corner.into()]).into()
+    }
+
+    /// `side` 见方的图标上那么大的一个角标。
+    pub fn badge<A: 'static>(&self, badge: EntryBadge, side: f32) -> Element<A> {
+        let symbol = match badge {
+            EntryBadge::Link => IconSymbol::ArrowUpRight,
+            EntryBadge::Cut => IconSymbol::Scissors,
+            EntryBadge::Copied => IconSymbol::Copy,
+        };
+        let plate_side = entry_badge_size(side);
+        container(icon(self.symbol(symbol)).size(plate_side * BADGE_ICON_RATIO))
+            .center()
+            .width(plate_side)
+            .height(plate_side)
+            .background(Tone::Popover)
+            .border(Tone::Outline, 1.0)
+            .corner(Corner::Inner)
+            .into()
     }
 
     /// 文件名旁的标签圆点；没有标签（或还没读到）时没有。多了少画一个、换成「+N」。

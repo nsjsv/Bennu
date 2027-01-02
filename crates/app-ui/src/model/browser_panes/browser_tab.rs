@@ -179,7 +179,7 @@ impl BrowserTab {
     }
 
     /// 这个位置实际的显示方式。分栏要沿一串目录展开，回收站、搜索结果和局域网不是目录，选了
-    /// 分栏也按列表显示；局域网里只有主机，没有可以放大看的，选了画廊也是。
+    /// 分栏也按列表显示；局域网里只有主机，没有可以放大看的，选了画廊、照片墙也是。
     pub(crate) fn view_mode(&self) -> BrowserViewMode {
         self.view_mode_when_chosen(self.chosen_view_mode)
     }
@@ -194,7 +194,10 @@ impl BrowserTab {
                 | BrowserLocation::Administrator(_),
                 BrowserViewMode::Columns,
             )
-            | (BrowserLocation::Network(_), BrowserViewMode::Gallery) => BrowserViewMode::List,
+            | (
+                BrowserLocation::Network(_),
+                BrowserViewMode::Gallery | BrowserViewMode::PhotoWall,
+            ) => BrowserViewMode::List,
             (_, chosen) => chosen,
         }
     }

@@ -5,7 +5,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::List;
+use super::lines::{Heading, Lines};
+use super::{List, TITLE_HEIGHT};
 use crate::selection::Selection;
 
 /// 展开着、里面至少有一项的一个文件夹：它是第几个条目，后面紧跟着的几个（连更深的）是它里面的。
@@ -217,6 +218,32 @@ fn crossed(
 }
 
 impl<S: 'static> List<S> {
+    /// 各组几项；没分组是空的。
+    pub(super) fn group_sizes(&self) -> Vec<usize> {
+        self.groups.iter().map(|(_, count)| *count).collect()
+    }
+
+    /// 组名那一行多高（逻辑像素）。
+    pub(super) fn title_height(&self) -> f32 {
+        match self.groups.is_empty() {
+            true => 0.0,
+            false => TITLE_HEIGHT,
+        }
+    }
+
+    /// 各项一样大，`columns` 列。
+    pub(super) fn even_lines(&self, columns: usize, heading: Heading) -> Lines {
+        let (sizes, row) = (self.group_sizes(), f64::from(self.row_height));
+        Lines::new(
+            &sizes,
+            self.count,
+            columns,
+            row,
+            heading,
+            self.weave.strands(),
+        )
+    }
+
     /// 网格里就地展开着的文件夹，按条目的先后（里面的文件夹在外面的后面）：里面的条目接在它那一行下面，垫一层底，上面一个
     /// 小尖指着它。条目还是压平的树，和列表一样要给 [`List::outline`]，小箭头按它说的画。
     pub fn unfolded(mut self, folders: impl Into<Rc<[Unfolded]>>) -> Self {
@@ -226,7 +253,7 @@ impl<S: 'static> List<S> {
 
     /// 一行 `columns` 格时第几格是第几个条目。
     fn woven(&self, columns: usize) -> Weave {
-        let groups: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
+        let groups = self.group_sizes();
         Weave::new(&groups, self.count, &self.unfolded, columns)
     }
 

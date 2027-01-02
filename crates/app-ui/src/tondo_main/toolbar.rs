@@ -190,7 +190,8 @@ pub(super) fn yields(item: &ToolbarItem, addressed: bool) -> Yields {
         ToolbarItem::FlexibleSpace if !addressed => Yields::Rest(0.0),
         ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => Yields::Narrows,
         ToolbarItem::SearchBox => Yields::Shrinks(SEARCH_INPUT_WIDTH),
-        ToolbarItem::FlexibleSpace | ToolbarItem::Separator => Yields::Never,
+        ToolbarItem::FlexibleSpace => Yields::Never,
+        ToolbarItem::Separator => Yields::Divides,
         ToolbarItem::Button(_)
         | ToolbarItem::TerminalDrawer
         | ToolbarItem::LocalSend

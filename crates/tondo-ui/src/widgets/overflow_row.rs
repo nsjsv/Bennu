@@ -25,6 +25,8 @@ pub enum Yields {
     Shrinks(f32),
     /// 收进「更多」。
     Folds,
+    /// 隔开两边的线：有一边（到下一条线、到头为止）收光了它也没有，不剩一根孤零零的。
+    Divides,
     /// 能收的都收了还放不下时变窄。
     Narrows,
     /// 占剩下的宽，几个的话平分，最窄这么宽（逻辑像素）。
@@ -178,7 +180,7 @@ fn arrange(
     let least = |yields: &Yields, natural: f32| match yields {
         Yields::Rest(least) => (least * scale).round(),
         Yields::Shrinks(least) => natural.min((least * scale).round()),
-        Yields::Never | Yields::Folds | Yields::Narrows => natural,
+        Yields::Never | Yields::Folds | Yields::Divides | Yields::Narrows => natural,
     };
     let mut widths: Vec<Option<f32>> = yields
         .iter()
@@ -201,6 +203,7 @@ fn arrange(
         }
         if yields[index] == Yields::Folds {
             widths[index] = None;
+            drop_bare_dividers(yields, &mut widths);
         }
     }
     let narrows = |yields: &Yields| *yields == Yields::Narrows;
@@ -243,6 +246,21 @@ fn arrange(
         .collect();
     let more = widths.contains(&None).then(|| line.put(more));
     Arranged { items, more }
+}
+
+/// 有一边收光了的线不占地方。
+fn drop_bare_dividers(yields: &[Yields], widths: &mut [Option<f32>]) {
+    let divides = |index: &usize| yields[*index] == Yields::Divides;
+    let count = yields.len();
+    for line in (0..count).filter(divides) {
+        let all_folded = |side: &mut dyn Iterator<Item = usize>| {
+            let mut side = side.take_while(|index| !divides(index)).peekable();
+            side.peek().is_some() && side.all(|index| widths[index].is_none())
+        };
+        if all_folded(&mut (0..line).rev()) || all_folded(&mut (line + 1..count)) {
+            widths[line] = Some(0.0);
+        }
+    }
 }
 
 impl<S: 'static> Widget<S> for OverflowRow<S> {
@@ -290,9 +308,11 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
             .zip(&self.yields)
             .map(|(item, yields)| match yields {
                 Yields::Rest(_) => 0.0,
-                Yields::Never | Yields::Shrinks(_) | Yields::Folds | Yields::Narrows => {
-                    cx.measure(*item, loose).width.ceil()
-                }
+                Yields::Never
+                | Yields::Shrinks(_)
+                | Yields::Folds
+                | Yields::Divides
+                | Yields::Narrows => cx.measure(*item, loose).width.ceil(),
             })
             .collect();
         let arranged = arrange(
@@ -451,6 +471,26 @@ mod tests {
         let least = arranged(&yields, &natural, 300.0);
         assert_eq!(least.items[..2], [Some((0.0, 122.0)), Some((126.0, 140.0))]);
         assert_eq!(least.more, Some(270.0));
+    }
+
+    /// 线后面的按钮收光了，线也没有；还剩一个就还在。
+    #[test]
+    fn a_divider_goes_with_the_last_button_beside_it() {
+        use Yields::{Divides, Folds, Never};
+        let yields = [Never, Divides, Folds, Folds];
+        let natural = [100.0, 1.0, 40.0, 40.0];
+        let all = arranged(&yields, &natural, 193.0);
+        assert_eq!(all.more, None);
+        assert_eq!(all.items[1], Some((104.0, 1.0)));
+
+        let one = arranged(&yields, &natural, 185.0);
+        assert_eq!(one.items[3], None);
+        assert_eq!(one.items[1], Some((104.0, 1.0)));
+
+        let none = arranged(&yields, &natural, 150.0);
+        assert_eq!(none.items[2..], [None, None]);
+        assert_eq!(none.items[1], Some((100.0, 0.0)));
+        assert_eq!(none.more, Some(104.0), "线不占地方，也不占间隔");
     }
 
     /// 按钮收完还放不下才裁文字；没话说的（零宽）不占间隔。

@@ -50,11 +50,13 @@ impl TagList {
         }
     }
 
-    /// 全部标签：建过的和 `known`（索引里的）合起来，按名字的比较写法再按颜色排。
+    /// 全部标签：建过的、常用的和 `known`（索引里的）合起来，按名字的比较写法再按颜色排。常用的没有文件带着了也在：设置里
+    /// 点掉它的星要有那一行。
     pub fn all(&self, known: &[Tag]) -> Vec<Tag> {
         let mut all: Vec<((String, TagColor), &Tag)> = self
             .kept
             .iter()
+            .chain(&self.favorites)
             .chain(known)
             .map(|tag| (tag.identity(), tag))
             .collect();
@@ -247,6 +249,15 @@ mod tests {
             assert_eq!(colors, TagColor::ALL);
             assert_eq!(list.favorites().len(), TagColor::ALL.len());
         }
+    }
+
+    /// 常用的没有文件带着了也列着：不然设置里没有那一行，星点不掉。
+    #[test]
+    fn a_favorite_no_file_carries_is_still_listed() {
+        let mut list = TagList::default();
+        let lent = tag("别处打的", TagColor::Blue);
+        list.toggle_favorite(lent.clone());
+        assert_eq!(list.all(&[]), [lent]);
     }
 
     /// 拖着的时候清单也可能变：刚去掉的不会回来，刚放进来的留在最后。

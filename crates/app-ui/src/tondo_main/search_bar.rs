@@ -232,10 +232,11 @@ pub(super) fn face(
         right: 9.0,
     }))
     .corner(Corner::Control);
-    match active {
-        true => face.background(Tone::AccentSoft).into(),
-        false => face.border(Tone::Outline, 1.0).into(),
-    }
+    let ground = match active {
+        true => Tone::AccentSoft,
+        false => Tone::High,
+    };
+    face.background(ground).into()
 }
 
 /// `button` 下面挂着 `panel` 那块小面板（这一次搜索里开着的话）：在外面按了、回车、Esc 都收起。

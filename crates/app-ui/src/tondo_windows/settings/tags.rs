@@ -7,8 +7,8 @@ use bennu_sidebar::{tags_in_order, SidebarOrder};
 use bennu_theme::icons::IconSymbol;
 use file_core::{Tag, TagColor};
 use tondo_ui::{
-    container, dots, fill, icon_button, item, menu_button, menu_dot, menu_dots, reorder,
-    reorder_row, row, space, tag, text, tooltip, Align, Edges, Element, MenuItem, TextSize, Tone,
+    column, container, dots, fill, icon_button, item, menu_button, menu_dot, menu_dots, reorder,
+    reorder_row, row, space, text, tooltip, Align, Edges, Element, MenuItem, TextSize, Tone,
 };
 
 use super::chrome::page;
@@ -28,6 +28,9 @@ use crate::tondo_windows::page::{
 const LINE_HEIGHT: f32 = 44.0;
 const GRIP: f32 = 14.0;
 const EYE_ROOM: f32 = 36.0;
+/// 常用的一个占多宽、圆点多大：圆点和菜单里的一样大，七个摆得下一排。
+const FAVORITE_WIDTH: f32 = 64.0;
+const FAVORITE_DOT: f32 = 14.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TagsPage {
@@ -107,30 +110,37 @@ impl TagsPage {
             let how = tr!("Press the star next to a tag to put it here.");
             return notice(Note::Hint(how));
         }
-        let blocks = self.favorites.iter().map(|favorite| {
-            let removed = favorite.clone();
-            let block = tag(favorite.name.as_str())
-                .dot(tag_dot(favorite.color))
-                .on_remove(move |app: &mut WindowsApp| {
-                    send(app, TagMessage::FavoriteToggled(removed.clone()));
-                });
-            Element::from(block).key(favorite.identity())
+        // 和菜单里一样是一排圆点，底下写着名字。拿掉是再点一下面那一行的星，这里不另放 ×：七个就挤得名字都看不见。
+        let dots = self.favorites.iter().map(|favorite| {
+            let name = text(favorite.name.as_str())
+                .size(TextSize::Caption)
+                .align(Align::Center)
+                .width(fill());
+            let dot = container(dots(vec![tag_dot(favorite.color)]).size(FAVORITE_DOT))
+                .align_x(Align::Center)
+                .width(fill());
+            let cell = column![dot, name]
+                .gap(6.0)
+                .padding(Edges::symmetric(8.0, 2.0))
+                .width(FAVORITE_WIDTH);
+            Element::from(cell).key(favorite.identity())
         });
         let shown = self.favorites.clone();
-        let blocks = reorder_row(blocks.collect()).gap(6.0).on_move(
-            move |app: &mut WindowsApp, from, to| {
-                let mut shown = shown.clone();
-                let moved = shown.remove(from);
-                shown.insert(to, moved);
-                app.adjust(|page| {
-                    if let Page::Tags(page) = page {
-                        page.favorites.clone_from(&shown);
-                    }
+        let dots =
+            reorder_row(dots.collect())
+                .gap(4.0)
+                .on_move(move |app: &mut WindowsApp, from, to| {
+                    let mut shown = shown.clone();
+                    let moved = shown.remove(from);
+                    shown.insert(to, moved);
+                    app.adjust(|page| {
+                        if let Page::Tags(page) = page {
+                            page.favorites.clone_from(&shown);
+                        }
+                    });
+                    send(app, TagMessage::FavoritesArranged(shown));
                 });
-                send(app, TagMessage::FavoritesArranged(shown));
-            },
-        );
-        inset(container(blocks).padding(Edges::symmetric(8.0, 0.0)))
+        inset(dots)
     }
 
     /// 最上面一行：「新建标签」，点了换成打名字的框和一排颜色。

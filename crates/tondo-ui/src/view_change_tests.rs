@@ -5,7 +5,9 @@ use tondo::Rect;
 
 use super::harness::Harness;
 use crate::widgets::layout::{ContainerWidget, Space};
+use crate::widgets::list::glow::Glow;
 use crate::widgets::list::header::Header;
+use crate::widgets::list::outline::Chevron;
 use crate::{
     column, container, details, fill, filmstrip, grid, list, morph, row, space, swap, text, App,
     Column, Element, Selection, Tone, WindowId, MAIN_WINDOW,
@@ -346,4 +348,52 @@ fn icons_passing_by_never_cover_a_name() {
         }
     }
     assert!(crossed > 10, "路上真有叠着的：{crossed}");
+}
+
+struct Tree {
+    tall: bool,
+}
+
+impl App for Tree {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let height = if self.tall { 40.0 } else { 20.0 };
+        let mark = |index: usize| morph(index, container(space(10, 10)).background(Tone::Accent));
+        let rows = list(30, height, move |_, index| mark(index).into()).outline(
+            |_, _| crate::Branch {
+                depth: 0,
+                fold: crate::Fold::Closed,
+            },
+            |_, _| {},
+        );
+        let rows = rows
+            .selection(Selection::only(5))
+            .arrows_fly_as(|_, index| crate::morph_tag((index, "箭头")));
+        rows.width(fill()).height(fill()).into()
+    }
+}
+
+/// 放大缩小时图标、展开的箭头和选中那一块一起走，一路对得齐。
+#[test]
+fn fold_arrows_stay_beside_their_row_while_the_list_zooms() {
+    let mut harness = Harness::new(Tree { tall: false }, 360, 300);
+    harness.settle();
+    harness.change(|app| app.tall = true);
+    let mut apart = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        let middle = |at: &Rect| at.y + at.height / 2;
+        let icons = harness.runtime.bounds_of::<ContainerWidget>(MAIN_WINDOW);
+        let arrows = harness.runtime.bounds_of::<Chevron<Tree>>(MAIN_WINDOW);
+        let chosen = harness.runtime.bounds_of::<Glow>(MAIN_WINDOW)[0];
+        let pairs = icons.iter().zip(&arrows).take(6);
+        let arrows = pairs.map(|(icon, arrow)| middle(icon) - middle(arrow));
+        // 放大以后上面几行滚出去了：选中的那一行不再是第六个。
+        let from_chosen = icons.iter().map(|icon| middle(icon) - middle(&chosen));
+        let chosen = from_chosen
+            .min_by_key(|apart| apart.abs())
+            .expect("画着几行");
+        apart.push(arrows.chain([chosen]).collect::<Vec<_>>());
+    }
+    let most = apart.iter().flatten().map(|apart| apart.abs()).max();
+    assert!(most <= Some(1), "{apart:?}");
 }

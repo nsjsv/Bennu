@@ -163,6 +163,7 @@ impl<S: 'static> Tree<S> {
             clip,
             scale,
             surface: Surface::Window,
+            detour: (0, 0),
         };
         self.update_bounds(root, in_window((0.0, 0.0), self.window), 0);
         // 浮层最后摆：它们挂着的控件已经摆好了，又画在所有东西上面（挪像素的规矩按画的顺序）。
@@ -183,6 +184,7 @@ impl<S: 'static> Tree<S> {
                         clip: Rect::new(0, 0, width, height),
                         scale: placement.scale,
                         surface: Surface::Popup(float),
+                        detour: (0, 0),
                     };
                     self.update_bounds(float, on_popup, 0);
                 }
@@ -263,9 +265,11 @@ impl<S: 'static> Tree<S> {
                     inside(y, size.height, view.y, view.bottom()),
                 );
             }
-            Layer::Notice => (
-                window.x as f32 + (window.width as f32 - size.width) / 2.0,
-                window.bottom() as f32 - 24.0 * scale - size.height,
+            Layer::Notice { within } => (
+                (window.x as f32 + window.right() as f32 - size.width
+                    + (within.left - within.right) * scale)
+                    / 2.0,
+                window.bottom() as f32 - (24.0 + within.bottom) * scale - size.height,
             ),
             Layer::Above { center } => (
                 anchor.x as f32 + center * scale - size.width / 2.0,
@@ -321,6 +325,7 @@ impl<S: 'static> Tree<S> {
             clip,
             scale,
             surface,
+            detour,
         } = standing;
         let node = self.node(id);
         let origin = node.left_at.unwrap_or(origin);
@@ -338,8 +343,12 @@ impl<S: 'static> Tree<S> {
             true => clip.intersect(bounds),
             false => clip,
         };
-        let morph = self.widget(id).morph(bounds);
-        let (dx, dy) = morph.map_or((0, 0), |morph| morph.shift);
+        let detour = (detour.0 + node.detour.0, detour.1 + node.detour.1);
+        let morph = (self.widget(id)).morph(bounds.translate(-detour.0, -detour.1));
+        let ((dx, dy), detour) = match morph.and_then(|morph| morph.shift) {
+            Some((x, y)) => ((x - detour.0, y - detour.1), (0, 0)),
+            None => ((0, 0), detour),
+        };
         let flying = morph.filter(|_| (dx, dy) != (0, 0) && !node.frozen);
         let stage_around = self.morphs.stage;
         let (aloft, clip) = match (flying, stage_around) {
@@ -463,6 +472,7 @@ impl<S: 'static> Tree<S> {
                 clip,
                 scale,
                 surface,
+                detour,
             };
             self.update_bounds(child, inside, shift);
             extent = extent.union(self.node(child).extent);

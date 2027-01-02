@@ -79,7 +79,7 @@ impl<S: 'static> List<S> {
     pub(super) fn tail(&self) -> usize {
         1 + usize::from(self.headed_table().is_some())
             + usize::from(self.table().is_some())
-            + usize::from(self.rail.shown())
+            + usize::from(self.rail.drawn())
     }
 
     /// 第 `group` 组的组名：组名淡一点，后面跟着几个，更淡。

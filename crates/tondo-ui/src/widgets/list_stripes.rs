@@ -16,7 +16,24 @@ const STRIPE: f32 = 0.035;
 pub(super) struct Reach {
     from: f64,
     to: f64,
+    restyle: Option<Restyle>,
     progress: Spring,
+}
+
+/// 换了显示方式时原来的条纹怎么变成新的。
+enum Restyle {
+    Stretched(Stretch),
+    /// 分了组、不分了，隔行从哪里数起不一样：原来的淡掉，新的淡出来。
+    Faded(Stripes),
+}
+
+/// 行变高、变矮了（放大、缩小）：条纹跟着条目一起从原来的高矮、原来的地方变过来。
+#[derive(Clone, Copy)]
+struct Stretch {
+    /// 原来一行是现在的几倍高。
+    rows: f64,
+    /// 原来从哪儿画起，离列表顶上多远（物理像素）。
+    top: f64,
 }
 
 impl<S: 'static> List<S> {
@@ -47,15 +64,27 @@ impl<S: 'static> List<S> {
 
     /// 排好了新的各行：条目滑着换位置时底边从原来的 `before` 滑过去。看得见的那一段下边（`bottom`）以外的不用走，
     /// 不然几百行一闪就过去了。
-    pub(super) fn extend_stripes(&mut self, before: f64, bottom: f64, moved: Rearrangement) {
-        let height = self.lines.height();
+    pub(super) fn extend_stripes(
+        &mut self,
+        before: Option<Stripes>,
+        bottom: f64,
+        moved: Rearrangement,
+    ) {
+        let Some(stripes) = before else {
+            self.reach = None;
+            return;
+        };
+        let (height, before) = (self.lines.height(), stripes.end);
         // 抽屉走多远，底边也走多远。
         let (from, to) = match moved {
             Rearrangement::Folded(_) => {
                 let by = self.motion.drawer() / f64::from(self.scroller.scale());
                 (before.min(height + by), height.min(before + by))
             }
-            _ => (before.min(bottom), height.min(bottom)),
+            Rearrangement::Restyled => (height, height),
+            Rearrangement::Unchanged | Rearrangement::Arrived | Rearrangement::Reordered => {
+                (before.min(bottom), height.min(bottom))
+            }
         };
         match moved {
             Rearrangement::Unchanged | Rearrangement::Arrived => {
@@ -64,15 +93,22 @@ impl<S: 'static> List<S> {
                     self.reach = None;
                 }
             }
-            Rearrangement::Folded(_) | Rearrangement::Reordered | Rearrangement::Restyled
-                if self.striped && from != to =>
-            {
+            Rearrangement::Folded(_) | Rearrangement::Reordered if from == to => self.reach = None,
+            Rearrangement::Folded(_) | Rearrangement::Reordered | Rearrangement::Restyled => {
+                let rows = stripes.stretched * stripes.lines.row_height() / self.lines.row_height();
+                let top = f64::from(stripes.origin.1);
+                let restyle = (moved == Rearrangement::Restyled).then_some(match rows == 1.0 {
+                    true => Restyle::Faded(stripes),
+                    false => Restyle::Stretched(Stretch { rows, top }),
+                });
                 let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
                 progress.set_target(1.0);
-                self.reach = Some(Reach { from, to, progress });
-            }
-            Rearrangement::Folded(_) | Rearrangement::Reordered | Rearrangement::Restyled => {
-                self.reach = None
+                self.reach = Some(Reach {
+                    from,
+                    to,
+                    restyle,
+                    progress,
+                });
             }
         }
     }
@@ -91,12 +127,26 @@ impl<S: 'static> List<S> {
 
     /// 现在画着的条纹。
     pub(super) fn stripes(&self) -> Option<Stripes> {
+        let (left, top) = self.stripes_origin()?;
+        let (mut origin, mut stretched) = ((left, top), 1.0);
+        if let Some((Restyle::Stretched(stretch), progress)) = self.restyling_stripes() {
+            let now = |from: f64, to: f64| from + (to - from) * progress;
+            origin.1 = now(stretch.top, f64::from(top)).round() as i32;
+            stretched = now(stretch.rows, 1.0);
+        }
         Some(Stripes {
-            origin: self.stripes_origin()?,
+            origin,
+            stretched,
             width: self.cell_pixels.round() as i32,
             lines: self.lines.clone(),
             end: self.stripes_end(),
         })
+    }
+
+    /// 正换着显示方式的条纹，走了几成。
+    fn restyling_stripes(&self) -> Option<(&Restyle, f64)> {
+        let reach = self.reach.as_ref()?;
+        Some((reach.restyle.as_ref()?, reach.progress.value()))
     }
 
     pub(super) fn paint_stripes(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
@@ -106,7 +156,16 @@ impl<S: 'static> List<S> {
         };
         let area = self.scroll_area(cx.bounds);
         let strength = self.dress.shown() as f32;
-        stripes.paint(&mut painter.clipped(area), cx, area, strength);
+        let painter = &mut painter.clipped(area);
+        let came = match self.restyling_stripes() {
+            Some((Restyle::Faded(before), came)) => {
+                let came = came.clamp(0.0, 1.0) as f32;
+                before.paint(painter, cx, area, strength * (1.0 - came));
+                came
+            }
+            Some((Restyle::Stretched(_), _)) | None => 1.0,
+        };
+        stripes.paint(painter, cx, area, strength * came);
     }
 }
 
@@ -114,6 +173,8 @@ impl<S: 'static> List<S> {
 #[derive(Clone)]
 pub(super) struct Stripes {
     origin: (i32, i32),
+    /// 各行画成几倍高。
+    stretched: f64,
     width: i32,
     lines: Lines,
     end: f64,
@@ -122,7 +183,7 @@ pub(super) struct Stripes {
 impl Stripes {
     /// 画看得见的 `area` 里的那几条，`strength` 是露出来了几成。
     fn paint(&self, painter: &mut Painter, cx: &PaintCx<'_>, area: Rect, strength: f32) {
-        let scale = f64::from(cx.px(1.0));
+        let scale = f64::from(cx.px(1.0)) * self.stretched;
         let (left, top) = (cx.bounds.x + self.origin.0, cx.bounds.y + self.origin.1);
         let radius = cx.px(cx.theme.radius.row);
         let color = cx.theme.palette.state_layer(STRIPE * strength);

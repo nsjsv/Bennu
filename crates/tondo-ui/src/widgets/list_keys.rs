@@ -216,6 +216,12 @@ impl<S: 'static> List<S> {
         })
     }
 
+    /// 底下这么高（逻辑像素）正被浮着的东西盖着：往下排的，光标挪到哪一项都露在它上面。只管之后挪的，盖上来的时候不动。
+    pub fn covered_below(mut self, covered: f32) -> Self {
+        self.covered_below = covered;
+        self
+    }
+
     /// 光标那一项（按排的方向，[`super::course`]）要露着的那一段。
     fn cursor_span(&self, viewport: f64) -> Option<Range<f64>> {
         let cursor = self.selection.cursor();
@@ -223,7 +229,9 @@ impl<S: 'static> List<S> {
             .lines
             .place(cursor.filter(|&cursor| cursor < self.count)?);
         let row = top..top + f64::from(self.row_height);
-        Some(self.course.shows(row, viewport))
+        let free = viewport - f64::from(self.row_height);
+        let covered = f64::from(self.covered_below).min(free.max(0.0));
+        Some(self.course.shows(row, viewport, covered))
     }
 
     /// 胶片条上光标那一项就在（或者正滑去）它该在的正中。

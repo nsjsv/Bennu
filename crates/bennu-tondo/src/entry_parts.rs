@@ -4,7 +4,7 @@
 use std::hash::Hash;
 use std::path::Path;
 
-use tondo_ui::{morph, Element, Swap};
+use tondo_ui::{morph, morph_tag, Element, Swap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EntryPart {
@@ -37,6 +37,11 @@ pub fn entry_part<S: 'static>(
         | EntryPart::Chevron
         | EntryPart::Column(_) => part_of_entry.keep_size().into(),
     }
+}
+
+/// 列表里 `path` 这一行展开的箭头（[`tondo_ui::List::arrows_fly_as`]）：和分栏里的是同一个。
+pub fn arrow_tag(area: impl Hash, path: &Path) -> u64 {
+    morph_tag((&area, path, EntryPart::Chevron))
 }
 
 /// 画廊中间那张大的：换过来时从 `path` 这个条目的图标长大，换走时图标从它缩回去。

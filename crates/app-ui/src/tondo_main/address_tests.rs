@@ -50,3 +50,38 @@ fn the_arrow_between_two_segments_goes_to_a_folder_beside_this_one() {
     let gamma = BrowserLocation::Directory(home.join("gamma"));
     assert!(window.browser().tab().location == gamma);
 }
+
+/// 不显示隐藏文件，人却在一个隐藏的文件夹里：列着它、打着勾，别的隐藏的还是不列。
+#[test]
+fn the_hidden_folder_one_is_in_is_listed_beside_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    for folder in [".here", ".other", "plain"] {
+        std::fs::create_dir(root.path().join(folder)).unwrap();
+    }
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    let (parent, here) = (root.path().to_path_buf(), root.path().join(".here"));
+    let opened = Message::CrumbFoldersOpened(parent.clone(), here);
+    window.begin(|shell| {
+        let _runtime = shell.executor.enter();
+        shell.dispatch(opened);
+    });
+    window.work_until(|browser| *browser.crumb_folders(&parent) != ListedFolders::Reading);
+    let ListedFolders::Folders(folders) = window.browser().crumb_folders(&parent) else {
+        panic!("读得了");
+    };
+    let names: Vec<_> = folders.iter().map(|folder| folder.name.as_str()).collect();
+    assert_eq!(names, [".here", "plain"]);
+}
+
+/// 列不下的只列正在的那个前后的，够着头、尾时也列满。
+#[test]
+fn a_crowd_of_folders_is_listed_around_the_one_here() {
+    for (at, count, listed) in [
+        (500, 1000, 350..650),
+        (0, 1000, 0..300),
+        (999, 1000, 700..1000),
+        (3, 10, 0..10),
+    ] {
+        assert_eq!(listed_around(at, count), listed, "{at} / {count}");
+    }
+}

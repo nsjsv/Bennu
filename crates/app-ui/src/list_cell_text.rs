@@ -9,30 +9,46 @@ use file_core::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::FileBrowser;
-use crate::formatting::{format_file_size_compact, format_system_time, short_time};
+use crate::formatting::{format_file_size, format_system_time, short_time};
 use crate::model::{FilePropertiesPermissions, ListColumnKind};
 use crate::search_result_text::location_text;
 
-/// 名称那一列由两边各自画（图标、改名框），这里给的是它的字。
+/// 名称那一列由两边各自画（图标、改名框），这里给的是它的字。还没读到的没有，读不到的是一横。
 pub(crate) fn column_text(
     browser: &FileBrowser,
     entry: &DirectoryEntry,
     metadata: &EntryMetadata,
     kind: ListColumnKind,
-) -> String {
+) -> Option<String> {
+    let known = |written: Option<String>| Some(written.unwrap_or_else(|| "-".to_owned()));
+    let read = |written: Option<String>| {
+        let written = known(written);
+        written
+            .filter(|_| metadata.filesystem_availability != DirectoryMetadataAvailability::Pending)
+    };
+    let named = |name: &Option<String>| {
+        let names = metadata.identity_names_availability;
+        known(name.clone()).filter(|_| names != DirectoryMetadataAvailability::Pending)
+    };
     match kind {
-        ListColumnKind::Name => entry.name().to_string_lossy().into_owned(),
-        ListColumnKind::Location => location_text(entry.path(), &browser.home_dir),
-        ListColumnKind::Modified => modified_text(metadata),
-        ListColumnKind::Size => browser.list_directory_size_text(entry, metadata),
-        ListColumnKind::Kind => entry_kind_label(entry),
-        ListColumnKind::Owner => owner_text(metadata),
-        ListColumnKind::Group => group_text(metadata),
-        ListColumnKind::Permissions => permissions_text(metadata),
-        ListColumnKind::Accessed => accessed_text(metadata),
-        ListColumnKind::Created => created_text(metadata),
-        ListColumnKind::Changed => changed_text(metadata),
-        ListColumnKind::Tags => tags_text(entry),
+        ListColumnKind::Name => known(Some(entry.name().to_string_lossy().into_owned())),
+        ListColumnKind::Location => known(Some(location_text(entry.path(), &browser.home_dir))),
+        ListColumnKind::Modified => read(metadata.modified.map(short_time)),
+        ListColumnKind::Size if entry.kind() == FileKind::Directory => {
+            browser.folder_size_text(entry.path())
+        }
+        ListColumnKind::Size => {
+            let whole = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
+            read(whole.then(|| format_file_size(metadata.len)))
+        }
+        ListColumnKind::Kind => known(Some(entry_kind_label(entry))),
+        ListColumnKind::Owner => named(&metadata.owner_name),
+        ListColumnKind::Group => named(&metadata.group_name),
+        ListColumnKind::Permissions => read(metadata.permissions_mode.map(permissions_text)),
+        ListColumnKind::Accessed => read(metadata.accessed.map(short_time)),
+        ListColumnKind::Created => read(metadata.created.map(short_time)),
+        ListColumnKind::Changed => read(metadata.changed.map(short_time)),
+        ListColumnKind::Tags => entry.tags().map(crate::tags::tag_names_text),
     }
 }
 
@@ -48,7 +64,7 @@ pub(crate) fn place_in_order(entry: &DirectoryEntry, field: SortField) -> Option
             name.graphemes(true).next().map(str::to_uppercase)
         }
         SortField::Size if entry.kind() == FileKind::Directory => Some(tr!("Folder")),
-        SortField::Size => read.then(|| format_file_size_compact(metadata.len)),
+        SortField::Size => read.then(|| format_file_size(metadata.len)),
         SortField::Kind => Some(entry_kind_label(entry)),
         SortField::Modified => day(metadata.modified),
         SortField::Changed => day(metadata.changed),
@@ -74,80 +90,13 @@ pub(crate) fn whole_time(metadata: &EntryMetadata, kind: ListColumnKind) -> Opti
     time.map(format_system_time)
 }
 
-/// 还没读到时先空着，读到了就有。
-fn tags_text(entry: &DirectoryEntry) -> String {
-    entry
-        .tags()
-        .map_or_else(String::new, crate::tags::tag_names_text)
-}
-
-fn modified_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.modified)
-}
-
-fn owner_text(metadata: &EntryMetadata) -> String {
-    if metadata.identity_names_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .owner_name
-        .clone()
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-fn group_text(metadata: &EntryMetadata) -> String {
-    if metadata.identity_names_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .group_name
-        .clone()
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-fn permissions_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    metadata
-        .permissions_mode
-        .map(FilePropertiesPermissions::from_mode)
-        .map(|permissions| {
-            format!(
-                "{} ({})",
-                permissions.symbolic_string(),
-                permissions.octal_string()
-            )
-        })
-        .unwrap_or_else(|| "-".to_owned())
-}
-
-fn accessed_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.accessed)
-}
-
-fn created_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.created)
-}
-
-fn changed_text(metadata: &EntryMetadata) -> String {
-    if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-        return "-".to_owned();
-    }
-    timestamp_text(metadata.changed)
-}
-
-fn timestamp_text(value: Option<std::time::SystemTime>) -> String {
-    value.map(short_time).unwrap_or_else(|| "-".to_owned())
+fn permissions_text(mode: u32) -> String {
+    let permissions = FilePropertiesPermissions::from_mode(mode);
+    format!(
+        "{} ({})",
+        permissions.symbolic_string(),
+        permissions.octal_string()
+    )
 }
 
 #[cfg(test)]
@@ -167,25 +116,39 @@ mod tests {
         )
     }
 
+    /// 还没读到的先不说；读到了没有的、读不到的写一横。
     #[test]
-    fn new_metadata_columns_render_placeholder_when_metadata_is_missing() {
-        let entry = test_entry(EntryMetadata::default());
-
-        assert_eq!(owner_text(&entry.metadata()), "-");
-        assert_eq!(group_text(&entry.metadata()), "-");
-        assert_eq!(permissions_text(&entry.metadata()), "-");
-        assert_eq!(accessed_text(&entry.metadata()), "-");
-        assert_eq!(created_text(&entry.metadata()), "-");
-        assert_eq!(changed_text(&entry.metadata()), "-");
+    fn a_column_is_empty_until_it_is_read_and_a_dash_when_there_is_nothing() {
+        let (browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let columns = [
+            ListColumnKind::Modified,
+            ListColumnKind::Size,
+            ListColumnKind::Owner,
+            ListColumnKind::Group,
+            ListColumnKind::Permissions,
+            ListColumnKind::Accessed,
+            ListColumnKind::Created,
+            ListColumnKind::Changed,
+        ];
+        let written = |metadata: EntryMetadata, kind| {
+            let entry = test_entry(metadata);
+            column_text(&browser, &entry, &entry.metadata(), kind)
+        };
+        let all = |availability| EntryMetadata {
+            filesystem_availability: availability,
+            identity_names_availability: availability,
+            ..EntryMetadata::default()
+        };
+        for kind in columns {
+            let unread = written(all(DirectoryMetadataAvailability::Pending), kind);
+            assert_eq!(unread, None, "{kind:?}");
+            let dash = written(all(DirectoryMetadataAvailability::Unavailable), kind);
+            assert_eq!(dash.as_deref(), Some("-"), "{kind:?}");
+        }
     }
 
     #[test]
     fn permissions_column_formats_symbolic_and_octal_mode() {
-        let entry = test_entry(EntryMetadata {
-            permissions_mode: Some(0o755),
-            ..EntryMetadata::default()
-        });
-
-        assert_eq!(permissions_text(&entry.metadata()), "rwxr-xr-x (0755)");
+        assert_eq!(permissions_text(0o755), "rwxr-xr-x (0755)");
     }
 }

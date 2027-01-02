@@ -150,10 +150,12 @@ impl Course {
         }
     }
 
-    /// 要露出光标那一项（占着 `span`，逻辑像素）时，内容里哪一段要在看得见的 `viewport` 里。
-    pub(super) fn shows(self, span: Range<f64>, viewport: f64) -> Range<f64> {
+    /// 要露出光标那一项（占着 `span`，逻辑像素）时，内容里哪一段要在看得见的 `viewport` 里。往下排的，底下有 `covered` 那么
+    /// 高被盖着。
+    pub(super) fn shows(self, span: Range<f64>, viewport: f64, covered: f64) -> Range<f64> {
         match self {
-            Self::Down | Self::Columns => span,
+            Self::Down => span.start..span.end + covered,
+            Self::Columns => span,
             Self::Film => {
                 let start = (span.start + span.end - viewport) / 2.0;
                 start..start + viewport

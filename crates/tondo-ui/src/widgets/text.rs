@@ -6,6 +6,7 @@ use std::ops::Range;
 use tondo::accesskit::{Node, Role};
 use tondo::{Color, FontStyle, FontWeight, Level, Painter, Rect, TextLine};
 
+use super::appear::{Appear, Appearance};
 use super::tooltip::Rested;
 use crate::theme::{Corner, TextSize, Tone};
 use crate::units::{Align, Constraints, Extent, Frame, Length};
@@ -233,6 +234,46 @@ pub struct Text {
     cut: bool,
     /// 有人停过、全文还没收好时才有：绝大多数字从来没人停。
     rested: Option<Box<Rested>>,
+    /// 读到了才写全的（[`awaited`]）才有。
+    awaited: Option<Box<Awaited>>,
+}
+
+/// 读到了才写全的一行字写到哪了。
+struct Awaited {
+    /// 写着的是读到了的。
+    read: bool,
+    /// 写着的这一行来了几成；走着的那一行（空着的没有）正好反过来。
+    came: Appear,
+    look: Appearance,
+    leaving: Option<TextLine>,
+}
+
+impl Awaited {
+    /// 写着的换成新的一行，原来排好的是 `standing`。还没化完又换的，接着往新的化。
+    fn turn(&mut self, standing: Option<TextLine>) {
+        if self.came.is_settled() {
+            self.leaving = standing;
+            self.came = Appear::hidden();
+            self.look = self.came.look();
+        }
+        self.came.come();
+    }
+}
+
+/// 要等一会儿才写得全的一行字（文件多大、什么时候改的）：`read` 是读全了没有，没读全时 `content` 是现在写得出的，可以空着。
+/// 换了字时化过去。写过读全了的，又说没读全（同一个文件夹重读一遍），照原来写着的留着，等到新的再换。
+pub fn awaited(content: impl Into<String>, read: bool) -> Text {
+    let came = Appear::shown();
+    let awaited = Awaited {
+        read,
+        look: came.look(),
+        came,
+        leaving: None,
+    };
+    Text {
+        awaited: Some(Box::new(awaited)),
+        ..text(content)
+    }
 }
 
 pub fn text(content: impl Into<String>) -> Text {
@@ -254,6 +295,7 @@ pub fn text(content: impl Into<String>) -> Text {
         overhang: 0.0,
         cut: false,
         rested: None,
+        awaited: None,
     }
 }
 
@@ -335,6 +377,25 @@ impl Text {
         self
     }
 
+    /// 换成 `incoming` 以前：它说还不知道、这里写着知道了的，就照这里写着的；不然换了字的化过去。
+    fn await_or_turn(&mut self, incoming: &mut Self) -> Change {
+        let (Some(standing), Some(coming)) = (&mut self.awaited, &incoming.awaited) else {
+            return Change::NONE;
+        };
+        let (old, new) = (&self.props, &mut incoming.props);
+        if standing.read && !coming.read {
+            new.content.clone_from(&old.content);
+            new.whole.clone_from(&old.whole);
+            return Change::NONE;
+        }
+        standing.read = coming.read;
+        if old.content == new.content {
+            return Change::NONE;
+        }
+        standing.turn(self.shaped.take().map(|(_, line)| line));
+        Change::ANIMATE
+    }
+
     fn said(&self) -> Option<&str> {
         self.props.whole.said(&self.props.content, self.cut)
     }
@@ -351,7 +412,8 @@ impl<S: 'static> Widget<S> for Text {
         Some(node)
     }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: Text = newer(newer_widget);
+        let mut incoming: Text = newer(newer_widget);
+        let turned = self.await_or_turn(&mut incoming);
         let old = &self.props;
         let new = &incoming.props;
         // 各段只换了颜色不用重排。
@@ -366,7 +428,7 @@ impl<S: 'static> Widget<S> for Text {
             || old.size != new.size
             || old.weight() != new.weight()
             || (!new.spans.is_empty() && cuts(old) != cuts(new));
-        let mut change = Change::paint_if(old, new);
+        let mut change = turned | Change::paint_if(old, new);
         if reshape || old.frame != new.frame {
             change |= Change::LAYOUT;
         }
@@ -395,9 +457,27 @@ impl<S: 'static> Widget<S> for Text {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        match &mut self.rested {
+        let rested = match &mut self.rested {
             Some(rested) => rested.animate(seconds),
             None => Animation::IDLE,
+        };
+        let turning = |awaited: &&mut Box<Awaited>| !awaited.came.is_settled();
+        let Some(awaited) = self.awaited.as_mut().filter(turning) else {
+            return rested;
+        };
+        awaited.came.step(seconds);
+        let look = awaited.came.look();
+        let mut change = rested.change | Change::paint_if(&awaited.look, &look);
+        awaited.look = look;
+        if awaited.came.is_settled() {
+            // 走掉的那一行可能比这一行长，画到了外面。
+            awaited.leaving = None;
+            change |= Change::LAYOUT | Change::PAINT;
+        }
+        Animation {
+            change,
+            running: rested.running || !awaited.came.is_settled(),
+            ..rested
         }
     }
 
@@ -424,9 +504,14 @@ impl<S: 'static> Widget<S> for Text {
             self.shaped = Some((size, line));
         }
         let (_, line) = self.shaped.as_ref().expect("刚排好");
-        self.overhang = line.overhang() / cx.scale();
         let content = Extent::new(line.width().ceil(), line.height().ceil());
         let size = constraints.fit(self.props.frame, content, cx.scale());
+        let leaving = self
+            .awaited
+            .as_ref()
+            .and_then(|awaited| awaited.leaving.as_ref());
+        let beyond = leaving.map_or(0.0, |leaving| (leaving.width() - size.width).max(0.0));
+        self.overhang = (line.overhang() + beyond) / cx.scale();
         self.cut = size.width.round() < content.width;
         if self.rested.is_some() {
             cx.set_float(self.bubble());
@@ -444,7 +529,8 @@ impl<S: 'static> Widget<S> for Text {
             return;
         };
         let bounds = cx.bounds;
-        let opacity = self.props.opacity;
+        let came = (self.awaited.as_ref()).map_or(1.0, |awaited| awaited.look.opacity());
+        let opacity = self.props.opacity * came;
         let own = self.props.color;
         let color = |tone: Option<Tone>| {
             let color = match (tone, own) {
@@ -461,6 +547,17 @@ impl<S: 'static> Widget<S> for Text {
                 .offset(bounds.width as f32, line.width())
                 .round() as i32;
         let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
+        if let Some(leaving) = self
+            .awaited
+            .as_ref()
+            .and_then(|awaited| awaited.leaving.as_ref())
+        {
+            let faint = cx.theme.palette.tone(self.props.tone);
+            let faint = faint.with_alpha(faint.a * self.props.opacity * (1.0 - came));
+            let width = leaving.width();
+            let x = bounds.x + self.props.align.offset(bounds.width as f32, width).round() as i32;
+            leaving.draw_fitted(painter, cx.text, x, y, width.ceil() as i32, faint);
+        }
         if self.props.spans.is_empty() {
             let color = color(None);
             match self.props.elide_middle {

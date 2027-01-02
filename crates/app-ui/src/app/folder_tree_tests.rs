@@ -87,15 +87,16 @@ fn a_level_lists_only_folders_in_name_order() {
     )
     .unwrap();
 
-    let names = |include_hidden| {
-        read_folders(directory.path(), include_hidden)
+    let names = |listed: fn(&OsStr) -> bool| {
+        read_folders(directory.path(), listed)
             .unwrap()
             .into_iter()
             .map(|folder| folder.name)
             .collect::<Vec<_>>()
     };
 
-    assert_eq!(names(false), ["A", "b9", "b10", "link"]);
-    assert_eq!(names(true), [".hidden", "A", "b9", "b10", "link"]);
-    assert_eq!(read_folders(&directory.path().join("missing"), false), None);
+    let shown = |name: &OsStr| !file_core::is_hidden_name(name);
+    assert_eq!(names(shown), ["A", "b9", "b10", "link"]);
+    assert_eq!(names(|_| true), [".hidden", "A", "b9", "b10", "link"]);
+    assert_eq!(read_folders(&directory.path().join("missing"), shown), None);
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, FileKind};
-use thumbnails::{ThumbnailRequest, ThumbnailSourceMetadata, photos_inside};
+use thumbnails::{photos_inside, ThumbnailRequest, ThumbnailSourceMetadata};
 use tondo_ui::MOST_PHOTOS;
 
 use super::FileBrowser;

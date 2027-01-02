@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use tondo::Key;
+
 use super::*;
 use crate::model::BrowserViewMode;
 use crate::thumbnail_cache::ThumbnailCache;
@@ -14,12 +16,19 @@ fn photo(path: &Path) {
         .expect("写照片");
 }
 
+/// `folder` 露着几张照片，还没到齐的算没露。
 fn photos_shown(window: &Window, folder: &Path) -> usize {
     let edge = folder_photo_edge(window.browser().user_config().icons_icon_edge());
-    window.runtime.app().folder_photos(folder, edge).len()
+    let photos = window.runtime.app().folder_photos(folder, edge);
+    let all_here = photos.iter().all(|(_, image)| image.is_some());
+    if all_here {
+        photos.len()
+    } else {
+        0
+    }
 }
 
-/// 有照片的文件夹露出来，坏了的那张不等；没照片的照常。里面又多了照片，跟着换。
+/// 有照片的文件夹露出来，坏了的那张不等；没照片的照常。里面又多了照片，刷新一下跟着换。
 #[test]
 fn a_folder_lets_its_photos_look_out() {
     let root = tempfile::tempdir().expect("临时目录");
@@ -54,10 +63,6 @@ fn a_folder_lets_its_photos_look_out() {
     assert_eq!(photos_shown(&window, &notes), 0);
 
     photo(&trip.join("3.png"));
-    let changed = trip.clone();
-    window.change(move |shell| {
-        shell.browser.folder_photos.note_changed(&changed);
-        shell.dispatch(Message::EntryAttributesFound);
-    });
+    window.key(Key::Function(5));
     wait_for(&mut window, 2);
 }

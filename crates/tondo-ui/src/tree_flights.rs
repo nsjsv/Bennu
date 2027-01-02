@@ -81,7 +81,7 @@ impl Morphs {
     }
 
     pub(super) fn take_off(&mut self, id: NodeId, stage: NodeId, morph: Morphing) {
-        let (dx, dy) = morph.shift;
+        let (dx, dy) = morph.shift.unwrap_or_default();
         let homeward = morph.homeward.then(|| dx.abs().max(dy.abs()));
         // 换走的从底下走，不挡着换来的；连着换走好几张时，刚走的又远又大，在最底下，不挡着快到的。
         let at = match homeward {
@@ -120,6 +120,15 @@ impl Morphs {
 }
 
 impl<S: 'static> Tree<S> {
+    /// 节点现在摆的地方离它最后的地方差 `detour`（物理像素）：它自己正在路上（列表里换位置的那一格）。里面飞着的（[`crate::morph`]）
+    /// 往最后的地方飞，不追着它：追的话那边也在动，一路落在后面。
+    pub(crate) fn detour(&mut self, id: NodeId, detour: (i32, i32)) {
+        if self.node(id).detour != detour {
+            self.node_mut(id).detour = detour;
+            self.unsettle(id);
+        }
+    }
+
     /// 这一次排完了：拿掉的、停住的画在哪不用再记。
     pub(super) fn forget_gone_morphs(&mut self) {
         if std::mem::take(&mut self.morphs.some_gone) {

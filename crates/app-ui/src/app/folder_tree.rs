@@ -1,6 +1,7 @@
 //! 文件夹树面板接进程序：面板显示着才有树（关掉就整棵丢掉，不读也不看着）；`update` 出口跟着
 //! 活动窗格的当前目录走；列表在后台线程读；展开的文件夹交给窗格同一套目录监视。
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
@@ -120,11 +121,11 @@ fn list_folders(request: ListingRequest) -> Task<Message> {
     Task::perform(
         async move {
             let reading = directory.clone();
-            let folders =
-                tokio::task::spawn_blocking(move || read_folders(&reading, include_hidden))
-                    .await
-                    .ok()
-                    .flatten();
+            let listed = move |name: &OsStr| include_hidden || !file_core::is_hidden_name(name);
+            let folders = tokio::task::spawn_blocking(move || read_folders(&reading, listed))
+                .await
+                .ok()
+                .flatten();
             (directory, folders)
         },
         move |(directory, folders)| {
@@ -137,13 +138,16 @@ fn list_folders(request: ListingRequest) -> Task<Message> {
     )
 }
 
-/// 列一层的文件夹（指向文件夹的链接也算），按文件区按名字排的顺序。只看目录项的类型，不逐个
+/// 列一层里 `listed` 的文件夹（指向文件夹的链接也算），按文件区按名字排的顺序。只看目录项的类型，不逐个
 /// stat（链接除外），几万个文件的文件夹也快。
-pub(super) fn read_folders(directory: &Path, include_hidden: bool) -> Option<Vec<FolderNode>> {
+pub(super) fn read_folders(
+    directory: &Path,
+    listed: impl Fn(&OsStr) -> bool,
+) -> Option<Vec<FolderNode>> {
     let mut folders = Vec::new();
     for entry in std::fs::read_dir(directory).ok()?.flatten() {
         let name = entry.file_name();
-        if !include_hidden && file_core::is_hidden_name(&name) {
+        if !listed(&name) {
             continue;
         }
         let is_folder = match entry.file_type() {

@@ -1,10 +1,10 @@
 //! 分组时列表右边一列各组的短名（索引栏）：看得见的最上面那组亮着；在上面按下跳到那一组（组名顶到
 //! 最上面），按住上下扫逐组跳，在栏外松开也算完。栏上的指针不落到下面的条目上（不悬停、不选、不拉框），滚轮照常滚
-//! 列表。栏上不一定每组都有（最前面没有组名的那段文件夹没有），列了两组以上才有栏。
+//! 列表。栏占着右边一条，行、格子排在它左边，不压着字；分组、不分了时栏淡入淡出，行跟着收窄、放宽。栏上不一定每组都有（最前面没有组名的那段文件夹没有），列了两组以上才有栏。
 
 use std::rc::Rc;
 
-use tondo::{PointerButton, Rect};
+use tondo::{PointerButton, Rect, Spring, SpringParams};
 
 use super::super::text::text;
 use super::List;
@@ -12,21 +12,25 @@ use crate::element::Element;
 use crate::theme::{Corner, TextSize, Tone};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent};
-use crate::widget::{Change, Event, EventCx, LayoutCx, Status};
+use crate::widget::{Change, Event, EventCx, LayoutCx, Slot, Status};
 use crate::widgets::layout::{column, container};
 
-/// 一个短名那一行多高、左右空多少，栏离滚动条多远（逻辑像素）。
+/// 一个短名那一行多高、左右空多少，栏离滚动条、离左边的条目多远（逻辑像素）。
 const ITEM_HEIGHT: f32 = 20.0;
 const ITEM_PADDING: f32 = 5.0;
 const TRAILING: f32 = 6.0;
+const LEADING: f32 = 6.0;
 
 /// 第几项说成什么（[`List::scroll_says`]）。
 pub(super) type SaysAt<S> = Rc<dyn Fn(&S, usize) -> Option<String>>;
 
-#[derive(Default)]
 pub(super) struct Rail {
     /// 栏上各格：第几组、短名，按组的顺序；空的是没有栏。
-    pub(super) labels: Rc<[(usize, String)]>,
+    labels: Rc<[(usize, String)]>,
+    /// 不分组了，正淡掉：只剩样子，组已经没了。
+    leaving: bool,
+    /// 来了几成。
+    came: Spring,
     /// 上次排版栏在哪（物理像素，相对列表左上角）。
     area: Rect,
     /// 按住了在扫。
@@ -34,8 +38,52 @@ pub(super) struct Rail {
 }
 
 impl Rail {
+    pub(super) fn none() -> Self {
+        Self {
+            labels: Rc::default(),
+            leaving: false,
+            came: Spring::new(0.0, SpringParams::REARRANGE),
+            area: Rect::default(),
+            scrubbing: false,
+        }
+    }
+
+    /// 栏在用着，点得到。
     pub(super) fn shown(&self) -> bool {
+        self.drawn() && !self.leaving
+    }
+
+    /// 画着，正淡掉的也算。
+    pub(super) fn drawn(&self) -> bool {
         self.labels.len() >= 2
+    }
+
+    pub(super) fn merge(&mut self, incoming: &Self) -> Change {
+        if incoming.drawn() {
+            let change = Change::layout_if(&self.labels, &incoming.labels);
+            self.labels = Rc::clone(&incoming.labels);
+            self.leaving = false;
+            self.came.set_target(1.0);
+            return change | Change::ANIMATE;
+        }
+        if !self.shown() {
+            return Change::NONE;
+        }
+        self.leaving = true;
+        self.scrubbing = false;
+        self.came.set_target(0.0);
+        Change::LAYOUT | Change::ANIMATE
+    }
+
+    /// 推一步，返回动没动。
+    pub(super) fn step(&mut self, seconds: f64) -> bool {
+        let moving = !self.came.is_settled();
+        self.came.step(seconds);
+        moving
+    }
+
+    pub(super) fn is_settled(&self) -> bool {
+        self.came.is_settled()
     }
 }
 
@@ -55,6 +103,7 @@ impl<S: 'static> List<S> {
             "栏上的组都在组里"
         );
         self.rail.labels = labels;
+        self.rail.came.jump_to(1.0);
         self
     }
 
@@ -101,6 +150,31 @@ impl<S: 'static> List<S> {
         column(rows).into()
     }
 
+    /// 栏占着的那一条现在多宽（物理像素）。一行行的跟着栏来去慢慢让；一格格的一下让够，不在半路上换一行几个。
+    pub(super) fn rail_room(&self, cx: &mut LayoutCx<'_, S>, room: Extent) -> f32 {
+        if !self.rail.drawn() {
+            return 0.0;
+        }
+        let node = *cx.children().last().expect("有栏就有它的节点");
+        let rail = cx.measure(node, Constraints::new(room.width, room.height));
+        let whole = rail.width + (TRAILING + LEADING) * cx.scale();
+        let came = match self.cell_width {
+            Some(_) => self.rail.came.target(),
+            None => self.rail.came.value(),
+        };
+        (whole * came as f32).round()
+    }
+
+    /// 淡完了的栏从子控件里拿掉。
+    pub(super) fn drop_gone_rail(&mut self, cx: &mut LayoutCx<'_, S>) {
+        if self.rail.leaving && self.rail.is_settled() {
+            self.rail = Rail::none();
+            let mut children = cx.children();
+            children.pop();
+            cx.set_children(children.into_iter().map(Slot::Keep).collect());
+        }
+    }
+
     /// 栏上亮哪一格：组名的上边在滚到的地方（逻辑像素）或更上面的最后一组；还在栏上头一组前面（最前面那段文件夹）
     /// 时都不亮。
     fn rail_active(&self, offset: f64) -> Option<usize> {
@@ -124,8 +198,12 @@ impl<S: 'static> List<S> {
         gutter: f32,
     ) {
         let scale = cx.scale();
-        let active = self.rail_active(offset / f64::from(scale));
+        let active = match self.rail.leaving {
+            true => None,
+            false => self.rail_active(offset / f64::from(scale)),
+        };
         let node = cx.update_child(node, self.rail_element(active));
+        cx.fade(node, self.rail.came.value().clamp(0.0, 1.0) as f32);
         let size = cx.measure(node, Constraints::new(own.width, own.height));
         let x = own.width - gutter - (TRAILING * scale).round() - size.width;
         let y = top + ((own.height - top - size.height) / 2.0).max(0.0);

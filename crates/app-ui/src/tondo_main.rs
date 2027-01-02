@@ -49,6 +49,7 @@ mod new_folders;
 mod open_with;
 #[cfg(test)]
 mod outline_tests;
+mod over_files;
 mod preview_window;
 #[cfg(test)]
 mod scaling_tests;

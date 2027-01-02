@@ -10,14 +10,14 @@ use bennu_preview::formatting::{
 };
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_looks::on_upper_corner;
-use bennu_tondo::entry_parts::{entry_part, EntryPart};
+use bennu_tondo::entry_parts::{arrow_tag, entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo::Image;
 use tondo_ui::{
-    awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text, Align,
-    Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, Text,
+    awaited, awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text,
+    Align, Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, Text,
     TextSize, Tone,
 };
 
@@ -245,7 +245,11 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
             };
             shell.session_message(portal, SessionMessage::EntryExpandToggled { path });
         },
-    );
+    )
+    .arrows_fly_as(move |shell: &PortalShell, index| {
+        let session = session_of(shell, portal).expect("有箭头的行画着");
+        arrow_tag((), session.rows()[index].entry.path())
+    });
     let sorted = session.active_sort().and_then(|sort| {
         let column = columns
             .iter()
@@ -296,6 +300,12 @@ fn cell(
         )
     };
     let value = |value: String| part_of_column(text(value).whole_when_cut());
+    // 大小、时间还没读到时空着，读到了淡进来。
+    let pending = metadata.filesystem_availability == DirectoryMetadataAvailability::Pending;
+    let read = |value: String| match pending {
+        true => awaited("", false),
+        false => awaited(value, true),
+    };
     match column {
         ListColumn::Name => {
             let part = |part, content| entry_part((), entry.path(), part, content);
@@ -324,16 +334,17 @@ fn cell(
         }
         ListColumn::Modified => {
             let Some(modified) = metadata.modified.filter(|_| known) else {
-                return value("-".to_owned());
+                return part_of_column(read("-".to_owned()));
             };
-            part_of_column(text(short_time(modified)).whole(format_system_time(modified)))
+            part_of_column(read(short_time(modified)).whole(format_system_time(modified)))
         }
         // 调用方不收这种格式、但能转换过去的文件：大小一栏写要转成什么（确认时先转换）。
         ListColumn::Size => {
             let size = match session.conversion_target(entry) {
                 Some(target) => tr!("Convert to %1", target.extension().to_ascii_uppercase()),
-                None if entry.kind() == FileKind::Directory || !known => "-".to_owned(),
-                None => format_file_size(metadata.len),
+                None if entry.kind() == FileKind::Directory => "-".to_owned(),
+                None if !known => return part_of_column(read("-".to_owned())),
+                None => return part_of_column(read(format_file_size(metadata.len))),
             };
             value(size)
         }

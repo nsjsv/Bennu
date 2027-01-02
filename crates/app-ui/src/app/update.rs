@@ -511,7 +511,7 @@ impl FileBrowser {
             }
             Message::MainWindowPressed => self.handle_main_window_pressed(),
             Message::AddressEditingRequested(pane_id) => self.begin_address_editing(pane_id),
-            Message::CrumbFoldersOpened(parent) => self.open_crumb_folders(parent),
+            Message::CrumbFoldersOpened(parent, here) => self.open_crumb_folders(parent, here),
             Message::CrumbFoldersRead(parent, folders) => {
                 self.accept_crumb_folders(parent, folders);
                 Task::none()

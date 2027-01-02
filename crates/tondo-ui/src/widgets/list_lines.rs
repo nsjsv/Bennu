@@ -158,6 +158,10 @@ impl Lines {
             .rfind(|band| (band.top..band.bottom).contains(&y))
     }
 
+    pub(super) fn row_height(&self) -> f64 {
+        self.row
+    }
+
     pub(super) fn columns(&self) -> usize {
         self.columns
     }

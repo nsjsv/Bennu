@@ -5,19 +5,21 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, HasPopup, Node, Role};
-use tondo::{Key, PointerButton, PointerShape, PopupSide, Rect};
+use tondo::{Key, Painter, PointerButton, PointerShape, PopupSide, Rect, Spring};
 
+use super::arrow::draw_arrow;
 use super::content::Content;
+use super::layout::{container, space};
 use super::menu::{menu_panel, options_panel};
 use super::menu_item::MenuItem;
-use super::press::hand;
+use super::press::{hand, quantize, GLIDE};
 use crate::element::Element;
 use crate::glow::Spot;
-use crate::theme::Theme;
-use crate::units::{Constraints, Extent, Frame};
+use crate::theme::{Theme, Tone};
+use crate::units::{Constraints, Edges, Extent, Frame};
 use crate::widget::{
-    newer, AccessCx, Anchor, Change, Children, Event, EventCx, LayoutCx, Leaving, Pressed, Status,
-    Widget,
+    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, Leaving,
+    PaintCx, Pressed, Status, Widget,
 };
 
 type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
@@ -31,6 +33,16 @@ pub struct MenuButton<S: 'static> {
     open: Option<Opened>,
     /// 第几次打开：每次是新的一块菜单（重新淡入）。
     opened: u32,
+    /// 自己画的箭头（[`arrow_choices`]）。
+    arrow: Option<Arrow>,
+}
+
+struct Arrow {
+    /// 边长（逻辑像素）。
+    side: f32,
+    /// 转了多少：0 朝右，1 朝下。
+    turn: Spring,
+    painted: i32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +69,23 @@ pub fn choice_button<S: 'static>(
     }
 }
 
+/// 一个边长 `side`、四周空出 `padding`（逻辑像素）的箭头，点它弹出 `items` 给的选项，选着的那项打勾。平时朝右，开着时转下来。
+pub fn arrow_choices<S: 'static>(
+    side: f32,
+    padding: Edges,
+    items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static,
+) -> MenuButton<S> {
+    let arrow = Arrow {
+        side,
+        turn: Spring::new(0.0, GLIDE),
+        painted: 0,
+    };
+    MenuButton {
+        arrow: Some(arrow),
+        ..choice_button(container(space(side, side)).padding(padding), items)
+    }
+}
+
 /// 点 `content` 弹出 `items` 给的菜单；`items` 打开时才调。
 pub fn menu_button<S: 'static>(
     content: impl Into<Element<S>>,
@@ -69,6 +98,7 @@ pub fn menu_button<S: 'static>(
         kind: Kind::Menu,
         open: None,
         opened: 0,
+        arrow: None,
     }
 }
 
@@ -96,9 +126,21 @@ impl<S: 'static> MenuButton<S> {
 
     /// 按了它：没开着就打开，开着就收起。
     fn toggle(&mut self, opened: Opened, cx: &mut EventCx<'_, S>) {
-        match self.open.take() {
-            Some(_) => cx.invalidate(Change::LAYOUT),
+        match self.open {
+            Some(_) => self.close(cx),
             None => self.open(opened, cx),
+        }
+    }
+
+    fn close(&mut self, cx: &mut EventCx<'_, S>) {
+        self.open = None;
+        self.turn_arrow(0.0);
+        cx.invalidate(Change::LAYOUT | Change::ANIMATE);
+    }
+
+    fn turn_arrow(&mut self, turned: f64) {
+        if let Some(arrow) = &mut self.arrow {
+            arrow.turn.set_target(turned);
         }
     }
 
@@ -108,7 +150,8 @@ impl<S: 'static> MenuButton<S> {
         }
         self.opened += 1;
         self.open = Some(opened);
-        cx.invalidate(Change::LAYOUT);
+        self.turn_arrow(1.0);
+        cx.invalidate(Change::LAYOUT | Change::ANIMATE);
     }
 }
 
@@ -160,6 +203,34 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
         size
     }
 
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if let Some(arrow) = &self.arrow {
+            let bounds = cx.bounds;
+            let center = (
+                bounds.x as f32 + bounds.width as f32 / 2.0,
+                bounds.y as f32 + bounds.height as f32 / 2.0,
+            );
+            let color = cx.theme.palette.tone(Tone::Faint);
+            let degrees = 90.0 * arrow.painted as f32 / 4096.0;
+            draw_arrow(painter, center, cx.px(arrow.side), degrees, color);
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let Some(arrow) = &mut self.arrow else {
+            return Animation::IDLE;
+        };
+        arrow.turn.step(seconds);
+        let turned = quantize(arrow.turn.value());
+        let change = Change::paint_if(&arrow.painted, &turned);
+        arrow.painted = turned;
+        Animation {
+            change,
+            running: !arrow.turn.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
         Some(Spot::filling(bounds, theme.radius.control, scale))
     }
@@ -195,8 +266,7 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
                 Status::Handled
             }
             Event::Dismiss => {
-                self.open = None;
-                cx.invalidate(Change::LAYOUT);
+                self.close(cx);
                 Status::Handled
             }
             _ => Status::Ignored,

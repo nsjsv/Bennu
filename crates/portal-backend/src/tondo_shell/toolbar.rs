@@ -145,7 +145,8 @@ fn address(
             .map(|path| path.to_string_lossy().into_owned());
         // 点的是画出来的那份；建议在这之间换了的话门户认不出它，不去。
         let shown = editing.suggestions.clone();
-        return suggestions(swap(Element::from(field).key(true)), rows)
+        let field = swap(Element::from(field).key(true)).crossfading();
+        return suggestions(field, rows)
             .chosen(editing.suggestion_selection)
             .on_pick(move |shell: &mut PortalShell, row| {
                 let path = shown[row].clone();
@@ -153,9 +154,9 @@ fn address(
             })
             .into();
     }
-    // 改完、不改了：输入框盖在路径上淡掉。
-    let path = address_path(shell, portal, session);
-    suggestions(swap(path.key(false)), Vec::<String>::new()).into()
+    // 改地址、改完了：输入框和路径一个淡掉一个淡入。
+    let path = swap(address_path(shell, portal, session).key(false)).crossfading();
+    suggestions(path, Vec::<String>::new()).into()
 }
 
 /// 地址栏平时的样子：一段段的路径，没有路径的写名字。点空白处改成输入框。

@@ -474,7 +474,7 @@ pub(crate) enum Message {
     AddressEditingRequested(BrowserPaneId),
     BreadcrumbSegmentPressed(BrowserPaneId, PathBuf),
     /// 点开了地址栏里这个文件夹后面的箭头；里面的文件夹读到了，读不了是 `None`。
-    CrumbFoldersOpened(PathBuf),
+    CrumbFoldersOpened(PathBuf, PathBuf),
     CrumbFoldersRead(PathBuf, Option<Vec<crate::folder_tree::FolderNode>>),
     AddressDraftChanged(BrowserPaneId, String),
     AddressEditingSubmitted(BrowserPaneId),

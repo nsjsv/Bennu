@@ -55,8 +55,17 @@ struct Arrival {
 
 /// `content` 换了样子还是同一个东西，`tag` 认它（整个窗口里不重复，比如条目的键加上是哪一块）。
 pub fn morph<S: 'static>(tag: impl Hash, content: impl Into<Element<S>>) -> Morph<S> {
+    tagged(morph_tag(tag), content)
+}
+
+/// [`morph`] 里 `tag` 算出来的那个：控件自己包的那一块（[`crate::List::arrows_fly_as`]）要和别处画的认作同一个时用。
+pub fn morph_tag(tag: impl Hash) -> u64 {
+    hash_key(&tag)
+}
+
+pub(crate) fn tagged<S: 'static>(tag: Key, content: impl Into<Element<S>>) -> Morph<S> {
     Morph {
-        tag: Some(hash_key(&tag)),
+        tag: Some(tag),
         ..emerging(content)
     }
 }
@@ -223,15 +232,12 @@ impl<S: 'static> Widget<S> for Morph<S> {
     }
 
     fn morph(&self, bounds: Rect) -> Option<Morphing> {
-        let flight = self
-            .arrival
-            .as_ref()
-            .and_then(|arrival| Some((arrival.from.as_ref()?.area, arrival.laid_out)));
-        let shift = flight.map_or((0, 0), |(from, progress)| {
+        let shift = self.arrival.as_ref().and_then(|arrival| {
+            let from = arrival.from.as_ref()?.area;
             let at = |from: i32, to: i32| {
-                (toward(from as f32, to as f32, progress) - to as f32).round() as i32
+                (toward(from as f32, to as f32, arrival.laid_out) - to as f32).round() as i32
             };
-            (at(from.x, bounds.x), at(from.y, bounds.y))
+            Some((at(from.x, bounds.x), at(from.y, bounds.y)))
         });
         Some(Morphing {
             tag: self.tag?,

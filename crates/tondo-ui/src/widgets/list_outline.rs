@@ -13,8 +13,9 @@ use crate::units::{Align, Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
+use crate::widgets::arrow::draw_arrow;
 use crate::widgets::jelly::BOUNCE;
-use crate::widgets::morph::emerging;
+use crate::widgets::morph::{emerging, tagged};
 use crate::widgets::press::hand;
 
 /// 每深一层缩进多少、小箭头占多宽、箭头画多大（逻辑像素）。
@@ -24,6 +25,7 @@ const CHEVRON: f32 = 14.0;
 
 pub(super) type ShapeFn<S> = Rc<dyn Fn(&S, usize) -> Branch>;
 pub(super) type ToggleAction<S> = Rc<dyn Fn(&mut S, usize)>;
+type ArrowTag<S> = Rc<dyn Fn(&S, usize) -> u64>;
 
 /// 树里一行：第几层（最外面是 0），能不能展开、展没展开。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +45,8 @@ pub enum Fold {
 
 pub(super) struct Outline<S: 'static> {
     pub(super) shape: ShapeFn<S>,
+    /// 各行的箭头叫什么（[`List::arrows_fly_as`]）。
+    pub(super) arrow_tag: Option<ArrowTag<S>>,
     pub(super) on_toggle: ToggleAction<S>,
 }
 
@@ -62,6 +66,15 @@ impl<S: 'static> List<S> {
     /// 指针在这一格上、选中了、展开着时才有。
     pub fn unfold_corner(mut self, from: Align, right: f32, down: f32) -> Self {
         self.unfold_corner = Some(Corner { from, right, down });
+        self
+    }
+}
+
+impl<S: 'static> List<S> {
+    /// 各行的箭头（有箭头的才问）认它用 `tag`（[`crate::morph_tag`]）：换看法、放大缩小时跟着那一行从原来的地方过来。
+    pub fn arrows_fly_as(mut self, tag: impl Fn(&S, usize) -> u64 + 'static) -> Self {
+        let outline = self.outline.as_mut().expect("先有能展开的行");
+        outline.arrow_tag = Some(Rc::new(tag));
         self
     }
 }
@@ -93,9 +106,15 @@ impl<S: 'static> Outline<S> {
 
     /// 第 `index` 行的内容前面加上缩进和箭头。
     pub(super) fn twig(&self, app: &S, index: usize, content: Element<S>) -> Element<S> {
+        let branch = (self.shape)(app, index);
+        let tag = self
+            .arrow_tag
+            .as_ref()
+            .filter(|_| branch.fold != Fold::Leaf);
         Element::new(Twig {
             index,
-            branch: (self.shape)(app, index),
+            arrow_tag: tag.map(|tag| tag(app, index)),
+            branch,
             content: Some(content),
             on_toggle: self.on_toggle.clone(),
         })
@@ -137,6 +156,7 @@ impl<S: 'static> List<S> {
 /// 一行的内容前面让出缩进和箭头的位置。
 struct Twig<S: 'static> {
     index: usize,
+    arrow_tag: Option<u64>,
     branch: Branch,
     /// 新描述带来的内容，交给树以后就空了。
     content: Option<Element<S>>,
@@ -164,7 +184,10 @@ impl<S: 'static> Widget<S> for Twig<S> {
             )),
         };
         // 网格里没有箭头：换成列表时淡入。
-        let chevron = chevron.map(|chevron| emerging(chevron).into());
+        let chevron = chevron.map(|chevron| match self.arrow_tag {
+            Some(tag) => tagged(tag, chevron).into(),
+            None => emerging(chevron).into(),
+        });
         Children::New([content].into_iter().chain(chevron).collect())
     }
 
@@ -195,8 +218,9 @@ impl<S: 'static> Widget<S> for Twig<S> {
             ((height - content.height) / 2.0).max(0.0).round(),
         );
         if let Some(chevron) = children.get(1) {
-            cx.measure(*chevron, Constraints::tight(toggle, toggle));
-            cx.place(*chevron, indent, ((height - toggle) / 2.0).round());
+            // 和行一样高，箭头画在正中：行变高变矮时它跟着一起走。
+            cx.measure(*chevron, Constraints::tight(toggle, height));
+            cx.place(*chevron, indent, 0.0);
         }
         Extent::new(
             (lead + content.width).clamp(constraints.min.width, constraints.max.width),
@@ -301,7 +325,7 @@ crate::into_element!(generic Cornered);
 
 /// 能展开的小箭头：收着朝右，展开时转下去（带一点回弹）；网格里展开的内容在下面，收着朝下，展开时转上去，画在一个圆钮
 /// 上（底下可能是图片）。按下就报，和点文件夹前面的箭头一样跟手；按在箭头上不选中这一项。
-struct Chevron<S: 'static> {
+pub(crate) struct Chevron<S: 'static> {
     index: usize,
     open: bool,
     round: bool,
@@ -352,22 +376,11 @@ impl<S: 'static> Widget<S> for Chevron<S> {
             bounds.x as f32 + bounds.width as f32 / 2.0,
             bounds.y as f32 + bounds.height as f32 / 2.0,
         );
-        // 24 格上朝右的箭头，绕中心转。
-        let unit = cx.px(CHEVRON) / 24.0;
         let turned = (f32::from(self.painted.0) - 50.0) / 100.0;
         let angle = match self.round {
             true => 90.0 - 180.0 * turned,
             false => 90.0 * turned,
-        }
-        .to_radians();
-        let (sin, cos) = angle.sin_cos();
-        let points: Vec<(f32, f32)> = [(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]
-            .iter()
-            .map(|&(x, y): &(f32, f32)| {
-                let (x, y) = ((x - 12.0) * unit, (y - 12.0) * unit);
-                (center.0 + x * cos - y * sin, center.1 + x * sin + y * cos)
-            })
-            .collect();
+        };
         let hover = f32::from(self.painted.1) / 255.0;
         let color = palette.muted.mix(palette.text, hover);
         if self.round {
@@ -376,7 +389,7 @@ impl<S: 'static> Widget<S> for Chevron<S> {
             let face = palette.popover.mix(palette.text, 0.08 * hover);
             painter.fill_circle(center, radius - cx.px(1.0), face);
         }
-        painter.draw_polyline(&points, 1.85 * unit, color);
+        draw_arrow(painter, center, cx.px(CHEVRON), angle, color);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

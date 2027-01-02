@@ -12,7 +12,8 @@ use super::again::Again;
 use super::marquee::Marquee;
 use super::List;
 use crate::selection::Selection;
-use crate::widget::{Event, EventCx, PaintCx, Status};
+use crate::widget::{Change, Event, EventCx, PaintCx, Status};
+use crate::widgets::appear::{Appear, Appearance};
 
 /// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
 pub(super) const DRAG_THRESHOLD: f64 = 6.0;
@@ -63,6 +64,54 @@ impl Gesture {
     }
 }
 
+/// 右键菜单对着的几项外面那一圈边：菜单出来时淡入，收了在原处淡掉。
+pub(super) struct MenuRing {
+    around: Selection,
+    shown: Appear,
+    painted: Appearance,
+}
+
+impl MenuRing {
+    pub(super) fn around(around: Selection) -> Self {
+        let mut shown = Appear::hidden();
+        if !around.is_empty() {
+            shown.come();
+        }
+        Self {
+            around,
+            shown,
+            painted: Appearance::HIDDEN,
+        }
+    }
+
+    pub(super) fn merge(&mut self, incoming: Self) -> Change {
+        if incoming.around.is_empty() {
+            self.shown.leave();
+        } else if self.around != incoming.around || self.painted == Appearance::HIDDEN {
+            *self = incoming;
+        } else {
+            self.shown.come();
+        }
+        match self.is_settled() {
+            true => Change::NONE,
+            false => Change::ANIMATE,
+        }
+    }
+
+    /// 推一步，返回看不看得出变了。
+    pub(super) fn step(&mut self, seconds: f64) -> bool {
+        self.shown.step(seconds);
+        let look = self.shown.look();
+        let changed = look != self.painted;
+        self.painted = look;
+        changed
+    }
+
+    pub(super) fn is_settled(&self) -> bool {
+        self.shown.is_settled()
+    }
+}
+
 impl<S: 'static> List<S> {
     /// 这几段（从小到大）只给人看，不是能挑的东西（空文件夹下面那句「没有项目」、还在传进来的文件）：
     /// 不能选，方向键跳过，点上去和点空白一样，拉框、全选都不带上。
@@ -96,7 +145,7 @@ impl<S: 'static> List<S> {
 
     /// 右键菜单正对着这几项，它们没有选中：各围一圈边。右键不是点，选中的那几个照样亮着。
     pub fn menu_on(mut self, items: Selection) -> Self {
-        self.menu_on = items;
+        self.menu_ring = MenuRing::around(items);
         self
     }
 
@@ -106,7 +155,10 @@ impl<S: 'static> List<S> {
         let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
         let left = self.start_beside() as i32;
         let top = self.pinned - self.scroller.pixel_offset() as i32;
-        for item in self.menu_on.iter().filter(|item| self.items.contains(item)) {
+        let ink = cx.theme.palette.accent;
+        let ink = ink.with_alpha(ink.a * self.menu_ring.painted.opacity());
+        let ringed = self.menu_ring.around.iter();
+        for item in ringed.filter(|item| self.items.contains(item)) {
             let (y, _, column) = self.lines.place(item);
             let (x, y) = (column as f64 * unit_x, y * scale);
             let rect = Rect::from_edges(
@@ -118,7 +170,7 @@ impl<S: 'static> List<S> {
             let rect = self.course.turn_rect(rect);
             let rect = rect.translate(cx.bounds.x, cx.bounds.y);
             let (radius, width) = (cx.px(cx.theme.radius.row), cx.px(MENU_RING).round());
-            painter.stroke_rounded_rect(rect, radius, width, cx.theme.palette.accent);
+            painter.stroke_rounded_rect(rect, radius, width, ink);
         }
     }
 

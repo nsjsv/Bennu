@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
+use file_core::{DirectoryEntry, FileKind};
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::commands::load_list_directory_summary_command;
-use crate::formatting::{format_file_size, item_count_label};
+use crate::formatting::item_count_label;
 use crate::model::{
     BrowserPaneId, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
     ListDirectorySummaryLoadRequest, Message, PathBatch, RecursiveTotalSize, SelectionEditEffect,
@@ -206,22 +206,6 @@ impl FileBrowser {
         }
     }
 
-    pub(crate) fn list_directory_size_text(
-        &self,
-        entry: &DirectoryEntry,
-        metadata: &EntryMetadata,
-    ) -> String {
-        if entry.kind() != FileKind::Directory {
-            if metadata.filesystem_availability != DirectoryMetadataAvailability::Complete {
-                return "-".to_owned();
-            }
-            return format_file_size(metadata.len);
-        }
-
-        self.folder_size_text(entry.path())
-            .unwrap_or_else(|| "-".to_owned())
-    }
-
     /// 文件夹里有几项（设成按总大小写时是一共多大）；还没数出来的没有。
     pub(crate) fn folder_size_text(&self, folder: &Path) -> Option<String> {
         let summary = self.list_directory_summary_cache.summary_for_path(folder)?;
@@ -271,7 +255,7 @@ impl FileBrowser {
         let Some(pane) = self.pane_view(pane_id) else {
             return Vec::new();
         };
-        if !pane.view_mode.writes_facts() || !pane.location.counts_folder_items() {
+        if !pane.location.counts_folder_items() {
             return Vec::new();
         }
 

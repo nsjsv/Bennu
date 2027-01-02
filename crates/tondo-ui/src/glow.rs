@@ -139,6 +139,8 @@ impl Shape {
 pub(crate) struct Look {
     park: Option<Shape>,
     roam: Option<Shape>,
+    /// 侧栏那一块的浓淡。
+    park_shown: f32,
     /// 跑出去的那一块的浓淡（没有侧栏时淡入淡出）。
     shown: f32,
 }
@@ -165,7 +167,7 @@ impl Look {
             }
             (park, roam) => {
                 if let Some(park) = park {
-                    park.fill(&mut painter, ink.with_alpha(layer));
+                    park.fill(&mut painter, ink.with_alpha(layer * self.park_shown));
                 }
                 if let Some(roam) = roam {
                     roam.fill(&mut painter, ink.with_alpha(layer * self.shown));
@@ -183,7 +185,7 @@ impl Look {
         Look {
             park: self.park.map(shape),
             roam: self.roam.map(shape),
-            shown: self.shown,
+            ..*self
         }
     }
 
@@ -215,7 +217,7 @@ impl Look {
         Look {
             park: self.park.map(shape),
             roam: self.roam.map(shape),
-            shown: self.shown,
+            ..*self
         }
     }
 
@@ -252,6 +254,15 @@ struct Park<K> {
     at: K,
     rect: Rect,
     clip: Rect,
+    /// 浓淡：没有选中的那一项可停时，指针来了淡入，走了在原地淡出。
+    shown: Spring,
+}
+
+impl<K> Park<K> {
+    /// 没地方停了，正在淡出。
+    fn is_leaving(&self) -> bool {
+        self.shown.target() == 0.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -345,7 +356,7 @@ impl<K: Copy + PartialEq> Glow<K> {
         self.aim_park(self.passing, chosen, place);
         if self.stage == Stage::Home {
             // 合着的时候贴着侧栏那一块，出门时从它现在在的地方出。
-            if let Some(park) = &self.park {
+            if let Some(park) = self.parked() {
                 let ((x, y), radius) = ((park.x.edges(), park.y.edges()), park.radius);
                 self.x.jump_to(x.0, x.1);
                 self.y.jump_to(y.0, y.1);
@@ -430,7 +441,10 @@ impl<K: Copy + PartialEq> Glow<K> {
         let at = passing.filter(|id| place(*id).is_some()).or(chosen);
         let Some((at, (spot, clip))) = at.and_then(|id| place(id).map(|placed| (id, placed)))
         else {
-            self.park = None;
+            match &mut self.park {
+                Some(park) if place(park.at).is_some() => park.shown.set_target(0.0),
+                Some(_) | None => self.park = None,
+            }
             return;
         };
         let (x, y) = units(spot.rect, unit);
@@ -443,7 +457,9 @@ impl<K: Copy + PartialEq> Glow<K> {
                 at,
                 rect: spot.rect,
                 clip,
+                shown: Spring::new(f64::from(u8::from(passing.is_none())), SpringParams::FADE),
             };
+            park.shown.set_target(1.0);
             park.x.set_own_length(x.1 - x.0);
             park.y.set_own_length(y.1 - y.0);
             self.park = Some(park);
@@ -451,6 +467,7 @@ impl<K: Copy + PartialEq> Glow<K> {
         };
         park.clip = clip;
         park.radius = radius;
+        park.shown.set_target(1.0);
         let was = std::mem::replace(&mut park.rect, spot.rect);
         if park.at == at {
             // 同一项挪了（侧栏滚了）：连路上的一起挪，不追着它滑。
@@ -468,9 +485,14 @@ impl<K: Copy + PartialEq> Glow<K> {
         park.at = at;
     }
 
+    /// 侧栏那一块，正在淡出的不算。
+    fn parked(&self) -> Option<&Park<K>> {
+        self.park.as_ref().filter(|park| !park.is_leaving())
+    }
+
     /// 侧栏那一块停的那一项和它的样子：跑出去的那一块回去时朝这里。
     fn home(&self) -> Option<(K, Spot)> {
-        let park = self.park.as_ref()?;
+        let park = self.parked()?;
         let spot = Spot {
             rect: park.rect,
             radius: (park.radius * self.unit) as f32,
@@ -502,7 +524,7 @@ impl<K: Copy + PartialEq> Glow<K> {
     fn head_to(&mut self, id: K, spot: Spot) {
         self.goal = Some((id, spot));
         // 从侧栏那一块分出来的一出门就是整块的浓淡；没有侧栏的才淡入。
-        match self.park {
+        match self.parked() {
             Some(_) => self.shown.jump_to(1.0),
             None => self.shown.set_target(1.0),
         }
@@ -510,7 +532,7 @@ impl<K: Copy + PartialEq> Glow<K> {
         let there = units(spot.rect, self.unit);
         match self.stage {
             // 没有侧栏：在那里淡入。
-            Stage::Home if self.park.is_none() => self.land(spot),
+            Stage::Home if self.parked().is_none() => self.land(spot),
             Stage::Home if !near(here, there) => self.pull_toward(there),
             // 已经在外面，内容在不动的指针底下滚过去、指针下面换了一个：直接到。滑过去的话一路落在指针后面，
             // 垫在两个控件中间（2026-12-14 用户选的）。
@@ -604,7 +626,10 @@ impl<K: Copy + PartialEq> Glow<K> {
         if let Some(park) = &mut self.park {
             park.x.step(seconds);
             park.y.step(seconds);
+            park.shown.step(seconds);
         }
+        let gone = |park: &mut Park<K>| park.is_leaving() && park.shown.is_settled();
+        self.park.take_if(gone);
         self.x.step(seconds);
         self.y.step(seconds);
         self.radius.step(seconds);
@@ -676,10 +701,9 @@ impl<K: Copy + PartialEq> Glow<K> {
     pub(crate) fn is_running(&self) -> bool {
         self.lingering.is_some()
             || !self.roam_is_still()
-            || self
-                .park
-                .as_ref()
-                .is_some_and(|park| !park.x.is_settled() || !park.y.is_settled())
+            || self.park.as_ref().is_some_and(|park| {
+                !(park.x.is_settled() && park.y.is_settled() && park.shown.is_settled())
+            })
     }
 
     /// 这一帧那一圈多宽（单位）：垫满了几成按这一块现在的大小算，垫满就是 [`SOLID`]。
@@ -713,10 +737,13 @@ impl<K: Copy + PartialEq> Glow<K> {
                 self.clip(),
             )
         });
+        let strength =
+            |shown: &Spring| (shown.value().clamp(0.0, 1.0) as f32 * 64.0).round() / 64.0;
         (park.is_some() || roam.is_some()).then(|| Look {
             park,
             roam,
-            shown: (self.shown.value().clamp(0.0, 1.0) as f32 * 64.0).round() / 64.0,
+            park_shown: self.park.as_ref().map_or(0.0, |park| strength(&park.shown)),
+            shown: strength(&self.shown),
         })
     }
 }

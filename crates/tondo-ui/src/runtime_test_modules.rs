@@ -4,6 +4,8 @@ use super::{harness, Runtime};
 
 #[path = "access_tests.rs"]
 mod access_tests;
+#[path = "awaited_text_tests.rs"]
+mod awaited_text_tests;
 #[path = "between_tests.rs"]
 mod between_tests;
 #[path = "busy_tests.rs"]

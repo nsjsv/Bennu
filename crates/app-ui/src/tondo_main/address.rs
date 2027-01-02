@@ -2,6 +2,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use bennu_preview::entry_icons::EntryIcon;
@@ -12,7 +13,7 @@ use desktop_linux::NetworkNeighborhood;
 use file_core::tag_levels;
 use file_search::{SearchScope, TagFilter, TagFilters};
 use tondo_ui::{
-    choice_button, container, fill, gestures, icon, item, menu_item, row, scroll_across, squeeze,
+    arrow_choices, container, fill, gestures, icon, item, menu_item, row, scroll_across, squeeze,
     suggestions, swap, text, text_input, tooltip, with_pointer, Align, Corner, Edges, Element,
     MenuItem, PointerShape, Tone,
 };
@@ -79,7 +80,8 @@ pub(super) fn address(shell: &MainShell) -> Element<MainShell> {
             .map(|path| path.to_string_lossy());
         // 点的是画出来的那份；建议在这之间换了的话状态机认不出它，不去。
         let shown = session.suggestions.clone();
-        return suggestions(swap(Element::from(field).key(true)), rows)
+        let field = swap(Element::from(field).key(true)).crossfading();
+        return suggestions(field, rows)
             .chosen(session.suggestion_selection)
             .on_pick(move |shell: &mut MainShell, row| {
                 let path = shown[row].clone();
@@ -87,9 +89,9 @@ pub(super) fn address(shell: &MainShell) -> Element<MainShell> {
             })
             .into();
     }
-    // 改完、不改了：输入框盖在路径上淡掉。
-    let path = address_path(shell, pane);
-    suggestions(swap(path.key(false)), Vec::<String>::new()).into()
+    // 改地址、改完了：输入框和路径一个淡掉一个淡入。
+    let path = swap(address_path(shell, pane).key(false)).crossfading();
+    suggestions(path, Vec::<String>::new()).into()
 }
 
 /// 排着的各段，段和段之间一个箭头。放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 [`CRUMB_FLOOR`]；
@@ -129,7 +131,7 @@ impl Crumbs {
         let mut before: Option<PathBuf> = None;
         for segment in breadcrumb_segments(directory, &shell.browser.home_dir) {
             if let Some(parent) = before.replace(segment.target.clone()) {
-                let arrow = folders_beside(shell, pane, parent, segment.target.clone());
+                let arrow = folders_beside(pane, parent, segment.target.clone());
                 self.push(arrow, None);
             }
             let at_home = matches!(segment.kind, BreadcrumbSegmentKind::Home);
@@ -243,31 +245,27 @@ impl Crumbs {
 }
 
 /// 路径里两段中间的箭头：点开列着左边那段（`parent`）里的文件夹，打着勾的是右边那段 `here`，点一个就去。
-fn folders_beside(
-    shell: &MainShell,
-    pane: BrowserPaneId,
-    parent: PathBuf,
-    here: PathBuf,
-) -> Element<MainShell> {
-    let arrow = icon(shell.pictures.symbol(IconSymbol::ChevronRight));
-    let arrow = container(arrow.size(ARROW).tone(Tone::Faint)).padding(Edges::symmetric(8.0, 1.0));
+fn folders_beside(pane: BrowserPaneId, parent: PathBuf, here: PathBuf) -> Element<MainShell> {
     let name = match parent.file_name() {
         Some(name) => name.to_string_lossy().into_owned(),
         None => parent.to_string_lossy().into_owned(),
     };
     let opened = parent.clone();
+    let inside = here.clone();
     let listed = move |shell: &MainShell| match shell.browser.crumb_folders(&parent) {
         ListedFolders::Reading => vec![menu_item(tr!("Reading the folder..."))],
         ListedFolders::Unreadable => vec![menu_item(tr!("Could not read this folder"))],
         ListedFolders::Folders(folders) => folders_listed(pane, &parent, folders, &here),
     };
-    let arrow = choice_button(arrow, listed).on_open(move |shell: &mut MainShell| {
-        shell.dispatch(Message::CrumbFoldersOpened(opened.clone()));
+    let around = Edges::symmetric(8.0, 1.0);
+    let arrow = arrow_choices(ARROW, around, listed).on_open(move |shell: &mut MainShell| {
+        let opened = Message::CrumbFoldersOpened(opened.clone(), inside.clone());
+        shell.dispatch(opened);
     });
     tooltip(arrow, tr!("Folders in “%1”", name)).into()
 }
 
-/// 太多时只列 `here` 前后的 [`MOST_FOLDERS`] 个，末尾一行去 `parent` 里看全的。
+/// 太多时只列 `here` 前后的 [`MOST_FOLDERS`] 个，前面、后面没列的各说还有几个，点了去 `parent` 里看全的。
 fn folders_listed(
     pane: BrowserPaneId,
     parent: &Path,
@@ -275,25 +273,31 @@ fn folders_listed(
     here: &Path,
 ) -> Vec<MenuItem<MainShell>> {
     let at = folders.iter().position(|folder| folder.path == here);
-    let last_start = folders.len().saturating_sub(MOST_FOLDERS);
-    let start = at
-        .map_or(0, |at| at.saturating_sub(MOST_FOLDERS / 2))
-        .min(last_start);
-    let shown = &folders[start..folders.len().min(start + MOST_FOLDERS)];
+    let listed = listed_around(at.unwrap_or(0), folders.len());
     let go = |path: PathBuf| {
         move |shell: &mut MainShell| {
             shell.dispatch(Message::BreadcrumbSegmentPressed(pane, path.clone()));
         }
     };
-    let rows = shown.iter().map(|folder| {
+    let rows = folders[listed.clone()].iter().map(|folder| {
         let name = format_middle_ellipsized_text(&folder.name, FOLDER_MAX_CHARS);
         menu_item(name)
             .checked(folder.path == here)
             .on_press(go(folder.path.clone()))
     });
-    let left = folders.len() - shown.len();
-    let more = (left > 0).then(|| menu_item(tr!("and %1 more", left)).on_press(go(parent.into())));
-    rows.chain(more).collect()
+    let unlisted = |left: usize| {
+        (left > 0).then(|| menu_item(tr!("and %1 more", left)).on_press(go(parent.into())))
+    };
+    let before = unlisted(listed.start).into_iter();
+    let after = unlisted(folders.len() - listed.end);
+    before.chain(rows).chain(after).collect()
+}
+
+/// 一共 `count` 个，第 `at` 个前后列哪些。
+fn listed_around(at: usize, count: usize) -> Range<usize> {
+    let last_start = count.saturating_sub(MOST_FOLDERS);
+    let start = at.saturating_sub(MOST_FOLDERS / 2).min(last_start);
+    start..count.min(start + MOST_FOLDERS)
 }
 
 fn padded(content: impl Into<Element<MainShell>>) -> Element<MainShell> {

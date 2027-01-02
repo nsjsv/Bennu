@@ -89,6 +89,8 @@ struct Node<S: 'static> {
     opacity: f32,
     /// 上面这么高的一截（物理像素）被裁掉了（[`Tree::cut`]）。
     cut: i32,
+    /// 正在路上，离最后的地方还差多远（[`Tree::detour`]）。
+    detour: (i32, i32),
     /// 里面的内容不能滑到它外面去（[`Tree::confine`]）。
     confined: bool,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
@@ -514,7 +516,7 @@ impl<S: 'static> Tree<S> {
                 | Layer::Above { .. }
                 | Layer::Carried { .. }
                 | Layer::Over { .. }
-                | Layer::Notice
+                | Layer::Notice { .. }
                 | Layer::Dialog { .. } => 0.0,
             };
             let float = Constraints {

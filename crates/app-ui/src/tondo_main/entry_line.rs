@@ -2,9 +2,9 @@
 
 use bennu_tondo::entry_looks::MARK_GAP;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
-use file_core::{DirectoryEntry, DirectoryMetadataAvailability, FileKind};
+use file_core::{DirectoryEntry, FileKind};
 use tondo::Image;
-use tondo_ui::{row, space, text, Align, Element, TextSize, Tone};
+use tondo_ui::{awaited, row, space, text, Align, Element, TextSize, Tone};
 
 use super::files::{entry_icon, placeholder_icon, tag_dots, with_transfer};
 use super::{entry_marks, MainShell};
@@ -98,7 +98,15 @@ pub(super) fn column_value(
     tone: Tone,
 ) -> Element<MainShell> {
     let metadata = entry.metadata();
-    let value = text(column_text(browser, entry, &metadata, kind));
+    // 文件夹有几项不是哪儿都数：没数的写一横。
+    let meanwhile = match kind == ListColumnKind::Size && entry.kind() == FileKind::Directory {
+        true => "-",
+        false => "",
+    };
+    let value = match column_text(browser, entry, &metadata, kind) {
+        Some(value) => awaited(value, true),
+        None => awaited(meanwhile, false),
+    };
     let value = value.size(TextSize::Caption).tone(tone);
     let value = match whole_time(&metadata, kind) {
         Some(whole) => value.whole(whole),
@@ -107,20 +115,22 @@ pub(super) fn column_value(
     entry_part(pane, entry.path(), EntryPart::Column(kind as usize), value)
 }
 
-/// 文件多大、什么时候改的，中间隔个点；文件夹写有几项。还没读到、还没数出来的先不写。
+/// `first` 后面写上文件多大、什么时候改的（`columns`），中间隔个点；文件夹写有几项。没读到的、还没数出来的先不写，另说
+/// 是不是写全了。
 pub(super) fn facts(
     browser: &FileBrowser,
     entry: &DirectoryEntry,
     first: Option<String>,
     columns: &[ListColumnKind],
-) -> String {
+) -> (String, bool) {
     let metadata = entry.metadata();
-    let read = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     let is_folder = entry.followed_kind() == FileKind::Directory;
-    let written = columns.iter().filter_map(|kind| match kind {
+    let columns = columns.iter().map(|kind| match kind {
         ListColumnKind::Size if is_folder => browser.folder_size_text(entry.path()),
-        kind => read.then(|| column_text(browser, entry, &metadata, *kind)),
+        kind => column_text(browser, entry, &metadata, *kind),
     });
-    let facts: Vec<String> = first.into_iter().chain(written).collect();
-    facts.join(" · ")
+    let facts: Vec<Option<String>> = first.map(Some).into_iter().chain(columns).collect();
+    let whole = facts.iter().all(Option::is_some);
+    let written: Vec<String> = facts.into_iter().flatten().collect();
+    (written.join(" · "), whole)
 }

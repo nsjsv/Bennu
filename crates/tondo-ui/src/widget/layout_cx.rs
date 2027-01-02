@@ -233,6 +233,11 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         self.tree.cut(child, cut);
     }
 
+    /// 子控件正在路上，离最后的地方还差 `detour`（物理像素，[`Tree::detour`]）。
+    pub(crate) fn detour(&mut self, child: NodeId, detour: (i32, i32)) {
+        self.tree.detour(child, detour);
+    }
+
     /// 子控件抬起来，画在别的子控件上面（拖着换位置的那一行从别的行上面滑过去）；`false` 放回描述里
     /// 的顺序。
     pub fn lift(&mut self, child: NodeId, lifted: bool) {

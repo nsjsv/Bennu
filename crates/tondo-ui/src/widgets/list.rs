@@ -79,7 +79,7 @@ mod moves;
 #[path = "list_nodes.rs"]
 mod nodes;
 #[path = "list_outline.rs"]
-mod outline;
+pub(crate) mod outline;
 #[path = "list_place.rs"]
 mod place;
 #[path = "list_rail.rs"]
@@ -181,7 +181,7 @@ pub struct List<S: 'static> {
     strips: Range<usize>,
     selection: Selection,
     /// 开着的右键菜单对着的几项，不在选中里的（[`List::menu_on`]）。
-    menu_on: Selection,
+    menu_ring: select::MenuRing,
     on_select: Option<SelectAction<S>>,
     on_settled: Option<SettledAction<S>>,
     on_menu_target: Option<SelectAction<S>>,
@@ -227,6 +227,8 @@ pub struct List<S: 'static> {
     /// 分组的索引栏（[`rail`]）；拖着滚动条时旁边写什么。
     rail: rail::Rail,
     says: Option<rail::SaysAt<S>>,
+    /// 底下多高被别的东西盖着（逻辑像素，[`List::covered_below`]）。
+    covered_below: f32,
     /// 横着滚过去的能滑到左边多远（逻辑像素，[`List::slides_under`]）；上次排版滑过去了多宽（物理像素）。
     under: f32,
     slid: i32,
@@ -248,7 +250,7 @@ impl<S: 'static> Widget<S> for List<S> {
             &incoming.groups,
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
-            | Change::layout_if(&self.rail.labels, &incoming.rail.labels)
+            | self.rail.merge(&incoming.rail)
             | Change::layout_if(&self.under, &incoming.under)
             | Change::layout_if(&self.complete, &incoming.complete);
         self.under = incoming.under;
@@ -343,13 +345,10 @@ impl<S: 'static> Widget<S> for List<S> {
         self.unfold_corner = incoming.unfold_corner;
         self.unfolded = incoming.unfolded;
         self.weave = incoming.weave;
-        if self.menu_on != incoming.menu_on {
-            self.menu_on = incoming.menu_on;
-            change |= Change::PAINT;
-        }
+        change |= self.menu_ring.merge(incoming.menu_ring);
         self.groups = incoming.groups;
-        self.rail.labels = incoming.rail.labels;
         self.says = incoming.says;
+        self.covered_below = incoming.covered_below;
         self.inert_items = incoming.inert_items;
         self.inert = incoming.inert;
         self.count = incoming.count;
@@ -402,7 +401,7 @@ impl<S: 'static> Widget<S> for List<S> {
         if let Some(table) = self.table() {
             children.push(table.across.thumb_element());
         }
-        if self.rail.shown() {
+        if self.rail.drawn() {
             children.push(self.rail_element(None));
         }
         Children::New(children)
@@ -419,14 +418,16 @@ impl<S: 'static> Widget<S> for List<S> {
         let gutter = (GUTTER * scale).round();
         let constraints = self.course.turn_constraints(constraints);
         let frame = self.course.turn_frame(self.frame);
-        let view_width = (constraints.inside(frame, scale).max.width - gutter).max(0.0);
+        self.drop_shed_header(cx);
+        self.drop_gone_rail(cx);
+        let taken = gutter + self.rail_room(cx, constraints.max);
+        let view_width = (constraints.inside(frame, scale).max.width - taken).max(0.0);
         // 详细列表：上面让出列头；各列加起来比看得见的宽就按各列加起来排，横着滚。
         let header_height = (HEADER_HEIGHT * scale).round();
         let (header_room, columns_width) = match self.table() {
             Some(table) => (header_height, natural_width(&table.columns, scale) as f32),
             None => (0.0, 0.0),
         };
-        self.drop_shed_header(cx);
         let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
         let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
         let (heading, head) = match self.course {
@@ -439,7 +440,7 @@ impl<S: 'static> Widget<S> for List<S> {
             Some(cell) => ((width / (cell * scale)).floor() as usize).max(1),
             None => 1,
         };
-        let stripes_end = self.stripes_end();
+        let stripes_before = self.stripes();
         let rewoven = self.reweave(columns);
         self.lines = Lines::new(
             &sizes,
@@ -469,6 +470,7 @@ impl<S: 'static> Widget<S> for List<S> {
             unit: f64::from(scale),
             view: (0.0, 0.0),
             top: f64::from(pinned),
+            beside: f64::from(head),
         };
         let fold = self.fold(cx.app());
         let rearrangement = match cx.is_restyling() {
@@ -580,7 +582,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 Rearrangement::Arrived | Rearrangement::Unchanged => {}
             }
         }
-        self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
+        self.extend_stripes(stripes_before, next.view.1 / unit, rearrangement);
         let pull = (self.motion.drawer(), shift);
         self.bands.arrange(&next, rearrangement, pull);
         if self.reach.is_some() || !self.dress.is_settled() || !self.bands.is_settled() {
@@ -638,7 +640,7 @@ impl<S: 'static> Widget<S> for List<S> {
             let horizontal = Rect::from_edges(0, bottom - below as i32, right - gutter, bottom);
             table.across.place_thumb(cx, thumb, horizontal);
         }
-        if self.rail.shown() {
+        if self.rail.drawn() {
             let rail = *children.last().expect("有栏就有它的节点");
             self.place_rail(cx, rail, offset, own, pinned, gutter as f32);
         }
@@ -781,7 +783,10 @@ impl<S: 'static> Widget<S> for List<S> {
         // 底色、换位置的条目都在排版时摆：走到了新的样子才要重排。
         let moved = self.glows.moved(self.glow_unit()) || travelling;
         let mut change = scrolled.change;
-        if self.step_stripes(seconds) {
+        if self.rail.step(seconds) {
+            change |= Change::LAYOUT;
+        }
+        if self.step_stripes(seconds) | self.menu_ring.step(seconds) {
             change |= Change::PAINT;
         }
         // 列头一路露出来、盖上的那一条不跟着滚：整块重画，不挪像素。
@@ -803,6 +808,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 || !self.dress.is_settled()
                 || !self.bands.is_settled()
                 || self.reach.is_some()
+                || !(self.menu_ring.is_settled() && self.rail.is_settled())
                 || report.running,
             wake: report.wake,
             ..Animation::IDLE

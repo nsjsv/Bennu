@@ -1,13 +1,11 @@
 //! Tondo 画的主窗口：侧栏、工具栏、文件区、状态行。侧栏的两种样子（嵌入、悬浮）见 [`bennu_tondo::rail`]。
 
-use std::time::Duration;
-
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
 use bennu_tondo::window_controls::{window_controls, APART};
 use tondo_ui::{
     column, come_and_go, container, drag_window, fill, gestures, landing_area, layers, scroll,
-    space, split, stretch, swap, toast, unfold, Align, Axis, Edges, Element, Stretch, Wheel,
+    space, split, stretch, swap, unfold, Align, Axis, Edges, Element, Stretch, Wheel,
     CONTROL_HEIGHT,
 };
 
@@ -18,12 +16,11 @@ use super::toolbar::{self, settings_button};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
 use super::{
-    bottom_bar, dialogs, dock, files, shelf, sidebar, super_box, tabs, tag_editor, terminal,
-    MainShell,
+    bottom_bar, dialogs, dock, files, over_files, shelf, sidebar, super_box, tabs, tag_editor,
+    terminal, MainShell,
 };
 use crate::app::toolbar::HEADER_HEIGHT;
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
-use crate::formatting::format_middle_ellipsized_text;
 use crate::model::search::TagsView;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, Message,
@@ -39,13 +36,6 @@ const CONTENT_INSET: f32 = 8.0;
 const MIN_TAG_COLUMN_WIDTH: f32 = 140.0;
 /// 侧栏顶上那一条里按钮之间隔多远（逻辑像素）。
 const HEADER_GAP: f32 = 4.0;
-/// 出错提示最多这么多字（三四行），长了从中间省略。
-const ERROR_MAX_CHARS: usize = 240;
-/// 出错提示停多久，字越多停得越久：来得及读完。
-const ERROR_LINGER: Duration = Duration::from_secs(5);
-const ERROR_LINGER_PER_CHAR: Duration = Duration::from_millis(25);
-/// 「已移到回收站 · 撤销」停多久：看清了再把手挪过去点，要比一句话久一点。
-const UNDO_LINGER: Duration = Duration::from_secs(6);
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     // 停靠栏的视频铺满主窗口：只有视频，按预览窗口那套画（浮动条、四周黑、停住藏光标）。
@@ -53,7 +43,11 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
         return bennu_preview::tondo_panel::window_preview(shell);
     }
     // 对话框、出错的提示不占地方，盖在上面。
-    let window = column![dialogs::dialogs(shell), notice_below(shell), body(shell)];
+    let window = column![
+        dialogs::dialogs(shell),
+        over_files::notice_below(shell),
+        body(shell)
+    ];
     // 拉着标签时，松手会分到的那一边：状态机按窗口里的位置算好。
     let landing = shell.browser.pulled_tab_landing();
     let landing = landing.map(|area| (area.x, area.y, area.width, area.height));
@@ -362,50 +356,4 @@ pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
         true => shell.browser.sidebar_width_with_margins() + CONTENT_INSET,
         false => 0.0,
     }
-}
-
-/// 窗口底下浮出来的一句，同时只有一句：出错了说为什么，点「关闭」马上收；没出错，刚把东西挪到了看不见的地方就说去了哪，
-/// 点「撤销」拿回来。停够了自己收（指针停在上面不收）。收起时还要往下落一会儿，落的时候照样写着原来那句。
-fn notice_below(shell: &MainShell) -> Element<MainShell> {
-    let mut last = shell.last_notice.borrow_mut();
-    if let Some((error, generation)) = shell.browser.current_error_notification() {
-        let error = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
-        let linger = ERROR_LINGER + ERROR_LINGER_PER_CHAR * error.chars().count() as u32;
-        let dismiss = Message::GlobalErrorNotificationDismissed(generation);
-        *last = (error, tr!("Close"));
-        // 两种各数各的，错开不撞。
-        return risen(&last, 2 * generation, linger, dismiss.clone(), dismiss);
-    }
-    if let Some((sentence, revision)) = shell.browser.undo_offer() {
-        *last = (sentence.to_owned(), tr!("Undo"));
-        let passed = Message::UndoOfferPassed(revision);
-        let undo = Message::UndoFileOperations(1);
-        return risen(&last, 2 * revision + 1, UNDO_LINGER, undo, passed);
-    }
-    let (sentence, label) = last.clone();
-    toast(sentence, false).action(label, |_| {}).into()
-}
-
-/// 窗口底下现在浮着一句没有。
-pub(super) fn says_below(shell: &MainShell) -> bool {
-    let browser = &shell.browser;
-    browser.current_error_notification().is_some() || browser.undo_offer().is_some()
-}
-
-/// 升起来的一句 `sentence`，旁边写着 `label`。
-fn risen(
-    (sentence, label): &(String, String),
-    occurrence: u64,
-    linger: Duration,
-    pressed: Message,
-    passed: Message,
-) -> Element<MainShell> {
-    toast(sentence.clone(), true)
-        .occurrence(occurrence)
-        .linger(linger)
-        .action(label.clone(), move |shell: &mut MainShell| {
-            shell.dispatch(pressed.clone());
-        })
-        .on_timeout(move |shell: &mut MainShell| shell.dispatch(passed.clone()))
-        .into()
 }

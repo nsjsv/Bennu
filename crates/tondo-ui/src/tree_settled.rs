@@ -13,6 +13,8 @@ pub(super) struct Standing {
     pub(super) clip: Rect,
     pub(super) scale: f32,
     pub(super) surface: Surface,
+    /// 装着它的正在路上，离最后的地方还差多远（[`Tree::detour`]）。
+    pub(super) detour: (i32, i32),
 }
 
 impl<S: 'static> Tree<S> {

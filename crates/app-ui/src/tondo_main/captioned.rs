@@ -9,8 +9,8 @@ use bennu_preview::formatting::entry_kind_label;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::DirectoryEntry;
 use tondo_ui::{
-    column, container, fill, list, paragraph, row, swap, text, tiles, Align, Edges, Element,
-    Length, List, TextSize, Tone,
+    awaited, column, container, fill, list, paragraph, row, tiles, Align, Edges, Element, Length,
+    List, TextSize, Tone,
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
@@ -161,11 +161,11 @@ fn captioned(
         None => name,
     };
     let what = Some(entry_kind_label(entry));
-    let facts = facts(&shell.browser, entry, what, &[ListColumnKind::Size]);
-    let caption = text(facts.clone()).size(TextSize::Caption).tone(faint);
-    let caption = caption.whole_when_cut();
-    // 大小、时间读到了才写全：整行化成新的，不往后跳开。
-    let caption = swap(Element::from(caption).key(facts)).crossfading();
+    let (facts, whole) = facts(&shell.browser, entry, what, &[ListColumnKind::Size]);
+    let caption = awaited(facts, whole)
+        .size(TextSize::Caption)
+        .tone(faint)
+        .whole_when_cut();
     let caption = entry_part(pane, entry.path(), EntryPart::Facts, caption);
     let lines = column![name, caption].gap(LINE_GAP).width(fill());
     let line = row![icon, lines].gap(ICON_GAP).align(Align::Center);

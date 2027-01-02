@@ -9,7 +9,7 @@ use tondo::{FontWeight, Painter, Paragraph, PointerButton, PointerShape, Rect, S
 
 use super::jelly::BOUNCE;
 use super::press::{hand, quantize, Pressable, GLIDE};
-use crate::units::{Constraints, Extent, Frame};
+use crate::units::{Constraints, Edges, Extent, Frame};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx,
     Pressed, Status, Widget,
@@ -40,6 +40,7 @@ pub struct Toast<S: 'static> {
     action: Option<(String, Action<S>)>,
     on_timeout: Option<Action<S>>,
     visible: bool,
+    within: Edges,
     shaped: Option<Shaped>,
     shown: Spring,
     painted: i32,
@@ -71,6 +72,7 @@ pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> 
         action: None,
         on_timeout: None,
         visible,
+        within: Edges::ZERO,
         shaped: None,
         shown: Spring::new(shown, GLIDE),
         painted: quantize(shown),
@@ -93,6 +95,12 @@ impl<S: 'static> Toast<S> {
     /// 停够了时做什么：一般是把显示它的状态设回假。
     pub fn on_timeout(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_timeout = Some(Rc::new(action));
+        self
+    }
+
+    /// 窗口四边让出这么多（侧栏、底下的条），在剩下的那块底下居中。
+    pub fn within(mut self, within: Edges) -> Self {
+        self.within = within;
         self
     }
 
@@ -194,6 +202,8 @@ impl<S: 'static> Widget<S> for Toast<S> {
             self.timed = false;
             change |= Change::ANIMATE;
         }
+        change |= Change::layout_if(&self.within, &incoming.within);
+        self.within = incoming.within;
         self.linger = incoming.linger;
         self.message = incoming.message;
         self.action = incoming.action;
@@ -203,7 +213,9 @@ impl<S: 'static> Widget<S> for Toast<S> {
     }
 
     fn layer(&self) -> Option<Layer> {
-        Some(Layer::Notice)
+        Some(Layer::Notice {
+            within: self.within,
+        })
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -212,9 +224,8 @@ impl<S: 'static> Widget<S> for Toast<S> {
         }
         let size = cx.px(cx.theme().text.body);
         let (padding, gap) = (cx.px(2.0 * PADDING), cx.px(ACTION_GAP));
-        let widest = cx
-            .px(WIDEST)
-            .min(constraints.max.width - cx.px(2.0 * MARGIN));
+        let beside = self.within.left + self.within.right + 2.0 * MARGIN;
+        let widest = cx.px(WIDEST).min(constraints.max.width - cx.px(beside));
         let fitting = (size, widest);
         let beside = |action: &TextLine| action.width().ceil() + gap;
         if self

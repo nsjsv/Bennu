@@ -28,7 +28,7 @@ use crate::element::{Element, Key};
 use crate::glow::{Parking, Spot};
 use crate::theme::{Theme, Tone};
 use crate::tree::NodeId;
-use crate::units::{Align, Constraints, Extent, Frame};
+use crate::units::{Align, Constraints, Edges, Extent, Frame};
 
 /// 新描述、事件或动画以后控件要多大动静：重画自己，重排（自己的尺寸或子控件的位置会变），
 /// 开始动（值变了，要平滑过渡过去），用 `|` 合起来。只重排不重画是对的：位置、尺寸真变了，
@@ -368,8 +368,8 @@ pub enum Layer {
     Above { center: f32 },
     /// 从父控件里拖出去的一块，左上角离父控件的左上角这么远（物理像素）；出了窗口也不拽回来，指针穿过它。
     Carried { left: i32, top: i32 },
-    /// 窗口底部居中的通知。
-    Notice,
+    /// 窗口里去掉四边这么多（逻辑像素）剩下的那块，在它底下居中的通知。
+    Notice { within: Edges },
     /// 贴着父控件下面、至少和它一样宽的一块，在窗口里盖住下面的东西（输入框的补全 [`crate::suggestions`]、
     /// 按钮下面弹出的小面板 [`crate::popover`]）：接指针，在它外面按了父控件收到 [`Event::Dismiss`]。
     Dropdown,
@@ -708,8 +708,8 @@ pub struct Morphing {
     pub pace: SpringParams,
     /// 大的那一份换走了，正飞回自己的地方（[`Widget::recall`]）。
     pub homeward: bool,
-    /// 子控件从排好的地方挪多少（物理像素）。
-    pub shift: (i32, i32),
+    /// 正飞着的：子控件现在离最后的地方多远（物理像素）。
+    pub shift: Option<(i32, i32)>,
     pub sizing: Sizing,
 }
 

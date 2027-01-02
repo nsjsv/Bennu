@@ -11,8 +11,8 @@ use bennu_preview::tondo_panel::{gallery_preview, kept_image};
 use bennu_tondo::entry_parts::{entry_part, entry_picture, over_its_icon, EntryPart};
 use file_core::{DirectoryEntry, FileKind};
 use tondo_ui::{
-    column, container, delayed, fill, filmstrip, gestures, image, layers, paragraph, progress_ring,
-    row, space, stage, swap, text, Align, Element, Length, List, Swap, TextSize, Tone,
+    awaited, column, container, delayed, fill, filmstrip, gestures, image, layers, paragraph,
+    progress_ring, row, space, stage, swap, Align, Element, Length, List, Swap, TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown};
@@ -203,8 +203,10 @@ fn caption(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> El
     // 文件夹说是文件夹，文件说多大；再是什么时候改的。
     let what = (entry.followed_kind() == FileKind::Directory).then(|| tr!("Folder"));
     let columns = [ListColumnKind::Size, ListColumnKind::Modified];
-    let facts = facts(&shell.browser, entry, what, &columns);
-    let details = text(facts.clone())
+    let (facts, whole) = facts(&shell.browser, entry, what, &columns);
+    let details = awaited(facts, whole);
+    let details = details
+        .align(Align::Center)
         .size(TextSize::Caption)
         .tone(Tone::Muted);
     // 时间写的是短的，停一会儿看到全的。
@@ -212,8 +214,6 @@ fn caption(shell: &MainShell, pane: BrowserPaneId, entry: &DirectoryEntry) -> El
         Some(whole) => details.whole(whole),
         None => details.whole_when_cut(),
     };
-    // 文件信息读到了才写全：一整行化成新的，不往两边跳开。
-    let details = swap(Element::from(details).key(facts)).crossfading();
     let details = part(EntryPart::Facts, details.into());
     let lines = column![name, details].gap(CAPTION_GAP).align(Align::Center);
     centered(lines).key(entry.path())

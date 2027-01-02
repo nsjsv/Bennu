@@ -22,6 +22,7 @@ use super::header::Table;
 use super::lines::{Heading, Lines};
 use super::motion::{Motion, Order};
 use super::outline::{Branch, Outline, ShapeFn, ToggleAction};
+use super::select::MenuRing;
 use super::shown::Report;
 use super::{again, rail, CursorDue, List, Rows};
 
@@ -127,7 +128,7 @@ pub(super) fn collection<S: 'static>(
         titles: 0..0,
         strips: 0..0,
         selection: Selection::default(),
-        menu_on: Selection::default(),
+        menu_ring: MenuRing::around(Selection::default()),
         on_select: None,
         on_settled: None,
         on_menu_target: None,
@@ -159,8 +160,9 @@ pub(super) fn collection<S: 'static>(
         shortcut_keys: None,
         has_focus: false,
         cell_pixels: 0.0,
-        rail: rail::Rail::default(),
+        rail: rail::Rail::none(),
         says: None,
+        covered_below: 0.0,
         under: 0.0,
         slid: 0,
     }
@@ -286,7 +288,11 @@ impl<S: 'static> List<S> {
     ) -> Self {
         let shape: ShapeFn<S> = Rc::new(shape);
         let on_toggle: ToggleAction<S> = Rc::new(on_toggle);
-        self.outline = Some(Outline { shape, on_toggle });
+        self.outline = Some(Outline {
+            shape,
+            arrow_tag: None,
+            on_toggle,
+        });
         self
     }
 

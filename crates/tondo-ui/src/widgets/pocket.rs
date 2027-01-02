@@ -5,8 +5,8 @@ use tondo::{Color, Image, Painter, Rect, Spring, SpringParams};
 
 use super::content::Content;
 use crate::element::{Element, Key};
-use crate::units::{Constraints, Extent, Frame, fill};
-use crate::widget::{Animation, Change, Children, LayoutCx, PaintCx, Widget, newer};
+use crate::units::{fill, Constraints, Extent, Frame};
+use crate::widget::{newer, Animation, Change, Children, LayoutCx, PaintCx, Widget};
 
 /// 口在多高（从上往下占几成），照片露到这里为止。
 const MOUTH: f32 = 7.9 / 16.0;
@@ -29,39 +29,62 @@ const RIM: f32 = 1.0;
 /// 后面一张比前面一张晚走几成。
 const STAGGER: f32 = 0.14;
 
-/// 一张照片和认它的键（同一张换了清楚的一份时原地换，不重新升一遍）。
-pub type Photo = (Key, Image);
+/// 一张照片和认它的键（同一张换了清楚的一份时原地换，不重新升一遍）；还在解的没有图。
+pub type Photo = (Key, Option<Image>);
+
+type Arrived = (Key, Image);
 
 pub struct Pocket<S: 'static> {
     back: Content<S>,
     /// 有照片露着才要。
     front: Option<Box<dyn FnOnce() -> Element<S>>>,
-    photos: Vec<Photo>,
+    photos: Vec<Arrived>,
     /// 沉下去以后换上的。
-    next: Option<Vec<Photo>>,
+    next: Option<Vec<Arrived>>,
+    /// 还没到齐：先到的几张拿着，等齐了一起露。没人拿着，留图的那边一挤就放手，又得从头解，永远等不齐。
+    awaiting: Option<Vec<Arrived>>,
     /// 升上来几成。
     risen: Spring,
 }
 
 /// `back` 是整个口袋，`front` 是压在照片前面的那一片（和 `back` 一样大）；`photos` 最前面的在第一个，不超过 [`MOST_PHOTOS`] 张。
-/// 一出现就有的照片已经升好了。
+/// 解好了几张先不露，到齐了一起；等的时候露着原来的。一出现就到齐的已经升好了。
 pub fn pocket<S: 'static>(
     back: impl Into<Element<S>>,
     front: impl FnOnce() -> Element<S> + 'static,
     photos: Vec<Photo>,
 ) -> Element<S> {
     assert!(photos.len() <= MOST_PHOTOS, "口袋里最多露 {MOST_PHOTOS} 张");
+    let (photos, awaiting) = match all_here(photos) {
+        Ok(photos) => (photos, None),
+        Err(early) => (Vec::new(), Some(early)),
+    };
     let risen = if photos.is_empty() { 0.0 } else { 1.0 };
     Element::new(Pocket {
         back: Content::new(back),
         front: Some(Box::new(front)),
         photos,
         next: None,
+        awaiting,
         risen: Spring::new(risen, SpringParams::REARRANGE),
     })
 }
 
-fn same_photos(one: &[Photo], other: &[Photo]) -> bool {
+/// 都解好了的那几张；还差几张的，已经有的那些。
+fn all_here(photos: Vec<Photo>) -> Result<Vec<Arrived>, Vec<Arrived>> {
+    let wanted = photos.len();
+    let here = photos.into_iter();
+    let here: Vec<_> = here
+        .filter_map(|(key, image)| Some((key, image?)))
+        .collect();
+    if here.len() == wanted {
+        Ok(here)
+    } else {
+        Err(here)
+    }
+}
+
+fn same_photos(one: &[Arrived], other: &[Arrived]) -> bool {
     one.iter()
         .map(|(key, _)| key)
         .eq(other.iter().map(|(key, _)| key))
@@ -73,14 +96,14 @@ impl<S: 'static> Pocket<S> {
     }
 
     /// 照片都沉下去了：换上等着的那几张，有的话升上来。
-    fn refill(&mut self, photos: Vec<Photo>) {
+    fn refill(&mut self, photos: Vec<Arrived>) {
         self.risen
             .set_target(if photos.is_empty() { 0.0 } else { 1.0 });
         self.photos = photos;
         self.next = None;
     }
 
-    fn turn_to(&mut self, photos: Vec<Photo>) -> Change {
+    fn turn_to(&mut self, photos: Vec<Arrived>) -> Change {
         if same_photos(&self.photos, &photos) {
             let change = Change::layout_if(&self.photos, &photos);
             self.photos = photos;
@@ -112,7 +135,11 @@ impl<S: 'static> Widget<S> for Pocket<S> {
         let incoming: Pocket<S> = newer(newer_widget);
         self.back = incoming.back;
         self.front = incoming.front;
-        self.turn_to(incoming.photos)
+        self.awaiting = incoming.awaiting;
+        match self.awaiting {
+            Some(_) => Change::NONE,
+            None => self.turn_to(incoming.photos),
+        }
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
@@ -171,7 +198,7 @@ impl<S: 'static> Widget<S> for Pocket<S> {
 /// 口里的几张照片，只画口以上的。
 #[derive(Default)]
 struct Photos {
-    photos: Vec<Photo>,
+    photos: Vec<Arrived>,
     risen: f32,
     /// 缩好的，和画在哪（从左上角算起，物理像素）。
     shown: Vec<(Image, Rect)>,

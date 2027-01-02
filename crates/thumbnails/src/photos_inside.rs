@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use file_core::{compare_names, media_by_name};
 
-use crate::{ThumbnailSourceMetadata, is_supported_thumbnail_media};
+use crate::{is_supported_thumbnail_media, ThumbnailSourceMetadata};
 
 /// 最多看这么多个名字：几十万张图的文件夹也不整个读完。
 const MOST_NAMES: usize = 2000;

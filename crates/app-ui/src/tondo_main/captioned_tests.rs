@@ -41,6 +41,7 @@ fn the_line_below_a_name_says_only_what_is_known() {
             Some(entry_kind_label(entry)),
             &columns,
         )
+        .0
     };
     assert_eq!(
         line(&entry("a.png", FileKind::File, unread())),

@@ -7,23 +7,27 @@ use crate::element::Element;
 use crate::units::{fill, Constraints, Extent, Frame};
 use crate::widget::{newer, Animation, Change, Children, LayoutCx, PaintCx, Widget};
 
-/// 线多粗，离上面的字多远，比这还短的不画（像掉了一粒灰）（逻辑像素）；多浓。
+/// 线多粗，离上面的字多远，离下沿至少多远，比这还短的不画（像掉了一粒灰）（逻辑像素）；多浓。
 const THICKNESS: f32 = 2.0;
 const BELOW: f32 = 1.5;
+const EDGE: f32 = 1.0;
 const SHORTEST: f32 = 4.0;
 const INK: f32 = 0.35;
 
-/// `content` 靠右，下面画占满时的 `share`（0..=1）那么长的一条；没有就不画。
+/// 占满一格：`content` 靠右、上下居中，下面画占满时的 `share`（0..=1）那么长的一条，没有就不画。格子矮时线往字上靠，不出格。
 pub fn share_line<S: 'static>(content: impl Into<Element<S>>, share: Option<f32>) -> Element<S> {
     Element::new(ShareLine {
         content: Content::new(content),
         share: Spring::new(share.unwrap_or(0.0).into(), SpringParams::REARRANGE),
+        top: 0,
     })
 }
 
 struct ShareLine<S: 'static> {
     content: Content<S>,
     share: Spring,
+    /// 线画在多高（从上沿算起，物理像素）。
+    top: i32,
 }
 
 impl<S: 'static> Widget<S> for ShareLine<S> {
@@ -45,12 +49,8 @@ impl<S: 'static> Widget<S> for ShareLine<S> {
     fn frame(&self) -> Frame {
         Frame {
             width: fill(),
-            ..Frame::default()
+            height: fill(),
         }
-    }
-
-    fn reach(&self) -> f32 {
-        BELOW + THICKNESS
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -58,11 +58,10 @@ impl<S: 'static> Widget<S> for ShareLine<S> {
         let room = Constraints::new(constraints.max.width, constraints.max.height);
         let size = cx.measure(content, room);
         let own = constraints.fit(Widget::<S>::frame(self), size, cx.scale());
-        cx.place(
-            content,
-            (own.width - size.width).round(),
-            ((own.height - size.height) / 2.0).round(),
-        );
+        let above = ((own.height - size.height) / 2.0).round();
+        cx.place(content, (own.width - size.width).round(), above);
+        let lowest = own.height - cx.px(EDGE + THICKNESS);
+        self.top = (above + size.height + cx.px(BELOW)).min(lowest).round() as i32;
         own
     }
 
@@ -76,7 +75,7 @@ impl<S: 'static> Widget<S> for ShareLine<S> {
         let thickness = cx.px(THICKNESS).round() as i32;
         let line = Rect::new(
             bounds.right() - length,
-            bounds.bottom() + cx.px(BELOW).round() as i32,
+            bounds.y + self.top,
             length,
             thickness,
         );

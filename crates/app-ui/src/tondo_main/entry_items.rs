@@ -4,12 +4,14 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use bennu_tondo::entry_parts::arrow_tag;
 use tondo_ui::{List, Selection};
 
 use super::files::{
     chosen, drops_into_folders, folder, follows_hover, opening, opens_on_middle_press,
     rows_take_files,
 };
+use super::over_files::covered_below;
 use super::MainShell;
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
@@ -64,6 +66,7 @@ pub(super) fn of_entries(
             let items = dragged.item_targets(pane_shown(shell, pane), selection.ranges());
             shell.drag_out(|browser| browser.drag_from_pane(pane, items))
         });
+    let list = list.covered_below(covered_below(browser, pane));
     let pressed = Rc::clone(items);
     let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {
         pressed.item_entry(pane_shown(shell, pane), item)
@@ -109,7 +112,7 @@ pub(super) fn unfolding(
     if !location.expands_entries_in_place() {
         return list;
     }
-    let (shape, toggled) = (Rc::clone(items), Rc::clone(items));
+    let (shape, toggled, arrows) = (Rc::clone(items), Rc::clone(items), Rc::clone(items));
     list.outline(
         move |shell: &MainShell, item| shape.item_branch(pane_shown(shell, pane), item),
         move |shell: &mut MainShell, item| {
@@ -118,6 +121,9 @@ pub(super) fn unfolding(
             shell.dispatch(Message::ListDirectoryToggled(pane, directory));
         },
     )
+    .arrows_fly_as(move |shell: &MainShell, item| {
+        arrow_tag(pane, arrows.item_path(pane_shown(shell, pane), item))
+    })
 }
 
 /// 按组分开，写着组名。

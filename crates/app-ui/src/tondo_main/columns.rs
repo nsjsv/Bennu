@@ -22,6 +22,7 @@ use super::files::{
     placeholder_icon, sized_name, tag_dots, WAITING_HINT_DELAY,
 };
 use super::menu::with_file_menu;
+use super::over_files::covered_below;
 use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::placed_items::{PlacedItem, PlacedItems};
@@ -206,30 +207,31 @@ fn entry_list(
         false => list,
     };
     let list = list
-    .inert(items.placeholder_items())
-    .striped()
-    .selection(selection)
-    .menu_on(selection_shown(
-        browser.placed_menu_target(pane, entries, items),
-    ))
-    .on_activate(move |shell: &mut MainShell, item| {
-        let entry = &opened_entries[opened_items.entry(item)];
-        shell.dispatch(Message::OpenPath(entry.path().to_path_buf()));
-    })
-    // 状态机按滚动位置算看得见哪几行，读缩略图、补文件信息都按它。
-    .on_shown(move |shell: &mut MainShell, shown: Range<usize>, motion| {
-        shell.dispatch(Message::ColumnScrolled(
-            pane,
-            shown_at.clone(),
-            shown.start as f32 * row_height,
-            shown.len() as f32 * row_height,
-            motion,
-        ));
-    })
-    .drag(move |shell: &mut MainShell, selection: &Selection| {
-        let items = dragged_items.targets(&dragged_entries, selection.ranges());
-        shell.drag_out(|browser| browser.drag_from_pane(pane, items))
-    });
+        .inert(items.placeholder_items())
+        .striped()
+        .covered_below(covered_below(browser, pane))
+        .selection(selection)
+        .menu_on(selection_shown(
+            browser.placed_menu_target(pane, entries, items),
+        ))
+        .on_activate(move |shell: &mut MainShell, item| {
+            let entry = &opened_entries[opened_items.entry(item)];
+            shell.dispatch(Message::OpenPath(entry.path().to_path_buf()));
+        })
+        // 状态机按滚动位置算看得见哪几行，读缩略图、补文件信息都按它。
+        .on_shown(move |shell: &mut MainShell, shown: Range<usize>, motion| {
+            shell.dispatch(Message::ColumnScrolled(
+                pane,
+                shown_at.clone(),
+                shown.start as f32 * row_height,
+                shown.len() as f32 * row_height,
+                motion,
+            ));
+        })
+        .drag(move |shell: &mut MainShell, selection: &Selection| {
+            let items = dragged_items.targets(&dragged_entries, selection.ranges());
+            shell.drag_out(|browser| browser.drag_from_pane(pane, items))
+        });
     let listed = directory.to_path_buf();
     let location = &browser.pane_tab(pane).location;
     let pressed = Rc::clone(items);

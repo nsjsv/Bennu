@@ -25,6 +25,7 @@ mod units;
 mod widget;
 mod widgets {
     pub(crate) mod appear;
+    pub(crate) mod arrow;
     pub mod between;
     pub mod button;
     pub(crate) mod caret_breath;
@@ -181,12 +182,12 @@ pub use widgets::list::{
     ScrollMotion, Settled, SortOrder, Unfolded,
 };
 pub use widgets::menu::button_row::menu_button_grid;
-pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
+pub use widgets::menu_button::{arrow_choices, choice_button, menu_button, MenuButton};
 pub use widgets::menu_item::{
     menu_buttons, menu_dot, menu_dots, menu_item, row_button, separator, MenuDot, MenuItem,
     RowButton,
 };
-pub use widgets::morph::{morph, Morph};
+pub use widgets::morph::{morph, morph_tag, Morph};
 pub use widgets::nav::{nav, nav_entry, sizes as nav_sizes, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
 pub use widgets::overflow_row::{choice_row, drop_row, overflow_row, OverflowRow, Yields};
@@ -226,7 +227,7 @@ pub use widgets::suggestions::{suggestions, Suggestions};
 pub use widgets::swap::{awaiting, come_and_go, swap, Swap};
 pub use widgets::tag::{tag, Tag};
 pub use widgets::tag_strip::{tag_strip, TagStrip};
-pub use widgets::text::{rich_text, span, text, Span, Text};
+pub use widgets::text::{awaited, rich_text, span, text, Span, Text};
 pub use widgets::text_block::{paragraph, rich_paragraph, TextBlock};
 pub use widgets::text_input::{folded_input, password_input, text_area, text_input, TextInput};
 pub use widgets::toast::{toast, Toast};

@@ -1,6 +1,9 @@
 //! 地址栏里点开一个箭头：列着左边那一段里的文件夹，去旁边的不用先退回上一级。点开时才读，读到以前先说正在读。
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use file_core::is_hidden_name;
 
 use super::folder_tree::read_folders;
 use super::FileBrowser;
@@ -22,8 +25,8 @@ pub(crate) enum ListedFolders {
 }
 
 impl FileBrowser {
-    /// 点开了 `parent` 后面的箭头。再点开时先照上次读到的列着。
-    pub(super) fn open_crumb_folders(&mut self, parent: PathBuf) -> Task<Message> {
+    /// 点开了 `parent` 后面的箭头，正看着的是它里面的 `here`。再点开时先照上次读到的列着。
+    pub(super) fn open_crumb_folders(&mut self, parent: PathBuf, here: PathBuf) -> Task<Message> {
         if *self.crumb_folders(&parent) == ListedFolders::Reading {
             self.crumb_folders = Some(CrumbFolders {
                 parent: parent.clone(),
@@ -34,7 +37,10 @@ impl FileBrowser {
         Task::perform(
             async move {
                 let reading = parent.clone();
-                let read = move || read_folders(&reading, include_hidden);
+                let listed = move |name: &OsStr| {
+                    include_hidden || !is_hidden_name(name) || here.file_name() == Some(name)
+                };
+                let read = move || read_folders(&reading, listed);
                 let folders = tokio::task::spawn_blocking(read).await;
                 (parent, folders.expect("读文件夹不会崩"))
             },

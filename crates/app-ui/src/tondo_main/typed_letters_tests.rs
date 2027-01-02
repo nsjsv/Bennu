@@ -7,8 +7,9 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tondo::Application;
 use tondo_ui::MAIN_WINDOW;
 
+use crate::app::gallery::{CAPTION_HEIGHT, FILM_HEIGHT};
 use crate::model::{BrowserViewMode, Message};
-use crate::tondo_main::test_window::{Window, EVERY_VIEW};
+use crate::tondo_main::test_window::{Window, EVERY_VIEW, SIZE};
 
 fn window(view_mode: BrowserViewMode) -> Window {
     let entries = ["alpha.txt", "Report.pdf", "下载.zip"].map(|name| {
@@ -74,5 +75,33 @@ fn the_typed_letters_make_way_for_the_sentence_below() {
             node.bounds().expect("画在窗口里")
         };
         assert!(place("R").y1 < place("没有权限").y0, "{view_mode:?}");
+        let foot = match view_mode {
+            BrowserViewMode::Gallery => FILM_HEIGHT + CAPTION_HEIGHT,
+            _ => 0.0,
+        };
+        let free = SIZE.height as f32 - window.browser().bottom_drawer_height() - foot;
+        assert!(place("没有权限").y1 < f64::from(free), "{view_mode:?}");
     }
+}
+
+/// 打字跳到的那一行露在浮着的字和那句话上面，不压在它们底下。
+#[test]
+fn the_row_typed_to_stays_clear_of_what_floats_below() {
+    let files = (0..60).map(|index| {
+        let name = format!("{}{index}.txt", if index < 40 { 'a' } else { 'z' });
+        let path = Path::new("/files").join(name);
+        DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
+    });
+    let mut window = Window::showing(BrowserViewMode::List, files.collect::<Vec<_>>());
+    window.change(|shell| shell.browser.show_global_error("没有权限"));
+    window.type_letters("z");
+    window.settle();
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let place = |words: &str| {
+        let said = |node: &tondo::accesskit::Node| node.label().or(node.value()) == Some(words);
+        let found = tree.nodes.iter().find(|(_, node)| said(node));
+        let (_, node) = found.unwrap_or_else(|| panic!("没写 {words}"));
+        node.bounds().expect("画在窗口里")
+    };
+    assert!(place("z40.txt").y1 < place("z").y0);
 }

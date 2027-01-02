@@ -45,17 +45,15 @@ impl MainShell {
         })
     }
 
-    /// 文件夹 `folder` 露出来的照片：等都做好了一起露，不一张张挤进去；做不出来的（坏了的图）不等它。
+    /// 文件夹 `folder` 露出来的照片，还在解的没有图；做不出来的（坏了的图）不算。
     pub(super) fn folder_photos(&self, folder: &Path, edge: u32) -> Vec<Photo> {
-        let mut photos = Vec::new();
-        for request in self.browser.folder_photos.requests(folder, edge) {
-            match self.thumbnail(&request) {
-                Some(photo) => photos.push((keyed(&request.source), photo)),
-                None if self.browser.thumbnail_cache.has_failed(&request) => {}
-                None => return Vec::new(),
-            }
-        }
-        photos
+        let requests = self.browser.folder_photos.requests(folder, edge);
+        let photo = |request: &ThumbnailRequest| {
+            let image = self.thumbnail(request);
+            let broken = image.is_none() && self.browser.thumbnail_cache.has_failed(request);
+            (!broken).then(|| (keyed(&request.source), image))
+        };
+        requests.iter().filter_map(photo).collect()
     }
 
     /// 缩略图缓存里的一张图（做好了的缩略图、工具栏按钮换上的图片）：第一次要画时在后台解，解好以前先没有。

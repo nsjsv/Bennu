@@ -160,6 +160,8 @@ pub(super) struct Arrangement {
     pub(super) view: (f64, f64),
     /// 看得见的那一段在列表里从多高开始（物理像素）：上面钉着列头时是列头的高。
     pub(super) top: f64,
+    /// 横着从多远开始（物理像素）：竖着一列列排的，组名在各列上面让出来的那一条。
+    pub(super) beside: f64,
 }
 
 impl Arrangement {
@@ -461,6 +463,7 @@ impl Motion {
         let Some(shown) = self.shown.take() else {
             return;
         };
+        let aside = (shown.beside - next.beside) as i32;
         // 从屏幕上的 `from`（旧的摆法里）到 `to`（新的里）淡出淡入时走的那一段。在看得见的那一段外面的
         // 按到边上算：倒序时去一万行外的和去下一屏的都是走到底边，越靠上的走得越多。
         let screen = (shown.view.1 - shown.view.0, next.view.1 - next.view.0);
@@ -487,7 +490,7 @@ impl Motion {
             let leaving = self.leaving.iter().any(|(leaver, _)| leaver == key);
             let before = self
                 .last_placed(*key)
-                .map(|placed| (placed.slot.translate(0, shift), placed.shown));
+                .map(|placed| (placed.slot.translate(aside, shift), placed.shown));
             let path = match before {
                 // 原地不动的不用走（换了顺序但还在原来那一行）。
                 Some((from, faded)) if !leaving && from == target && faded >= 1.0 => {
@@ -646,6 +649,7 @@ impl<S: 'static> List<S> {
             let at = (f64::from(slot.x) + origin.0, f64::from(slot.y) + origin.1);
             let size = (f64::from(target.width), f64::from(target.height));
             course.seat(cx, child, at, size);
+            cx.detour(child, course.turn((slot.x - target.x, slot.y - target.y)));
         };
         for (index, child) in self.items.clone().zip(items) {
             let key = key_at(self.order.as_ref(), index);
@@ -671,6 +675,7 @@ impl<S: 'static> List<S> {
                 top * next.unit + origin.1,
             );
             course.seat(cx, *child, at, (next.cell, next.row));
+            cx.detour(*child, (0, 0));
             cx.fade(*child, 1.0);
             cx.cut(*child, 0);
             placed.push(Spot::resting(target).placed(key, Seat::At(index)));

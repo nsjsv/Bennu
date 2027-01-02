@@ -466,6 +466,11 @@ impl Scroller {
         self.offset.set_target(wanted.clamp(0.0, self.max_offset));
     }
 
+    /// 放不下，有得滚。
+    pub(crate) fn overflows(&self) -> bool {
+        self.max_offset > 0.0
+    }
+
     /// 翻页键翻一屏（留一点上一屏的，接得上），Home、End 到头。返回是不是这几个键。
     pub(crate) fn page(&mut self, key: Key) -> bool {
         let page = self.viewport * PAGE_SHARE;

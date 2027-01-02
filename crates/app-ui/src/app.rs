@@ -102,7 +102,7 @@ mod session_persistence;
 mod session_restore;
 pub(crate) mod shelf;
 mod shortcut_commands;
-mod shortcut_help;
+pub(crate) mod shortcut_help;
 mod shortcuts;
 pub(crate) mod side_comparison;
 mod sidebar_bookmarks;
@@ -484,8 +484,8 @@ pub(crate) struct FileBrowser {
     pub(crate) type_ahead: file_core::type_ahead::TypeAheadBuffer,
     /// vim 模式下字母层的状态（待定的第一个键、范围选择、`/` 跳转）。
     pub(crate) vim: crate::shortcuts::VimState,
-    /// F1 快捷键一览开着。
-    pub(crate) shortcut_help_open: bool,
+    /// F1 快捷键一览，开着时才有。
+    pub(crate) shortcut_help: Option<shortcut_help::ShortcutHelp>,
     /// 本窗口最近关掉的标签页（快照，后关的在最后），Ctrl+Shift+T 依次恢复。只在内存里。
     closed_tabs: Vec<crate::model::BrowserTabSession>,
     next_pane_id: u64,

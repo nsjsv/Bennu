@@ -179,6 +179,8 @@ impl<A: App> Pane<A> {
                     common.view_stale = true;
                 } else if input.key == Key::Tab {
                     self.cycle_focus(common, input.modifiers.shift, now);
+                } else if let Some(pages) = self.tree.only_pages() {
+                    self.send(common, pages, &Event::Key(input), now);
                 }
             }
             InputEvent::Ime(input) => {

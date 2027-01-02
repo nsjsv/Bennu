@@ -430,3 +430,41 @@ fn escape_closes_an_open_drop_down_before_the_dialog_it_is_in() {
     escape(&mut harness);
     assert!(harness.runtime.app().dismissed);
 }
+
+/// 上面一个输入框拿着焦点，下面 `lists` 处长得滚的。
+struct Sheet {
+    lists: usize,
+}
+
+impl App for Sheet {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let list = |index: usize| {
+            let lines = (0..60).map(|line| text(format!("{index} 第 {line} 行")).into());
+            scroll(crate::column(lines.collect())).height(100.0).into()
+        };
+        let mut content = vec![text_input("").autofocus().into()];
+        content.extend((0..self.lists).map(list));
+        column![dialog(Some(crate::column(content).into())).width(300.0)].into()
+    }
+}
+
+#[test]
+fn page_keys_the_focused_field_has_no_use_for_turn_the_only_thing_that_scrolls() {
+    let top_of_the_list = |lists: usize, key: Key| {
+        let mut harness = Harness::new(Sheet { lists }, 400, 400);
+        harness.settle();
+        let first = |harness: &Harness<Sheet>| {
+            harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW)[0].y
+        };
+        let before = first(&harness);
+        harness.send(InputEvent::Key(KeyInput {
+            key,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+        first(&harness) - before
+    };
+    assert!(top_of_the_list(1, Key::PageDown) < -50, "框里只有它能滚");
+    assert_eq!(top_of_the_list(2, Key::PageDown), 0, "说不准是哪一个");
+}

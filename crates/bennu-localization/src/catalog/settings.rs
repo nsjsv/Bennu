@@ -234,6 +234,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Vim Commands", "vim 命令"),
     ("-- Select --", "-- 选择 --"),
     ("Keyboard Shortcuts", "快捷键一览"),
+    ("Customize…", "自定义…"),
+    ("Search by name or key", "搜名字或者键"),
     ("Open the Context Menu", "打开右键菜单"),
     ("Moving and Selecting", "移动和选择"),
     ("Move the cursor", "移动光标"),

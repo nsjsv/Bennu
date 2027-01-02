@@ -165,6 +165,18 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "%1: the file is damaged or not in a format that can be read",
         "%1：文件坏了，或者不是能读的格式",
     ),
+    (
+        "“%1” cannot be opened: it is damaged, or not an archive",
+        "打不开“%1”：它坏了，或者不是压缩包",
+    ),
+    (
+        "The end of “%1” is missing. It may not have finished downloading.",
+        "“%1”后面少了一截，可能没下载完",
+    ),
+    (
+        "“%1” is a later part of a split archive. Open the first part instead.",
+        "“%1”是分卷里靠后的一卷，请打开第一卷",
+    ),
     ("Some file attributes could not be preserved: %1", "部分文件属性未能保留：%1"),
     ("permissions", "权限"),
     ("extended attributes", "扩展属性"),

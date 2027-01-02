@@ -85,7 +85,7 @@ fn letter_arrows(shell: &MainShell, input: &KeyInput) -> Option<Key> {
 }
 
 /// 同一段的挨在一起，段和段之间一道线。
-fn items(shell: &MainShell, rows: Vec<MenuRow>) -> Vec<MenuItem<MainShell>> {
+pub(super) fn items(shell: &MainShell, rows: Vec<MenuRow>) -> Vec<MenuItem<MainShell>> {
     let mut items = Vec::with_capacity(rows.len());
     let mut section = None;
     for row in rows {
@@ -205,7 +205,7 @@ fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
             items.push(separator());
         }
         let rows = shell.browser.display_menu_rows(&RememberedPlace::Trash);
-        items.extend(rows.into_iter().map(|row| item(shell, row)));
+        items.extend(self::items(shell, rows));
     }
     items
 }

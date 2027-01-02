@@ -7,7 +7,7 @@ use super::archive::{
 use super::*;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-use file_core::{list_archive_members, materialize_archive_member_for_open};
+use file_core::{list_archive_members, materialize_archive_member_for_open, ArchiveDamage};
 use tokio_util::sync::CancellationToken;
 
 fn command_available(name: &str) -> bool {
@@ -167,6 +167,59 @@ async fn compressed_tars_list_extract_and_open_members() {
         .await
         .unwrap();
         assert_eq!(fs::read(opened).unwrap(), b"inside", "{name}");
+    }
+}
+
+/// 没下载完的、根本不是包的，各说各的；哪种压缩都一样，zip 也一样。
+#[tokio::test]
+async fn an_archive_cut_short_is_told_apart_from_one_that_never_was() {
+    let dir = tempdir().unwrap();
+    // 压不动的内容：砍掉一半正好断在它中间。
+    let mut state = 7_u32;
+    let noise = std::iter::repeat_with(|| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 24) as u8
+    });
+    let noise: Vec<u8> = noise.take(400_000).collect();
+    fs::write(dir.path().join("noise.bin"), noise).unwrap();
+
+    for (name, compressor) in [
+        ("plain.tar", "tar"),
+        ("bundle.tar.gz", "gzip"),
+        ("bundle.tar.xz", "xz"),
+        ("bundle.tar.zst", "zstd"),
+        ("bundle.tar.bz2", "bzip2"),
+        ("bundle.zip", "7z"),
+    ] {
+        if !command_available(compressor) {
+            continue;
+        }
+        let archive = dir.path().join(name);
+        let mut pack = match compressor {
+            "7z" => std::process::Command::new("7z"),
+            _ => std::process::Command::new("tar"),
+        };
+        match compressor {
+            "7z" => pack.args(["a", "-bso0", "-bsp0"]),
+            _ => pack.arg("-caf"),
+        };
+        pack.arg(&archive).arg("noise.bin").current_dir(&dir);
+        assert!(pack.status().unwrap().success(), "{name}");
+
+        let whole = fs::read(&archive).unwrap();
+        let broken: [(&[u8], ArchiveDamage); 2] = [
+            (&whole[..whole.len() / 2], ArchiveDamage::CutShort),
+            (b"<html>404 Not Found</html>", ArchiveDamage::Unreadable),
+        ];
+        for (bytes, expected) in broken {
+            fs::write(&archive, bytes).unwrap();
+            match list_archive_members(&archive).await {
+                Err(FileError::DamagedArchive { damage, .. }) => {
+                    assert_eq!(damage, expected, "{name}");
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
     }
 }
 

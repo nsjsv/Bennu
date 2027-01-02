@@ -38,7 +38,7 @@ impl FileBrowser {
             return task;
         }
 
-        if self.shortcut_help_open {
+        if self.shortcut_help.is_some() {
             return self.shortcut_help_key(&key, modifiers);
         }
         if let Some(task) = self.super_box_key(&key, modifiers) {
@@ -219,7 +219,7 @@ impl FileBrowser {
             || self.network_connection_editor.is_some()
             || self.open_with.is_some()
             || self.many_openings.is_some()
-            || self.shortcut_help_open
+            || self.shortcut_help.is_some()
     }
 
     /// 应用级快捷键（导航、标签页、视图、面板）只作用于主窗口：焦点在设置、属性等辅助窗口

@@ -138,8 +138,8 @@ pub use ops::{
 };
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,
-    scan_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryScan,
-    DirectoryScanBatch, FileError, Refusal, ScanOptions, ScanWarning,
+    scan_directory_with_progress, ArchiveDamage, DirectoryDiscovery, DirectoryDiscoveryBatch,
+    DirectoryScan, DirectoryScanBatch, FileError, Refusal, ScanOptions, ScanWarning,
 };
 pub use sort::{
     compare_entries, compare_names, sort_by_standing, sort_discovered_entry_indices, sort_entries,

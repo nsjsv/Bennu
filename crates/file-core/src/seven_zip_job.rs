@@ -8,10 +8,10 @@ use std::process::{ExitStatus, Stdio};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use crate::archive_listing::split_volume_hint;
+use crate::archive_listing::is_later_volume;
 use crate::seven_zip_password::seven_zip_password_error;
 use crate::tar_job::collect_output;
-use crate::{ExternalTool, FileError, FileOperationControls, FileOperationRunState};
+use crate::{ArchiveDamage, ExternalTool, FileError, FileOperationControls, FileOperationRunState};
 
 /// 7-Zip 是可选依赖：没装就是 `ToolMissing`，界面据此给安装命令。
 pub(crate) fn locate_seven_zip() -> Result<PathBuf, FileError> {
@@ -20,7 +20,7 @@ pub(crate) fn locate_seven_zip() -> Result<PathBuf, FileError> {
         .ok_or(FileError::ToolMissing(ExternalTool::SevenZip))
 }
 
-/// 7z 失败的统一分类：先认密码问题，再补分卷后续卷的提示，其余把 7z 报错的那几句给用户。
+/// 7z 失败的统一分类：先认密码问题，再认整个包打不开，其余把 7z 报错的那几句给用户。
 pub(crate) fn seven_zip_failure(
     archive: &Path,
     password_provided: bool,
@@ -41,15 +41,32 @@ pub(crate) fn seven_zip_failure(
         true => format!("7z exited with status {status}"),
         false => reason,
     };
-    // 分卷后续卷 7z 只报裸的 Headers Error：按文件名补一句「请打开第一个卷」。
-    let message = match split_volume_hint(archive) {
-        Some(hint) => format!("{message}; {hint}"),
-        None => message,
-    };
-    FileError::Archive {
-        path: archive.to_path_buf(),
-        message,
+    let path = archive.to_path_buf();
+    match damage_named_in(archive, &message) {
+        Some(damage) => FileError::DamagedArchive {
+            path,
+            damage,
+            reported: message,
+        },
+        None => FileError::Archive { path, message },
     }
+}
+
+/// 7z 的话是不是说整个包打不开。只有里面某个文件坏了的不算：那几句说得出是哪个文件。
+fn damage_named_in(archive: &Path, message: &str) -> Option<ArchiveDamage> {
+    if is_later_volume(archive) {
+        return Some(ArchiveDamage::LaterVolume);
+    }
+    message.lines().find_map(|line| {
+        // 「Cannot open the file as archive」「… as [zip] archive」，老的版本写成「Can not」。
+        if line.contains("not open the file as ") && line.ends_with(" archive") {
+            Some(ArchiveDamage::Unreadable)
+        } else if line.ends_with("Unexpected end of archive") {
+            Some(ArchiveDamage::CutShort)
+        } else {
+            None
+        }
+    })
 }
 
 /// 列目录时包坏了，7z 不写标准错误，原因在标准输出的 `ERRORS:` 下面，前后都是列出来的内容。

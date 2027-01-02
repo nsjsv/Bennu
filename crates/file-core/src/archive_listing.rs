@@ -272,44 +272,29 @@ fn is_digits(text: &str, length: std::ops::RangeInclusive<usize>) -> bool {
     length.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// 分卷后续卷在 7z 眼里是残缺包,只报 Headers Error,报错信息对用户
-/// 没有指向性。列表与提取两处错误包装共用这个提示文案,拼接为
-/// "...; this is a continuation volume ..."。文案与 FileError 其余消息
-/// 同为英文。
-const SPLIT_VOLUME_CONTINUATION_HINT: &str =
-    "this is a continuation volume of a split archive, open the first volume (e.g. part1) instead";
-
-// ponytail: 文件名启发式,不解析 7z 报错语义——7z 对后续卷只给裸的
-// Headers Error,没有可判别的结构化输出,文件名形态是唯一可用信号。
-/// 新式分卷 `xxx.partN.rar`:N≥2 是后续卷,part1 与普通 `xxx.rar` 是
-/// 首卷/单卷。老式分卷首卷是 `.rar`,后续从 `.r00` 起按
-/// `.rNN/.sNN/.tNN/.uNN/.vNN` 两位数字递进,命中即后续卷。
-pub(crate) fn split_volume_hint(path: &Path) -> Option<&'static str> {
-    let file_name = path.file_name()?.to_string_lossy();
-    let lower = file_name.to_ascii_lowercase();
+/// 分卷里靠后的一卷。7z 眼里它是残缺的包，只报 Headers Error，和真坏了的分不开，只有名字看得出来。
+/// 新式 `xxx.partN.rar`：N≥2 是靠后的，part1 与普通 `xxx.rar` 是第一卷。老式第一卷是 `.rar`，后面从 `.r00` 起按
+/// `.rNN/.sNN/.tNN/.uNN/.vNN` 两位数字递进。
+pub(crate) fn is_later_volume(path: &Path) -> bool {
+    let Some(file_name) = path.file_name() else {
+        return false;
+    };
+    let lower = file_name.to_string_lossy().to_ascii_lowercase();
 
     if let Some(stem) = lower.strip_suffix(".rar") {
-        let is_continuation = stem
+        return stem
             .rsplit_once(".part")
             .and_then(|(_, digits)| digits.parse::<u32>().ok())
             .is_some_and(|number| number >= 2);
-        return is_continuation.then_some(SPLIT_VOLUME_CONTINUATION_HINT);
     }
 
     // 老式后缀恰为三段:单字母 r→v 加两位数字;其余(.zip/.txt/.r000)
     // 都不是后续卷。
-    let (_, extension) = lower.rsplit_once('.')?;
-    let mut bytes = extension.bytes();
-    match (bytes.next(), bytes.next(), bytes.next(), bytes.next()) {
-        (Some(kind), Some(tens), Some(ones), None)
-            if matches!(kind, b'r' | b's' | b't' | b'u' | b'v')
-                && tens.is_ascii_digit()
-                && ones.is_ascii_digit() =>
-        {
-            Some(SPLIT_VOLUME_CONTINUATION_HINT)
-        }
-        _ => None,
-    }
+    let Some((_, extension)) = lower.rsplit_once('.') else {
+        return false;
+    };
+    matches!(extension.as_bytes(), [b'r'..=b'v', tens, ones]
+        if tens.is_ascii_digit() && ones.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -357,38 +342,29 @@ mod tests {
     }
 
     #[test]
-    fn split_volume_hint_flags_continuation_volumes_only() {
-        let hint = |name: &str| split_volume_hint(Path::new(name));
-
-        // 新式:part2 起是后续卷;part1 与普通 rar 不是。
-        assert_eq!(
-            hint("/tmp/movie.part2.rar"),
-            Some(SPLIT_VOLUME_CONTINUATION_HINT)
-        );
-        assert_eq!(
-            hint("/tmp/movie.part10.rar"),
-            Some(SPLIT_VOLUME_CONTINUATION_HINT)
-        );
-        assert_eq!(
-            hint("/tmp/MOVIE.PART3.RAR"),
-            Some(SPLIT_VOLUME_CONTINUATION_HINT)
-        );
-        assert_eq!(hint("/tmp/movie.part1.rar"), None);
-        assert_eq!(hint("/tmp/movie.rar"), None);
-
-        // 老式:首卷是 .rar,后续从 .r00 起按 r→v 五组两位数字递进。
-        assert_eq!(hint("/tmp/movie.r00"), Some(SPLIT_VOLUME_CONTINUATION_HINT));
-        assert_eq!(hint("/tmp/movie.s17"), Some(SPLIT_VOLUME_CONTINUATION_HINT));
-        assert_eq!(hint("/tmp/movie.v99"), Some(SPLIT_VOLUME_CONTINUATION_HINT));
-
-        // 非分卷文件名不提示。
-        assert_eq!(hint("/tmp/movie.zip"), None);
-        assert_eq!(hint("/tmp/movie.txt"), None);
-        assert_eq!(hint("/tmp/movie.r000"), None);
-        assert_eq!(hint("/tmp/movie.part2x.rar"), None);
-
-        // 无扩展名:早退返回 None,不 panic。
-        assert_eq!(hint("/tmp/noext"), None);
+    fn later_volumes_of_a_split_archive_are_told_apart_by_name() {
+        let later = |name: &str| is_later_volume(Path::new(name));
+        for name in [
+            "/tmp/movie.part2.rar",
+            "/tmp/movie.part10.rar",
+            "/tmp/MOVIE.PART3.RAR",
+            "/tmp/movie.r00",
+            "/tmp/movie.s17",
+            "/tmp/movie.v99",
+        ] {
+            assert!(later(name), "{name}");
+        }
+        for name in [
+            "/tmp/movie.part1.rar",
+            "/tmp/movie.rar",
+            "/tmp/movie.zip",
+            "/tmp/movie.txt",
+            "/tmp/movie.r000",
+            "/tmp/movie.part2x.rar",
+            "/tmp/noext",
+        ] {
+            assert!(!later(name), "{name}");
+        }
     }
 
     #[tokio::test]

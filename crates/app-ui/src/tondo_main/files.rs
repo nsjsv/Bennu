@@ -14,14 +14,14 @@ use file_operations::IncomingMember;
 use tondo::{DragOrigin, Image, KeyInput, TransferKinds};
 use tondo_ui::{
     awaiting, blank, blank_line, button, column, container, details, drop_area, fill, folded_input,
-    in_place, layers, list, menu_item, progress_ring, row, see_through, share_line, space, swap,
-    tag_strip, text, unfold, Align, Column, Corner, DropArea, Element, List, MenuItem,
+    in_place, layers, list, menu_item, progress_ring, row, see_through, separator, share_line,
+    space, swap, tag_strip, text, unfold, Align, Column, Corner, DropArea, Element, List, MenuItem,
     ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
 use super::entry_line::{column_value, marked_icon, name_with_marks, placeholder_line, NAME_GAP};
-use super::menu::with_file_menu;
+use super::menu::{self, with_file_menu};
 use super::search_rows;
 use super::over_files::held_up;
 use super::view::room_under_rail;
@@ -34,8 +34,8 @@ use crate::app::FileBrowser;
 use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab,
-    BrowserViewMode, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
+    FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, RememberedPlace,
     SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
@@ -552,12 +552,13 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     }
 }
 
-/// 在列头上按右键：设置里摆在菜单里的各列，勾着的是显示着的，点了显示、藏起来；名称列一直在。
+/// 在列头上按右键：设置里摆在菜单里的各列，勾着的是显示着的，点了显示、藏起来；名称列一直在。下面是空白处菜单末尾
+/// 管怎么看的那几项：文件铺满一屏时没有空白可以按。搜索结果的排法是搜索自己的，没有这几项。
 fn column_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
     let location = &browser.pane_tab(pane).location;
     let columns = browser.user_config().list_view_preferences.columns();
-    browser
+    let mut items: Vec<_> = browser
         .user_config()
         .context_menus
         .list_column_items()
@@ -571,12 +572,17 @@ fn column_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell
             let item = menu_item(kind.label()).checked(visible);
             match kind {
                 ListColumnKind::Name => item,
-                _ => item.on_press(move |shell: &mut MainShell| {
+                _ => item.on_toggle(move |shell: &mut MainShell| {
                     shell.dispatch(Message::ListColumnVisibilityToggled(kind));
                 }),
             }
         })
-        .collect()
+        .collect();
+    if let Some(place) = RememberedPlace::of_location(location) {
+        items.push(separator());
+        items.extend(menu::items(shell, browser.display_menu_rows(&place)));
+    }
+    items
 }
 
 /// 文件列表里这个键绑着快捷键：Alt+↑ 去上级、Ctrl+PageDown 换标签，都不是在列表里走。

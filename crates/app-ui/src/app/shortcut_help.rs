@@ -1,19 +1,57 @@
-//! F1 快捷键一览的开关。
+//! F1 快捷键一览的开关和筛选。
 
 use crate::task::Task;
 use bennu_ui_types::keyboard;
 
 use super::FileBrowser;
-use crate::model::Message;
+use crate::model::{Message, SettingsCategory};
 use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction};
+
+#[derive(Debug, Default)]
+pub(crate) struct ShortcutHelp {
+    /// 筛选框里打的字。
+    pub(crate) query: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ShortcutHelpMessage {
+    Filtered(String),
+    /// 去设置里改键：一览关掉，不挡着设置窗口后面的主窗口。
+    CustomizeRequested,
+}
 
 impl FileBrowser {
     pub(super) fn toggle_shortcut_help(&mut self) -> Task<Message> {
-        self.shortcut_help_open = !self.shortcut_help_open;
+        self.shortcut_help = match self.shortcut_help {
+            Some(_) => None,
+            None => Some(ShortcutHelp::default()),
+        };
         Task::none()
     }
 
-    /// 一览开着时键盘只认关掉它的键（Esc、一览自己的键），别的键都不穿透到后面。
+    pub(super) fn handle_shortcut_help_message(
+        &mut self,
+        message: ShortcutHelpMessage,
+    ) -> Task<Message> {
+        match message {
+            ShortcutHelpMessage::Filtered(query) => {
+                // 关掉的那一下还在路上的字不把它又打开。
+                if let Some(help) = &mut self.shortcut_help {
+                    help.query = query;
+                }
+                Task::none()
+            }
+            ShortcutHelpMessage::CustomizeRequested => {
+                self.shortcut_help = None;
+                Task::batch([
+                    self.open_settings(),
+                    self.select_settings_category(SettingsCategory::Shortcuts),
+                ])
+            }
+        }
+    }
+
+    /// 一览开着时筛选框没用掉的键只认关掉它的（Esc、一览自己的键），别的都不穿透到后面。
     pub(super) fn shortcut_help_key(
         &mut self,
         key: &keyboard::Key,
@@ -26,7 +64,7 @@ impl FileBrowser {
             || self.keymap().target_for(KeyArea::FileBrowser, &press)
                 == Some(ShortcutAction::ShowShortcuts.into());
         if closes {
-            self.shortcut_help_open = false;
+            self.shortcut_help = None;
         }
         Task::none()
     }
@@ -51,7 +89,7 @@ mod tests {
             Key::Named(key::Named::F1),
             Modifiers::default(),
         );
-        assert!(browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_some());
 
         press(&mut browser, Key::Character("t".into()), Modifiers::CTRL);
         assert_eq!(browser.pane().tabs.len(), 1, "Ctrl+T 不穿透");
@@ -60,19 +98,19 @@ mod tests {
             Key::Named(key::Named::Escape),
             Modifiers::default(),
         );
-        assert!(!browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_none());
 
         press(
             &mut browser,
             Key::Character("/".into()),
             Modifiers::CTRL | Modifiers::SHIFT,
         );
-        assert!(browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_some());
         press(
             &mut browser,
             Key::Named(key::Named::F1),
             Modifiers::default(),
         );
-        assert!(!browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_none());
     }
 }

@@ -855,6 +855,7 @@ impl FileBrowser {
             }
             Message::RestartRequested => self.restart_to_apply_settings(),
             Message::RestartNoticeDismissed => self.dismiss_restart_notice(),
+            Message::ShortcutHelp(message) => self.handle_shortcut_help_message(message),
             Message::InstalledFontsRead(fonts) => self.accept_installed_fonts(fonts),
             Message::InstalledTerminalsRead(terminals) => {
                 self.installed_terminals = terminals;

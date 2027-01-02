@@ -10,7 +10,7 @@ use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
 
-use crate::{FileError, FileOperationControls};
+use crate::{ArchiveDamage, FileError, FileOperationControls};
 
 const PUMP_BUFFER_SIZE: usize = 256 * 1024;
 
@@ -59,21 +59,44 @@ fn with_tar_settings(mut command: Command) -> Command {
     command
 }
 
-/// tar 的报错原样给用户（解压缩器没装时也是 tar 说明白缺什么）。
+/// 整个包打不开的认出来，别的 tar 的报错原样给用户（解压缩器没装时也是 tar 说明白缺什么）。
 pub(crate) fn tar_failure(archive: &Path, status: ExitStatus, stderr: &[u8]) -> FileError {
     let mut stderr = String::from_utf8_lossy(stderr).trim().to_owned();
     // 盘满时最后那一下只写进去半块，tar 只说写了几个字节，不说为什么。
     if stderr.contains(": Wrote only ") {
         stderr.push_str("\nNo space left on device");
     }
+    let path = archive.to_path_buf();
+    if let Some(damage) = damage_named_in(&stderr) {
+        return FileError::DamagedArchive {
+            path,
+            damage,
+            reported: stderr,
+        };
+    }
     FileError::Archive {
-        path: archive.to_path_buf(),
+        path,
         message: if stderr.is_empty() {
             format!("tar exited with status {status}")
         } else {
             stderr
         },
     }
+}
+
+/// 缺解压程序时 tar 也读不到东西，照样说「不像 tar 包」：那不是包坏了。
+fn damage_named_in(stderr: &str) -> Option<ArchiveDamage> {
+    if stderr.contains(": Cannot exec: ") {
+        return None;
+    }
+    // 每句前面是程序自己的名字，tar 写的还带着路径。
+    let says = |sentence: &str| stderr.lines().any(|line| line.ends_with(sentence));
+    if says(": This does not look like a tar archive") {
+        return Some(ArchiveDamage::Unreadable);
+    }
+    // bzip2 读到一半断了时 tar 自己不说。
+    (says(": Unexpected EOF in archive") || says(": Compressed file ends unexpectedly;"))
+        .then_some(ArchiveDamage::CutShort)
 }
 
 #[derive(Debug)]

@@ -38,6 +38,8 @@ pub(super) struct Rail {
     area: Rect,
     /// 按住了在扫。
     scrubbing: bool,
+    /// 点的是栏上哪一格、为它滚到哪（逻辑像素）：最后几组到不了最上面，没再滚开时亮的还是点的那一格。
+    picked: Option<(usize, f64)>,
 }
 
 impl Rail {
@@ -49,6 +51,7 @@ impl Rail {
             came: Spring::new(0.0, SpringParams::REARRANGE),
             area: Rect::default(),
             scrubbing: false,
+            picked: None,
         }
     }
 
@@ -81,6 +84,9 @@ impl Rail {
     pub(super) fn merge(&mut self, incoming: &Self) -> Change {
         if incoming.drawn() {
             let change = Change::layout_if(&self.labels, &incoming.labels);
+            if change != Change::NONE {
+                self.picked = None;
+            }
             self.labels = Rc::clone(&incoming.labels);
             self.leaving = false;
             self.came
@@ -200,9 +206,14 @@ impl<S: 'static> List<S> {
         }
     }
 
-    /// 栏上亮哪一格：组名的上边在滚到的地方（逻辑像素）或更上面的最后一组；还在栏上头一组前面（最前面那段文件夹）
-    /// 时都不亮。
+    /// 栏上亮哪一格：点了的那一格，滚开了就是组名的上边在滚到的地方（逻辑像素）或更上面的最后一组；还在栏上头一组
+    /// 前面（最前面那段文件夹）时都不亮。
     fn rail_active(&self, offset: f64) -> Option<usize> {
+        if let Some((row, heading)) = self.rail.picked {
+            if heading == self.scroller.heading() {
+                return Some(row);
+            }
+        }
         self.rail
             .labels
             .iter()
@@ -283,6 +294,7 @@ impl<S: 'static> List<S> {
         let row = (((y - f64::from(self.rail.area.y)) / item).floor().max(0.0) as usize).min(last);
         let top = self.lines.title_top(self.rail.labels[row].0);
         self.scroller.reveal(top, top + self.scroller.viewport());
+        self.rail.picked = Some((row, self.scroller.heading()));
         cx.invalidate(Change::ANIMATE | Change::LAYOUT);
     }
 }

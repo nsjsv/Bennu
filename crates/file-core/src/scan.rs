@@ -423,6 +423,17 @@ pub enum Refusal {
     ChangedInTrash,
 }
 
+/// 包为什么打不开。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveDamage {
+    /// 开头就不对：坏了，或者根本不是压缩包。
+    Unreadable,
+    /// 开头是好的，后面少了一截：多半没下载完。
+    CutShort,
+    /// 分卷里靠后的一卷，得从第一卷打开。
+    LaterVolume,
+}
+
 #[derive(Debug, Error)]
 pub enum FileError {
     #[error("could not read directory {path:?}: {source}")]
@@ -532,6 +543,13 @@ pub enum FileError {
     TrashUnavailable { path: PathBuf, reason: String },
     #[error("archive {path:?}: {message}")]
     Archive { path: PathBuf, message: String },
+    /// 整个包打不开，再试也没用；`reported` 是工具的原话，给日志看。
+    #[error("archive {path:?} cannot be read ({damage:?}): {reported}")]
+    DamagedArchive {
+        path: PathBuf,
+        damage: ArchiveDamage,
+        reported: String,
+    },
     #[error("could not convert {path:?}: {message}")]
     Convert { path: PathBuf, message: String },
     /// 要抽声音的视频里没有音轨;转换失败原因按界面语言写给用户。

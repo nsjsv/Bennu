@@ -236,7 +236,7 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             browser.network_connection_editor = Some(NetworkConnectionEditorState::add());
         }),
         ("快捷键一览", |shell| {
-            shell.browser.shortcut_help_open = true
+            shell.browser.shortcut_help = Some(Default::default())
         }),
         ("自定义工具栏", |shell| {
             let browser = &mut shell.browser;

@@ -118,15 +118,15 @@ mod tests {
             access: desktop_linux::FileAccess::Own,
             paths: vec![PathBuf::from("/elsewhere/a")],
         });
-        browser.shortcut_help_open = true;
+        browser.shortcut_help = Some(Default::default());
         browser.destructive_action_confirmation = Some(DestructiveActionConfirmation::EmptyTrash);
 
         drop(browser.dismiss_floating());
         assert!(matches!(browser.modal(), Some(Modal::FileDrop(_))));
-        assert!(browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_some());
         drop(browser.dismiss_floating());
-        assert!(browser.modal().is_none() && browser.shortcut_help_open);
+        assert!(browser.modal().is_none() && browser.shortcut_help.is_some());
         drop(browser.dismiss_floating());
-        assert!(!browser.shortcut_help_open);
+        assert!(browser.shortcut_help.is_none());
     }
 }

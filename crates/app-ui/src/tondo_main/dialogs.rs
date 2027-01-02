@@ -43,25 +43,30 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
     let asking = match browser.modal() {
         Some(modal) => asking(shell, modal),
         // F1 一览盖在开着的框上面；关掉回到原来那个。
-        None if browser.shortcut_help_open => Some((
-            shortcut_help::shortcut_help(shell),
-            shortcut_help::WIDTH,
-            Message::DismissFloating,
-        )),
-        None => working(shell),
+        None => match &browser.shortcut_help {
+            Some(help) => Some((
+                shortcut_help::shortcut_help(shell, help),
+                shortcut_help::WIDTH,
+                Message::DismissFloating,
+            )),
+            None => working(shell),
+        },
     };
     let Some((content, width, dismiss)) = asking else {
         return dialog(None).into();
     };
     let naming_folders = matches!(browser.modal(), Some(Modal::AdvancedNewFolder(_)));
-    let listing_shortcuts = browser.modal().is_none() && browser.shortcut_help_open;
+    let listing_shortcuts = browser.modal().is_none() && browser.shortcut_help.is_some();
     // Esc 是不做了。
     dialog(Some(content))
         .width(width)
         .on_key(move |input| {
             // 一览开着时再按一次它的键就关（哪个键由状态机认）；名单里回车是换行，建要按 Ctrl+回车。
             let asked = match input.key {
-                Key::Escape | Key::Tab => false,
+                // 翻页、到头是滚一览自己。
+                Key::Escape | Key::Tab | Key::PageUp | Key::PageDown | Key::Home | Key::End => {
+                    false
+                }
                 Key::Enter => naming_folders && input.modifiers.ctrl,
                 _ => listing_shortcuts,
             };

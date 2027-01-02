@@ -234,6 +234,10 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         self.scroller.event(event, cx, WHEEL_STEP)
     }
 
+    fn turns_pages(&self) -> bool {
+        self.scroller.overflows()
+    }
+
     fn scroll_by(&mut self, distance: f64) -> Option<Change> {
         self.scroller.shift(distance);
         Some(Change::ANIMATE)

@@ -688,6 +688,7 @@ pub(crate) enum Message {
     RenderingGpuPreferenceSelected(RenderingGpuPreference),
     RestartRequested,
     RestartNoticeDismissed,
+    ShortcutHelp(crate::app::shortcut_help::ShortcutHelpMessage),
     InstalledFontsRead(std::sync::Arc<bennu_theme::font_families::InstalledFonts>),
     InstalledTerminalsRead(Vec<desktop_linux::InstalledTerminal>),
     FontSelected(crate::app::font_settings::FontRole, String),

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use bennu_localization::{current_language, io_error_text_in, UiLanguage};
 use desktop_linux::FileAccessError;
-use file_core::{ExternalTool, FileError, MountedInside, Refusal, UnrestoredEntry};
+use file_core::{ArchiveDamage, ExternalTool, FileError, MountedInside, Refusal, UnrestoredEntry};
 
 use crate::space_shortage_reason;
 
@@ -144,6 +144,26 @@ pub(crate) fn file_error_text_in(error: &FileError, language: UiLanguage) -> Str
         | FileError::Convert { path, message }
         | FileError::InvalidInput { path, message } => {
             tr_in!(language, "%1: %2", entry_name(path), message)
+        }
+        FileError::DamagedArchive { path, damage, .. } => {
+            let name = entry_name(path);
+            match damage {
+                ArchiveDamage::Unreadable => tr_in!(
+                    language,
+                    "“%1” cannot be opened: it is damaged, or not an archive",
+                    name
+                ),
+                ArchiveDamage::CutShort => tr_in!(
+                    language,
+                    "The end of “%1” is missing. It may not have finished downloading.",
+                    name
+                ),
+                ArchiveDamage::LaterVolume => tr_in!(
+                    language,
+                    "“%1” is a later part of a split archive. Open the first part instead.",
+                    name
+                ),
+            }
         }
         FileError::Refused { path, reason } => tr_in!(
             language,

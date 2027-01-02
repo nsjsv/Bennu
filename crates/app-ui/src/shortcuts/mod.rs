@@ -11,7 +11,7 @@ pub(crate) use action::{ShortcutAction, ShortcutReach, ShortcutScope};
 pub(crate) use fixed_keys::{
     fixed_key, is_reserved, FixedKey, MoveExtent, MoveStep, SelectionMove,
 };
-pub(crate) use help_sheet::{shortcut_help_sections, HelpSection};
+pub(crate) use help_sheet::{shortcut_help_sections, HelpKeys, HelpRow, HelpSection};
 #[cfg(test)]
 pub(crate) use key_press::ShortcutKey;
 pub(crate) use key_press::{KeyPress, NamedKey};

@@ -321,7 +321,7 @@ impl FileBrowser {
             next_tab_id: 1,
             type_ahead: file_core::type_ahead::TypeAheadBuffer::default(),
             vim: crate::shortcuts::VimState::default(),
-            shortcut_help_open: false,
+            shortcut_help: None,
             closed_tabs: Vec::new(),
             next_pane_id: 1,
             // 读到系统设置之前按浅色。

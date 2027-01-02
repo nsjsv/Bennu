@@ -421,8 +421,7 @@ impl FileBrowser {
         }
 
         // 下面几个的先后和界面画哪一个一样：要先答的都没有了才轮到它们。
-        if self.shortcut_help_open {
-            self.shortcut_help_open = false;
+        if self.shortcut_help.take().is_some() {
             return Some(Task::none());
         }
         if self.archive_creation.take().is_some()

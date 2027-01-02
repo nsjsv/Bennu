@@ -142,15 +142,20 @@ impl KeyPress {
     }
 
     pub(crate) fn config_value(&self) -> String {
-        self.joined(self.key.config_value())
+        self.names(self.key.config_value()).join("+")
     }
 
     /// 界面上显示的写法：方向键画箭头，翻页键缩写，其余同配置写法。
     pub(crate) fn display_label(&self) -> String {
-        self.joined(self.key.display_label())
+        self.key_names().join("+")
     }
 
-    fn joined(&self, key: String) -> String {
+    /// 一起按的几个键，一个一个的名字。
+    pub(crate) fn key_names(&self) -> Vec<String> {
+        self.names(self.key.display_label())
+    }
+
+    fn names(&self, key: String) -> Vec<String> {
         let mut parts = Vec::with_capacity(4);
         if self.control {
             parts.push("Ctrl".to_owned());
@@ -162,7 +167,7 @@ impl KeyPress {
             parts.push("Shift".to_owned());
         }
         parts.push(key);
-        parts.join("+")
+        parts
     }
 
     /// 字母层的键：不带 Ctrl/Alt 的字符键（含 Shift+字符）。打字跳转和 vim 命令用它们，

@@ -80,6 +80,39 @@ fn the_rail_jumps_to_a_group_without_choosing_an_item() {
     assert_eq!(selected(&harness), [0]);
 }
 
+/// 后两组都只有一行，到不了最上面。
+struct Tail;
+
+impl App for Tail {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        list(30, 40.0, |_: &Tail, _| space(10, 10).into())
+            .groups([("A", 28), ("B", 1), ("C", 1)])
+            .group_rail([(0, "A"), (1, "B"), (2, "C")])
+            .into()
+    }
+}
+
+/// 点了哪一组亮哪一组，哪怕它后面不够一屏、到不了最上面；滚开了照滚到的地方亮。
+#[test]
+fn the_group_picked_on_the_rail_is_the_one_lit() {
+    let mut harness = Harness::new(Tail, SIDE, SIDE);
+    harness.settle();
+    let lit = |harness: &Harness<Tail>| {
+        let ground = harness.pixel(RAIL_X as i32, 110);
+        let rows = [122, 142, 162].map(|top| harness.pixel(RAIL_X as i32, top) != ground);
+        rows.iter().position(|lit| *lit)
+    };
+    assert_eq!(lit(&harness), Some(0));
+    for (row, y) in [(2, 170.0), (1, 150.0), (2, 170.0)] {
+        harness.click(RAIL_X, y);
+        harness.settle();
+        assert_eq!(lit(&harness), Some(row));
+    }
+    harness.wheel(100.0, 100.0, -1.0);
+    harness.settle();
+    assert_eq!(lit(&harness), Some(0), "滚开了：看得见的最上面是 A 的");
+}
+
 struct Rows {
     grouped: bool,
 }

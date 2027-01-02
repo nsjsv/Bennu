@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::archive_listing::StoredMember;
-use crate::{ArchivePassword, FileKind};
+use crate::{ArchiveDamage, ArchivePassword, FileKind};
 
 fn seven_zip_test_request(password: Option<ArchivePassword>) -> ArchiveExtractionRequest {
     ArchiveExtractionRequest {
@@ -74,22 +74,34 @@ fn seven_zip_wrong_password_reports_invalid_password() {
     ));
 }
 
-/// 坏掉的包不是要密码：列出来的每个文件都带着 `Encrypted = -`，坏了的文件自己也可以叫 password。
+/// 坏掉的包不是要密码：列出来的每个文件都带着 `Encrypted = -`，坏了的文件自己也可以叫 password。整个包打不开的说得出是
+/// 哪一种，只坏了里面一个文件的照 7z 的原话（它说得出是哪个）。
 #[test]
-fn a_damaged_archive_does_not_ask_for_a_password() {
-    let reason = |stdout: &str, stderr: &str| {
+fn a_damaged_archive_says_how_and_does_not_ask_for_a_password() {
+    let failure = |name: &str, stdout: &str, stderr: &str| {
         let status = seven_zip_exit_status(2);
         let (stdout, stderr) = (stdout.as_bytes(), stderr.as_bytes());
-        match seven_zip_failure(Path::new("/tmp/a.zip"), false, status, stdout, stderr) {
-            FileError::Archive { message, .. } => message,
-            other => panic!("{other:?}"),
-        }
+        seven_zip_failure(Path::new(name), false, status, stdout, stderr)
     };
     let listing = "Path = a.zip\nERRORS:\nUnexpected end of archive\nPhysical Size = 105\n\n\
                    ----------\nPath = x.txt\nEncrypted = -\n";
-    assert_eq!(reason(listing, ""), "Unexpected end of archive");
+    let how = |name: &str, stdout: &str, stderr: &str| match failure(name, stdout, stderr) {
+        FileError::DamagedArchive { damage, .. } => damage,
+        other => panic!("{other:?}"),
+    };
+    let not_one = "ERROR: a.zip : a.zip\nOpen ERROR: Cannot open the file as [zip] archive";
+    let empty = "ERROR: a.zip : Cannot open the file as archive";
+    assert_eq!(how("a.zip", listing, ""), ArchiveDamage::CutShort);
+    assert_eq!(how("a.zip", "", not_one), ArchiveDamage::Unreadable);
+    assert_eq!(how("a.zip", "", empty), ArchiveDamage::Unreadable);
+    let headers = "ERROR: Headers Error";
+    assert_eq!(how("a.part2.rar", "", headers), ArchiveDamage::LaterVolume);
+
     let damaged = "ERROR: CRC Failed : my password.txt";
-    assert_eq!(reason("", damaged), damaged);
+    match failure("a.zip", "", damaged) {
+        FileError::Archive { message, .. } => assert_eq!(message, damaged),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn listed(path: &str, len: u64, encrypted: bool, block: Option<u64>) -> SevenZipListedEntry {

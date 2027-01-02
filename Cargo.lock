@@ -1747,6 +1747,7 @@ dependencies = [
  "icu_normalizer",
  "libc",
  "nucleo-matcher",
+ "rayon",
  "regex",
  "rusqlite",
  "serde",

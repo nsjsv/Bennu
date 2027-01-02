@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::fs::{self, Metadata, ReadDir};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio_util::sync::CancellationToken;
@@ -32,6 +33,35 @@ pub enum FilesystemObservation<T> {
     DelegatedToNestedRoot { scope: PathBuf },
 }
 
+impl<T> FilesystemObservation<T> {
+    /// 要搜的文件夹自己看不到时没有东西可搜，是错误。
+    pub(crate) fn or_error(self) -> SearchResult<T> {
+        let refused = |scope: PathBuf, reason: &str| SearchError::Io {
+            path: scope,
+            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, reason),
+        };
+        match self {
+            Self::Complete(observed) => Ok(observed),
+            Self::Inaccessible { scope } => Err(SearchError::Inaccessible {
+                path: scope,
+                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            }),
+            Self::Missing { scope } => Err(SearchError::Io {
+                path: scope,
+                source: std::io::Error::from(std::io::ErrorKind::NotFound),
+            }),
+            Self::PolicyExcluded { scope } => Err(refused(
+                scope,
+                "search root is excluded by filesystem policy",
+            )),
+            Self::DelegatedToNestedRoot { scope } => Err(refused(
+                scope,
+                "search root is owned by another configured root",
+            )),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum TraversalEvent {
     Entry(FilesystemEntry),
@@ -52,41 +82,18 @@ impl FilesystemEntry {
     }
 }
 
+/// 每走一个文件夹都带一份，所以里面的大家共用，不一份份抄。
 #[derive(Debug, Clone)]
 pub struct LocalFilesystemBoundary {
-    root: PathBuf,
+    root: Arc<Path>,
     root_device: u64,
-    rules: SearchExcludeRules,
+    rules: Arc<SearchExcludeRules>,
 }
 
 impl LocalFilesystemBoundary {
     #[cfg(test)]
     pub fn open(root: &Path, rules: &SearchExcludeRules) -> SearchResult<Self> {
-        match Self::observe(root, rules)? {
-            FilesystemObservation::Complete(boundary) => Ok(boundary),
-            FilesystemObservation::Inaccessible { scope } => Err(SearchError::Inaccessible {
-                path: scope,
-                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-            }),
-            FilesystemObservation::Missing { scope } => Err(io_error(
-                &scope,
-                std::io::Error::from(std::io::ErrorKind::NotFound),
-            )),
-            FilesystemObservation::PolicyExcluded { scope } => Err(io_error(
-                &scope,
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "search root is excluded by filesystem policy",
-                ),
-            )),
-            FilesystemObservation::DelegatedToNestedRoot { scope } => Err(io_error(
-                &scope,
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "search root is owned by another configured root",
-                ),
-            )),
-        }
+        Self::observe(root, rules)?.or_error()
     }
 
     pub fn observe(
@@ -108,9 +115,9 @@ impl LocalFilesystemBoundary {
         }
 
         Ok(FilesystemObservation::Complete(Self {
-            root: root.to_path_buf(),
+            root: Arc::from(root),
             root_device: metadata.dev(),
-            rules: rules.clone(),
+            rules: Arc::new(rules.clone()),
         }))
     }
 
@@ -136,7 +143,7 @@ impl LocalFilesystemBoundary {
             }));
         }
 
-        let mut current_path = self.root.clone();
+        let mut current_path = self.root.to_path_buf();
         let component_count = relative_path.components().count();
         for (index, component) in relative_path.components().enumerate() {
             let Component::Normal(name) = component else {
@@ -215,20 +222,7 @@ impl LocalFilesystemBoundary {
         cancellation: &CancellationToken,
     ) -> SearchResult<FilesystemObservation<LocalTreeWalker>> {
         ensure_not_cancelled(cancellation)?;
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(source) => return Ok(classify_path_error(&self.root, source)),
-        };
-        Ok(FilesystemObservation::Complete(LocalTreeWalker::new(
-            self.clone(),
-            depth,
-            cancellation.clone(),
-            vec![OpenDirectory {
-                path: self.root.clone(),
-                entries,
-                observation_complete: true,
-            }],
-        )))
+        Ok(self.open_directory(&self.root, depth, cancellation))
     }
 
     pub fn walk_directory(
@@ -237,7 +231,7 @@ impl LocalFilesystemBoundary {
         depth: TraversalDepth,
         cancellation: &CancellationToken,
     ) -> SearchResult<FilesystemObservation<LocalTreeWalker>> {
-        if directory == self.root {
+        if *directory == *self.root {
             return self.walk_root(depth, cancellation);
         }
 
@@ -263,20 +257,49 @@ impl LocalFilesystemBoundary {
             });
         }
 
-        let entries = match fs::read_dir(directory) {
-            Ok(entries) => entries,
-            Err(source) => return Ok(classify_path_error(directory, source)),
-        };
-        Ok(FilesystemObservation::Complete(LocalTreeWalker::new(
-            self.clone(),
-            depth,
-            cancellation.clone(),
-            vec![OpenDirectory {
-                path: directory.to_path_buf(),
-                entries,
-                observation_complete: true,
-            }],
-        )))
+        Ok(self.open_directory(directory, depth, cancellation))
+    }
+
+    /// 上一层交出来的这个文件夹要不要接着往下走：别的盘上的不进去。
+    pub(crate) fn continues_into(&self, entry: &FilesystemEntry) -> bool {
+        can_descend(
+            entry.kind,
+            entry.metadata.dev(),
+            self.root_device,
+            TraversalDepth::Recursive,
+        )
+    }
+
+    /// 走上一层刚交出来、[`continues_into`](Self::continues_into) 认了的子文件夹的一层。边界、排除规则那时都核对过，
+    /// 不像 `walk_directory` 再从根一级级看下来：几十万个文件夹的树里，那要占一半时间。
+    pub(crate) fn walk_listed_folder(
+        &self,
+        folder: &Path,
+        cancellation: &CancellationToken,
+    ) -> FilesystemObservation<LocalTreeWalker> {
+        self.open_directory(folder, TraversalDepth::DirectChildren, cancellation)
+    }
+
+    fn open_directory(
+        &self,
+        directory: &Path,
+        depth: TraversalDepth,
+        cancellation: &CancellationToken,
+    ) -> FilesystemObservation<LocalTreeWalker> {
+        match fs::read_dir(directory) {
+            Ok(entries) => FilesystemObservation::Complete(LocalTreeWalker {
+                boundary: self.clone(),
+                depth,
+                cancellation: cancellation.clone(),
+                directories: vec![OpenDirectory {
+                    path: directory.to_path_buf(),
+                    entries,
+                    observation_complete: true,
+                }],
+                pending_event: None,
+            }),
+            Err(source) => classify_path_error(directory, source),
+        }
     }
 
     fn entry_traversal_decision(
@@ -318,21 +341,6 @@ struct OpenDirectory {
 }
 
 impl LocalTreeWalker {
-    fn new(
-        boundary: LocalFilesystemBoundary,
-        depth: TraversalDepth,
-        cancellation: CancellationToken,
-        directories: Vec<OpenDirectory>,
-    ) -> Self {
-        Self {
-            boundary,
-            depth,
-            cancellation,
-            directories,
-            pending_event: None,
-        }
-    }
-
     pub fn next_event(&mut self) -> SearchResult<Option<TraversalEvent>> {
         self.next_event_keeping(|_| true)
     }
@@ -349,11 +357,10 @@ impl LocalTreeWalker {
         }
         loop {
             ensure_not_cancelled(&self.cancellation)?;
-            let (directory_path, next_entry) = match self.directories.last_mut() {
-                Some(directory) => (directory.path.clone(), directory.entries.next()),
-                None => return Ok(None),
+            let Some(directory) = self.directories.last_mut() else {
+                return Ok(None);
             };
-            let Some(entry) = next_entry else {
+            let Some(entry) = directory.entries.next() else {
                 let directory = self
                     .directories
                     .pop()
@@ -365,19 +372,14 @@ impl LocalTreeWalker {
                 }
                 continue;
             };
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => {
-                    if let Some(directory) = self.directories.last_mut() {
-                        directory.observation_complete = false;
-                    }
-                    // ReadDir 条目不携带可靠的子路径，只能保守保护整个所在目录。
-                    return Ok(Some(TraversalEvent::Observation(
-                        FilesystemObservation::Inaccessible {
-                            scope: directory_path,
-                        },
-                    )));
-                }
+            let Ok(entry) = entry else {
+                directory.observation_complete = false;
+                // ReadDir 条目不携带可靠的子路径，只能保守保护整个所在目录。
+                return Ok(Some(TraversalEvent::Observation(
+                    FilesystemObservation::Inaccessible {
+                        scope: directory.path.clone(),
+                    },
+                )));
             };
 
             if entry.file_type().is_ok_and(|file_type| !file_type.is_dir())

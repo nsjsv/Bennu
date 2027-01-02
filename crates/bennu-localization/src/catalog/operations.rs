@@ -56,6 +56,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("No items", "没有项目"),
     ("This folder is empty", "文件夹是空的"),
     ("%1 hidden items here", "这里有 %1 个隐藏的项目"),
+    ("1 hidden item here", "这里有 1 个隐藏的项目"),
     ("Clear Finished", "清除已结束"),
     ("Clear", "清除"),
     ("Pause", "暂停"),

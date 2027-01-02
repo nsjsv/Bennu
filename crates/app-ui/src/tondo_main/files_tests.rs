@@ -15,7 +15,9 @@ use tondo_ui::{IconButton, InPlace, List, ReorderRow, TextInput, MAIN_WINDOW};
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
 use crate::model::{
-    ClipboardBatch, OperationTargets, DirectoryCollectionPhase, HistoryEntry, LastSearchScope, SearchWorkspaceSessionId,
+    ClipboardBatch, DirectoryCollectionPhase, ExpandedDirectoryStatus, HistoryEntry,
+    LastSearchScope, LocationReadFailure, OperationTargets, ReadFailureReason,
+    SearchWorkspaceSessionId,
 };
 use crate::shortcuts::{MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::tondo_main::preview_window::tests::shell_with;
@@ -588,13 +590,15 @@ fn a_folder_of_hidden_files_offers_to_show_them() {
     for name in [".a", ".b"] {
         std::fs::write(root.path().join(name), "").expect("写文件");
     }
-    let in_blank = EVERY_VIEW
-        .into_iter()
-        .filter(|view| *view != BrowserViewMode::Columns);
-    for view_mode in in_blank {
+    for view_mode in EVERY_VIEW {
         let mut window = Window::showing(view_mode, Vec::new());
         window.open_folder(root.path().into());
-        window.work_until(|browser| !browser.tab().directory_collection_phase.is_discovering());
+        window.work_until(|browser| {
+            let tab = browser.tab();
+            let listed = tab.listing_source.as_ref();
+            listed.is_some_and(|listed| listed.hidden_entries == 2)
+                && !tab.directory_collection_phase.is_discovering()
+        });
         window.settle();
         let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
         let mut offers = tree.nodes.iter().filter(|(_, node)| {
@@ -605,6 +609,51 @@ fn a_folder_of_hidden_files_offers_to_show_them() {
         window.press((show.x0 + 5.0, show.y0 + 5.0), PointerButton::Primary);
         window.work_until(|browser| browser.tab().entries.len() == 2);
     }
+}
+
+/// 分栏里点开的那一栏也是：只有隐藏的不说空。
+#[test]
+fn an_opened_column_of_hidden_files_says_how_many() {
+    let root = tempfile::tempdir().expect("临时目录");
+    let inside = root.path().join("dots");
+    std::fs::create_dir(&inside).expect("建文件夹");
+    for name in [".a", ".b"] {
+        std::fs::write(inside.join(name), "").expect("写文件");
+    }
+    let mut window = Window::showing(BrowserViewMode::Columns, Vec::new());
+    window.open_folder(root.path().into());
+    window.work_until(|browser| browser.tab().entries.len() == 1);
+    window.settle();
+    window.key(Key::Down);
+    window.work_until(|browser| {
+        let opened = browser.tab().expanded_directories.values().next();
+        opened.is_some_and(|opened| matches!(opened.status, ExpandedDirectoryStatus::Loaded))
+    });
+    window.settle();
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let says = |words: &str| (tree.nodes.iter()).any(|(_, node)| node.label() == Some(words));
+    assert!(says("2 hidden items here"));
+    assert!(!says("This folder is empty"));
+}
+
+/// 没权限进的文件夹：那一问点了取消，原地还有一个按钮进得去。
+#[test]
+fn a_folder_without_permission_keeps_a_way_in() {
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    window.change(|shell| {
+        let tab = shell.browser.tab_mut();
+        tab.read_failure = Some(LocationReadFailure {
+            location: tab.location.key(),
+            reason: ReadFailureReason::PermissionDenied,
+        });
+    });
+    window.settle();
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let buttons = tree.nodes.iter();
+    let mut ways = buttons.filter(|(_, node)| {
+        node.role() == Role::Button && node.label() == Some("Open as Administrator")
+    });
+    assert!(ways.next().is_some());
 }
 
 /// 没搜到时给的下一步只有还没做的：已经在搜整个主目录、没筛过的不给。还在搜的时候都不给。

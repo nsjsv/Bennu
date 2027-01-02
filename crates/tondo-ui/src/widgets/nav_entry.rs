@@ -30,6 +30,8 @@ pub enum NavMark {
     Icon(Icon),
     /// 交叠成一簇的颜色点（标签）。
     Dots(Vec<Dot>),
+    /// 空着，名字照样和别的对齐：挂在上面有图标的那一项底下的（搜到的一条条）。
+    Blank,
 }
 
 impl From<Icon> for NavMark {

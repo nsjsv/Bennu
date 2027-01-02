@@ -7,7 +7,7 @@ use tondo::{Painter, Rect};
 use super::course::Course;
 use crate::element::{Element, Key};
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, AccessCx, Change, Children, LayoutCx, PaintCx, Widget};
+use crate::widget::{newer, AccessCx, Change, Children, LayoutCx, PaintCx, PointerReach, Widget};
 
 /// 内容在格子里怎么放。点在内容上才算点在条目上，没盖住的地方是空白，能从那里拉框。
 #[derive(Clone, Copy, PartialEq)]
@@ -111,8 +111,11 @@ impl<S: 'static> Widget<S> for Cell<S> {
         }
     }
 
-    fn passes_pointer(&self) -> bool {
-        self.gone
+    fn pointer_reach(&self) -> PointerReach {
+        match self.gone {
+            true => PointerReach::Nothing,
+            false => PointerReach::Whole,
+        }
     }
 
     fn frame(&self) -> Frame {

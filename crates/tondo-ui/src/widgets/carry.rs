@@ -6,7 +6,9 @@ use std::rc::Rc;
 use super::content::Content;
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+use crate::widget::{
+    newer, Change, Children, Event, EventCx, LayoutCx, PointerReach, Status, Widget,
+};
 
 /// 指针穿过 `content`：点到、悬停、拖着经过的都是它底下的，或者包着它的那一层。跟着指针走的影子用（不然拖着
 /// 它的时候指针底下永远是它自己）；编辑工具栏时栏上的项也用，按下去的是外面拖它的那一层，不是按钮本身。
@@ -41,8 +43,8 @@ impl<S: 'static> Widget<S> for SeeThrough<S> {
         self.content.frame()
     }
 
-    fn passes_pointer(&self) -> bool {
-        true
+    fn pointer_reach(&self) -> PointerReach {
+        PointerReach::Nothing
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

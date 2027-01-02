@@ -7,8 +7,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
 use crate::{
-    awaiting, button, column, context_menu, fill, menu_item, space, swap, text, text_input, unfold,
-    App, Button, Element, Text, TextInput, WindowId, MAIN_WINDOW,
+    awaiting, button, column, context_menu, fill, layers, menu_item, see_through, space, swap,
+    text, text_input, unfold, App, Button, Element, Text, TextInput, WindowId, MAIN_WINDOW,
 };
 
 /// 一条地址栏：平时是一个按钮，点了改成输入框。
@@ -470,4 +470,46 @@ fn a_menu_goes_with_the_content_it_belongs_to() {
         harness.settle();
         assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
     }
+}
+
+/// 压在按钮上面的一句话，看得穿；换成另一个按钮就接得住。
+struct Noted {
+    offering: bool,
+    pressed: Vec<&'static str>,
+}
+
+impl App for Noted {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let under = button("底下")
+            .on_press(|app: &mut Noted| app.pressed.push("底下"))
+            .width(fill());
+        let over: Element<Self> = match self.offering {
+            true => button("上面")
+                .on_press(|app: &mut Noted| app.pressed.push("上面"))
+                .width(fill())
+                .into(),
+            false => see_through(text("一句话").width(fill())),
+        };
+        layers(vec![
+            under.into(),
+            swap(over.key(self.offering)).fading_in().into(),
+        ])
+        .into()
+    }
+}
+
+/// 换进来的看得穿，它外面这一层也看得穿：点到的是底下的。
+#[test]
+fn what_lies_under_see_through_content_is_still_within_reach() {
+    let app = Noted {
+        offering: false,
+        pressed: Vec::new(),
+    };
+    let mut harness = Harness::new(app, 300, 60);
+    harness.settle();
+    harness.click(20.0, 10.0);
+    harness.change(|app| app.offering = true);
+    harness.settle();
+    harness.click(20.0, 10.0);
+    assert_eq!(harness.runtime.app().pressed, ["底下", "上面"]);
 }

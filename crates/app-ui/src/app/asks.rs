@@ -19,7 +19,7 @@ use file_core::TrashRestoreEntry;
 /// 副标题里的名字最多这么多字。
 const SUBTITLE_NAME_MAX_CHARS: usize = 32;
 /// 标题里的，标题折得开。
-const TITLE_NAME_MAX_CHARS: usize = 64;
+const TITLE_NAME_MAX_CHARS: usize = 40;
 /// 问到好多个文件时写出几个的名字。
 const NAMED_FILES: usize = 3;
 
@@ -123,7 +123,7 @@ pub(crate) fn destructive(confirmation: &DestructiveActionConfirmation) -> Ask {
         Asked::EmptyTrash => (
             tr!("Empty Trash?"),
             AskBody::Text(tr!(
-                "Delete all items in Trash permanently? This cannot be undone."
+                "Everything in the Trash is deleted. This cannot be undone."
             )),
             tr!("Empty Trash"),
         ),
@@ -257,14 +257,11 @@ pub(crate) fn run_program(program: &OfferedProgram) -> Ask {
 /// 进不去：为什么，要不要以管理员身份打开（授权没给、打不开时是「重试」）。
 pub(crate) fn admin_open(prompt: &AdminOpenPrompt) -> Ask {
     let mut lines = read_failure_lines(&prompt.reason);
-    let confirm = if prompt.reason == ReadFailureReason::PermissionDenied {
+    if prompt.reason == ReadFailureReason::PermissionDenied {
         lines.push(tr!(
             "Opening it as administrator asks for your password. Changes there affect the system."
         ));
-        tr!("Open as Administrator")
-    } else {
-        tr!("Retry")
-    };
+    }
     let dismissed = Message::AdminFolder(AdminFolderMessage::PromptDismissed);
     Ask {
         title: tr!("Open as Administrator"),
@@ -273,12 +270,22 @@ pub(crate) fn admin_open(prompt: &AdminOpenPrompt) -> Ask {
         answers: vec![
             cancel(dismissed.clone()),
             answer(
-                confirm,
+                admin_open_label(&prompt.reason),
                 AnswerLook::Suggested,
                 Message::AdminFolder(AdminFolderMessage::Opened(prompt.directory.clone())),
             ),
         ],
         dismiss: dismissed,
+    }
+}
+
+/// 进不去时那个按钮写什么。
+pub(crate) fn admin_open_label(reason: &ReadFailureReason) -> String {
+    match reason {
+        ReadFailureReason::PermissionDenied => tr!("Open as Administrator"),
+        ReadFailureReason::NotAuthorized | ReadFailureReason::AdministratorFailed(_) => {
+            tr!("Retry")
+        }
     }
 }
 

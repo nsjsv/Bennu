@@ -9,9 +9,11 @@ mod chrome;
 mod confirm;
 mod context_menus;
 mod display;
+mod find;
 mod general;
 mod index;
 mod index_status;
+mod names;
 mod preview;
 mod search;
 mod shortcuts;
@@ -24,6 +26,7 @@ mod transfer;
 use bennu_state::StoredWindowSize;
 
 pub(super) use chrome::MIN_SIZE;
+pub(crate) use names::{setting_names, SettingPlace, SoughtSetting};
 pub(super) use snapshot::SettingsSnapshot;
 
 /// 记住的窗口大小里设置窗口用的名字。

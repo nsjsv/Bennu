@@ -17,8 +17,8 @@ use crate::element::{hash_key, Element, Key};
 use crate::tree::{NodeId, Takeover};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Departure, Event, EventCx, LayoutCx, Overflow, Slot,
-    Status, Widget,
+    newer, Animation, Change, Children, Departure, Event, EventCx, LayoutCx, Overflow,
+    PointerReach, Slot, Status, Widget,
 };
 
 /// 新的从旁边多远挪过来（逻辑像素）。伸到外面的那一截落在两边的留白里，不裁。
@@ -282,6 +282,10 @@ impl<S: 'static> Widget<S> for Swap<S> {
     /// 只摆子控件，自己不画。
     fn paints(&self) -> bool {
         false
+    }
+
+    fn pointer_reach(&self) -> PointerReach {
+        PointerReach::Content
     }
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {

@@ -6,6 +6,7 @@ use tondo::{Application, InputEvent, Key, Modifiers, WindowState};
 mod about;
 mod animations;
 mod context_menus;
+mod find;
 mod tags;
 
 use super::SettingsWindow;
@@ -351,8 +352,8 @@ fn typing_in_a_field_keeps_the_draft_and_reports_each_change() {
     browser.transfer_port_input = "53317".to_owned();
     let mut window = open(&browser);
     let fields = window.spots(Role::TextInput);
-    // 端口的框是第一个（PIN 没开）。
-    window.click(fields[0]);
+    // 分类栏的搜索框后面第一个是端口的框（PIN 没开）。
+    window.click(fields[1]);
     window.key(Key::End, None, Modifiers::default());
     window.key(Key::Other, Some("8"), Modifiers::default());
     window.key(Key::Other, Some("9"), Modifiers::default());
@@ -416,8 +417,8 @@ fn a_field_changed_but_not_entered_has_a_confirm_button_beside_it() {
         clean.spots(Role::Button).len() + 1
     );
     let (wide, narrow) = (
-        clean.spots(Role::TextInput)[0],
-        changed.spots(Role::TextInput)[0],
+        clean.spots(Role::TextInput)[1],
+        changed.spots(Role::TextInput)[1],
     );
     assert!(narrow.0 < wide.0, "{wide:?} {narrow:?}");
 }

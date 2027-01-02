@@ -338,6 +338,23 @@ fn selecting_settings_category_clears_open_subpage() {
     );
 }
 
+/// 同一页里又找一处（同一处再来一遍也是），是新的一次；换了一类就不找了。
+#[test]
+fn seeking_a_setting_again_on_the_same_page_is_a_new_turn() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let seek = |browser: &mut FileBrowser| {
+        let place = SettingPlace::Row("Mode".to_owned());
+        drop(browser.seek_setting(SettingsCategory::Appearance, place));
+        browser.sought_setting.clone().expect("跳过去了").turn
+    };
+    let first = seek(&mut browser);
+    assert_ne!(first, seek(&mut browser));
+
+    drop(browser.select_settings_category(SettingsCategory::About));
+
+    assert!(browser.sought_setting.is_none());
+}
+
 /// 日志是“关于”下的二级页：读日志跟着这一页走，不跟分类走。
 #[test]
 fn logs_load_when_their_subpage_opens_not_when_about_opens() {

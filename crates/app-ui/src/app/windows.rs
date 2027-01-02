@@ -9,7 +9,8 @@ use super::Modal;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
 use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::{
-    SettingsWindow, SideWindow, TondoWindows, WindowsSnapshot, SETTINGS_WINDOW_KEY,
+    SettingPlace, SettingsWindow, SideWindow, SoughtSetting, TondoWindows, WindowsSnapshot,
+    SETTINGS_WINDOW_KEY,
 };
 use crate::ui_request::UiRequest;
 use bennu_state::{StoredWindowSize, WindowSizeStore};
@@ -102,7 +103,22 @@ impl FileBrowser {
         }
         self.selected_settings_category = category;
         self.settings_subpage = None;
+        self.sought_setting = None;
         self.refresh_visible_settings_page()
+    }
+
+    /// 跳到一类里的一处：那一页滚到它那里、亮一下。正编辑着没保存的动作时先问，不跳。
+    pub(super) fn seek_setting(
+        &mut self,
+        category: SettingsCategory,
+        place: SettingPlace,
+    ) -> Task<Message> {
+        let turn = self.sought_setting.as_ref().map_or(0, |last| last.turn + 1);
+        let shown = self.select_settings_category(category);
+        if self.settings_subpage.is_none() {
+            self.sought_setting = Some(SoughtSetting { place, turn });
+        }
+        shown
     }
 
     pub(super) fn select_settings_subpage(&mut self, subpage: SettingsSubpage) -> Task<Message> {

@@ -10,6 +10,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     // 分类与通用
     ("Settings", "设置"),
+    ("Search settings", "搜索设置"),
     ("General", "通用"),
     ("Appearance", "外观"),
     ("Files", "文件"),

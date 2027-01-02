@@ -27,11 +27,11 @@ use super::over_files::held_up;
 use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
-use crate::app::asks::read_failure_lines;
+use crate::app::asks::{admin_open_label, read_failure_lines};
 use crate::app::folder_photos::folder_photo_edge;
 use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
-use crate::formatting::{empty_location, EmptyLocation};
+use crate::formatting::{empty_location, hidden_items_label, EmptyLocation};
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
@@ -115,13 +115,32 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         let mut lines = read_failure_lines(&failure.reason).into_iter();
         let why = lines.next().expect("总说得出为什么进不去");
         let lock = shell.pictures.symbol(IconSymbol::Lock);
-        let why = blank(lock, why, lines.map(blank_line).collect());
-        return noted(nothing.into(), see_through(why));
+        let mut below: Vec<Element<MainShell>> = lines.map(blank_line).collect();
+        // 问的那一下点了取消，这里还进得去。
+        let directory = (tab.location.directory()).or(tab.location.administrator_directory());
+        below.extend(directory.map(|directory| {
+            let opened = AdminFolderMessage::Opened(directory.to_path_buf());
+            button(admin_open_label(&failure.reason))
+                .on_press(move |shell: &mut MainShell| {
+                    // 打开的是拿着键盘的那个窗格。
+                    shell.dispatch(Message::PaneFocused(pane));
+                    shell.dispatch(Message::AdminFolder(opened.clone()));
+                })
+                .into()
+        }));
+        return noted(nothing.into(), blank(lock, why, below));
     }
     let place = tab.seen_places.list(&tab.location);
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
-        BrowserViewMode::Columns => return super::columns::columns(shell, pane),
+        BrowserViewMode::Columns => {
+            let noted = noted(
+                super::columns::columns(shell, pane),
+                why_nothing(shell, tab),
+            );
+            // 右键点在正中那句话、那个按钮旁边时，菜单也是这个文件夹的；点在栏里的是那一栏的。
+            return with_file_menu(noted, tab.location.directory());
+        }
         BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane).place(&place),
         BrowserViewMode::Tiles => super::captioned::tile_grid(browser, pane).place(&place),
         BrowserViewMode::Content => super::captioned::content_rows(browser, pane).place(&place),
@@ -159,33 +178,42 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         // 搜索结果不是放东西的地方。
         BrowserLocation::Search(_) | BrowserLocation::Network(_) => (None, None),
     };
-    let note: Element<MainShell> = match emptiness(browser, tab) {
+    let shown = match tab.view_mode() == BrowserViewMode::Gallery {
+        true => super::gallery::gallery(shell, pane, list.into()),
+        false => list.into(),
+    };
+    let area = with_file_menu(noted(shown, why_nothing(shell, tab)), folder);
+    match target {
+        Some(target) => dropped_into(area, target).into(),
+        None => area,
+    }
+}
+
+/// 一项都没有时正中写的，有东西时什么也没有；换一句、来了东西时淡过去。
+fn why_nothing(shell: &MainShell, tab: &BrowserTab) -> Element<MainShell> {
+    let note = match emptiness(&shell.browser, tab) {
         Some(EmptyLocation::Waiting(hint)) => waiting_note(hint),
         Some(EmptyLocation::Nothing(symbol, why)) => {
             let listed = tab.listing_source.as_ref();
             match listed.map_or(0, |listed| listed.hidden_entries) {
                 0 => {
-                    let steps = searching.map(next_steps).unwrap_or_default();
+                    let steps = tab.location.search().map(next_steps).unwrap_or_default();
                     nothing_note(shell, symbol, why, steps)
                 }
                 hidden => {
-                    let why = tr!("%1 hidden items here", hidden);
                     let show = step(tr!("Show Hidden Files"), Message::ShowHiddenFilesToggled);
-                    nothing_note(shell, IconSymbol::Ghost, why, vec![show])
+                    nothing_note(
+                        shell,
+                        IconSymbol::Ghost,
+                        hidden_items_label(hidden),
+                        vec![show],
+                    )
                 }
             }
         }
         None => space(0, 0).into(),
     };
-    let shown = match tab.view_mode() == BrowserViewMode::Gallery {
-        true => super::gallery::gallery(shell, pane, list.into()),
-        false => list.into(),
-    };
-    let area = with_file_menu(noted(shown, swap(note).fading_in().into()), folder);
-    match target {
-        Some(target) => dropped_into(area, target).into(),
-        None => area,
-    }
+    swap(note).fading_in().into()
 }
 
 /// 还没读到、没搜到时正中写的：转圈和一句话。

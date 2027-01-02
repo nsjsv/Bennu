@@ -185,7 +185,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             (_, _, Presence::Busy) => Some(progress_ring(None).size(ICON).into()),
             (Some(picture), _, _) => Some(picture),
             (None, NavMark::Dots(colors), _) => Some(dots(colors.clone()).size(DOT).into()),
-            (None, NavMark::Icon(_), _) => None,
+            (None, NavMark::Icon(_) | NavMark::Blank, _) => None,
         };
         // 哪个是哪个按 key 认：图标换成转圈时右边的还是原来那个。
         let mark = mark.map(|mark: Element<S>| mark.key("mark"));

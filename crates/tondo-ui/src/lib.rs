@@ -101,6 +101,7 @@ mod widgets {
     mod sliding;
     pub mod split;
     pub mod split_button;
+    pub mod spotlight;
     pub mod squeeze;
     pub mod stage;
     pub mod stretch;
@@ -149,7 +150,7 @@ pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
     newer, AccessCx, Anchor, Animation, Change, Children, Edge, Event, EventCx, Layer, LayoutCx,
-    Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
+    Overflow, PaintCx, PointerReach, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::between::{between, Between};
 pub use widgets::blank::{blank, blank_line};
@@ -221,6 +222,7 @@ pub use widgets::shortcuts::{shortcuts, Shortcuts};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
+pub use widgets::spotlight::{spotlight, Spotlight};
 pub use widgets::squeeze::{squeeze, Squeeze};
 pub use widgets::stage::stage;
 pub use widgets::stretch::{stretch, Stretch};

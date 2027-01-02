@@ -584,6 +584,8 @@ pub(crate) enum Message {
     ObservedDirectoryChanges(file_core::DirectoryEntryChanges),
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
+    /// 搜到了，跳到这一类里的这一处。
+    SettingSought(SettingsCategory, crate::tondo_windows::SettingPlace),
     /// 用 Tondo 画的窗口被关掉了：窗口管理器的关闭、它自己的关闭按钮。
     SideWindowClosed(crate::tondo_windows::SideWindow),
     /// 用 Tondo 画的窗口里控件没用掉的键（Esc、快捷键）。

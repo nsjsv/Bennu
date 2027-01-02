@@ -192,7 +192,7 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
     let id = rule.id;
     let mut fields = match &rule.params {
         BatchRenameRuleParams::Template(params) => vec![row![
-            first_field(id, tr!("Template"), &params.template, move |value| {
+            first_field(id, tr!("New name"), &params.template, move |value| {
                 BatchRenameMessage::TemplateChanged(id, value)
             }),
             tokens(id),
@@ -267,17 +267,15 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
         .gap(8.0)
         .into()],
         // 一行一个名字，照预览的顺序给。
-        BatchRenameRuleParams::List(params) => vec![column![
-            heading(tr!("Names")),
-            container(text_area(params.names.as_str()).rows(4).on_change(
-                move |shell: &mut MainShell, names| {
+        BatchRenameRuleParams::List(params) => {
+            let names = text_area(params.names.as_str())
+                .rows(4)
+                .autofocus()
+                .on_change(move |shell: &mut MainShell, names| {
                     shell.dispatch(send(BatchRenameMessage::ListNamesChanged(id, names)));
-                }
-            ))
-            .named(tr!("Names")),
-        ]
-        .gap(4.0)
-        .into()],
+                });
+            vec![labeled(tr!("Names"), Element::from(names).key(id))]
+        }
     };
     fields.extend(trouble.map(|words| error(words.to_owned())));
     let kind = rule.params.kind().label();
@@ -736,7 +734,7 @@ mod tests {
         write(window, "a", true);
     }
 
-    /// 一打开就有一条替换，光标在「查找」里；再加一条、点回前一条，都接着就能打字。
+    /// 一打开就有一条替换，光标在「查找」里；再加一条（名单是多行的那种框，也是）、点回前一条，都接着就能打字。
     #[test]
     fn a_rule_can_be_typed_into_right_away() {
         let entries = ["a.txt", "b.txt"].map(|name| {
@@ -758,14 +756,20 @@ mod tests {
         window.run(send(BatchRenameMessage::RuleSelected(first)));
         window.frame();
         write(&mut window, "c", false);
+        window.run(send(BatchRenameMessage::AddRuleSelected(
+            BatchRenameRuleKind::List,
+        )));
+        window.frame();
+        write(&mut window, "d", false);
 
         let rules = opened(&window).draft.rules;
-        let [BatchRenameRuleParams::Replace(replace), BatchRenameRuleParams::Insert(insert)] =
-            [&rules[0].params, &rules[1].params]
+        let [BatchRenameRuleParams::Replace(replace), BatchRenameRuleParams::Insert(insert), BatchRenameRuleParams::List(list)] =
+            [&rules[0].params, &rules[1].params, &rules[2].params]
         else {
-            panic!("先是替换，再是插入");
+            panic!("先是替换，再是插入、名单");
         };
         assert_eq!((replace.find.as_str(), insert.text.as_str()), ("ac", "b"));
+        assert_eq!(list.names, "d");
     }
 
     /// 选了多少个、名单贴了多少行都一样：预览和名单在框里自己滚，下面的按钮一直在窗口里点得到。

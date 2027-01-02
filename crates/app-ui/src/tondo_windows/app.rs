@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use bennu_tondo::launch_tokens::LaunchTokens;
 use tokio::sync::mpsc;
-use tondo::{Key, KeyInput, WindowState};
+use tondo::{Key, KeyInput, Modifiers, WindowState};
 use tondo_ui::{
     column, dialog, drag_window, row, space, split_button, tooltip, window_button, Activation,
     Align, App, Edges, Element, Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
@@ -69,8 +69,17 @@ pub(crate) struct WindowsApp {
     pub(super) launch_tokens: LaunchTokens,
     /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
     typing: Option<(InputField, String)>,
+    /// 设置里搜的。
+    pub(super) settings_search: SettingsSearch,
     /// 右键菜单那一页里正往横按钮那排拖着的一项。
     pub(super) lifted_button: Option<LiftedButton>,
+}
+
+/// 设置窗口的搜索框：打的字，光标在不在里面。关了窗口就空了。
+#[derive(Default)]
+pub(super) struct SettingsSearch {
+    pub(super) words: String,
+    pub(super) focused: bool,
 }
 
 /// 拖着的一项：从菜单里拖起、要放到最上面当横按钮的，或者本来就在上面的。
@@ -148,6 +157,7 @@ impl WindowsApp {
             front: None,
             pictures,
             launch_tokens: LaunchTokens::default(),
+            settings_search: SettingsSearch::default(),
             lifted_button: None,
         }
     }
@@ -172,6 +182,9 @@ impl WindowsApp {
         if menu_laid_out(&snapshot) != menu_laid_out(&self.snapshot) {
             // 拖到一半那一页收掉了，不会再报松手。
             self.lifted_button = None;
+        }
+        if snapshot.contents.settings.is_none() {
+            self.settings_search = SettingsSearch::default();
         }
         self.snapshot = snapshot;
         // 名字交了、不要了，框就收掉，不会再报失焦：草稿跟着丢，下次打开不带着上次的字。
@@ -329,6 +342,15 @@ impl QuestionHost for WindowsApp {
     fn answer_question(&mut self, answer: Message) {
         self.send(answer);
     }
+}
+
+/// Ctrl+F。
+fn finds(key: &KeyInput) -> bool {
+    let only_ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    key.modifiers == only_ctrl && key.text.as_deref() == Some("f")
 }
 
 /// 窗口顶上那一条（标题、关闭按钮，拖它挪窗口）多高、关闭按钮离窗口边多远（左右一样）。
@@ -512,8 +534,12 @@ impl App for WindowsApp {
     }
 
     /// 控件没用掉的键交给主窗口，按用户设的快捷键办（Esc 先收确认、二级页再关窗口，属性窗口里的刷新键）。
-    /// 只有 Esc 算用掉：别的键（Tab 换焦点）框架照常处理。
+    /// 只有 Esc 算用掉：别的键（Tab 换焦点）框架照常处理。设置窗口里 Ctrl+F 是搜设置。
     fn shortcut(&mut self, window: WindowId, key: &KeyInput) -> bool {
+        if window == SideWindow::Settings.id() && finds(key) {
+            self.settings_search.focused = true;
+            return true;
+        }
         let (Some(window), Some(press)) = (SideWindow::of(window), KeyPress::from_tondo(key))
         else {
             return false;

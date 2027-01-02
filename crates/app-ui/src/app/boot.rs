@@ -274,6 +274,7 @@ impl FileBrowser {
             settings_reset: None,
             context_menu_preview_expansion: None,
             settings_subpage: None,
+            sought_setting: None,
             search_service,
             search_history_interaction: crate::model::SearchHistoryInteraction::default(),
             summoned_search_box: false,

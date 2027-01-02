@@ -112,10 +112,12 @@ fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
     }
 }
 
-/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时写一句「选一项来预览」，画廊正画着时说在那边。
+/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时写一句「选一项来预览」，画廊正画着一项时说
+/// 在那边。
 fn docked_preview(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
-    if browser.preview_spot() == Some(PreviewSpot::Gallery) {
+    let in_gallery = browser.preview_spot() == Some(PreviewSpot::Gallery);
+    if in_gallery && browser.gallery_item(browser.active_pane_id()).is_some() {
         return no_preview(shell, IconSymbol::Gallery, tr!("Shown in the gallery"));
     }
     match browser.main_window_shows_preview() {

@@ -191,6 +191,18 @@ impl Opened {
         spots
     }
 
+    /// 这几种角色的控件叫什么名字，没名字的不算。
+    pub(super) fn named(&mut self, roles: &[Role]) -> Vec<String> {
+        let tree = self.runtime.accessibility_tree(self.window);
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| roles.contains(&node.role()))
+            .filter_map(|(_, node)| node.label())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// 写着 `words` 的那段字（或那个按钮）的中心。
     pub(super) fn words(&mut self, words: &str) -> (f64, f64) {
         self.find(words)

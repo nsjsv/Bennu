@@ -7,7 +7,7 @@ use super::list::glow::paint_drop_target;
 use super::press::quantize;
 use crate::element::Element;
 use crate::units::{fill, Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, LayoutCx, PaintCx, Widget};
+use crate::widget::{newer, Animation, Change, LayoutCx, PaintCx, PointerReach, Widget};
 
 /// 来的时候从里面多远撑开（逻辑像素）。
 const GROW: f32 = 18.0;
@@ -91,8 +91,8 @@ impl<S: 'static> Widget<S> for LandingMark {
         Change::NONE
     }
 
-    fn passes_pointer(&self) -> bool {
-        true
+    fn pointer_reach(&self) -> PointerReach {
+        PointerReach::Nothing
     }
 
     fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -127,8 +127,8 @@ impl<S: 'static> Widget<S> for LandingArea {
         false
     }
 
-    fn passes_pointer(&self) -> bool {
-        true
+    fn pointer_reach(&self) -> PointerReach {
+        PointerReach::Nothing
     }
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {

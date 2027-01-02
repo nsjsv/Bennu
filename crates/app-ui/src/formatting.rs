@@ -19,6 +19,14 @@ pub(crate) fn item_count_label(count: usize) -> String {
     }
 }
 
+/// 里面只有隐藏的、没列出来的。
+pub(crate) fn hidden_items_label(count: usize) -> String {
+    match count {
+        1 => tr!("1 hidden item here"),
+        count => tr!("%1 hidden items here", count),
+    }
+}
+
 /// 一个位置一项都没有时显示什么。
 pub(crate) enum EmptyLocation {
     /// 一句话说明为什么空着，和配它的图标。
@@ -28,7 +36,7 @@ pub(crate) enum EmptyLocation {
 }
 
 impl EmptyLocation {
-    /// 只能写一行字的地方（分栏、局域网）：搜索按列表显示，走不到这里时在等。
+    /// 只能写一行字的地方（一栏栏往右开的、局域网）：搜索按列表显示，走不到这里时在等。
     pub(crate) fn into_text(self) -> String {
         match self {
             Self::Nothing(_, text) | Self::Waiting(text) => text,

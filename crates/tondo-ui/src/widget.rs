@@ -444,6 +444,17 @@ pub fn newer<T: 'static, S: 'static>(widget: Box<dyn Widget<S>>) -> T {
         .expect("树只把同一种控件交给 merge")
 }
 
+/// 指针落在一个控件的范围里时点到的是谁（[`Widget::pointer_reach`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerReach {
+    /// 它自己，或者里面更深的。
+    Whole,
+    /// 只有落在里面接得住指针的那一样上才算，空的地方穿过去（[`crate::swap`]：换进来的是看得穿的就像没有它）。
+    Content,
+    /// 穿过它和它的子孙，点到、悬停、拖着经过的都是底下的（跟着指针走的那一项的影子）。
+    Nothing,
+}
+
 /// 一个控件。描述（`view` 返回的）和保留树里的节点是同一个类型：新描述来了，树调
 /// [`Widget::merge`] 把属性换成新的，控件自己的状态（悬停、动画、光标）留着。
 pub trait Widget<S: 'static>: AsAny {
@@ -560,9 +571,9 @@ pub trait Widget<S: 'static>: AsAny {
         Parking::Elsewhere
     }
 
-    /// 指针穿过它和它的子孙，点到、悬停、拖着经过的都是底下的（跟着指针走的那一项的影子）。
-    fn passes_pointer(&self) -> bool {
-        false
+    /// 指针落在它的范围里时点到的是谁。
+    fn pointer_reach(&self) -> PointerReach {
+        PointerReach::Whole
     }
 
     /// 装着它的列表里已经只选中了这一项，又点在它上面时做什么（点两次改名）。

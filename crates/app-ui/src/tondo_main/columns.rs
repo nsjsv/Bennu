@@ -27,7 +27,7 @@ use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
-use crate::formatting::empty_location;
+use crate::formatting::{empty_location, hidden_items_label};
 use crate::list_cell_text::place_in_order;
 use crate::model::{
     BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus,
@@ -386,20 +386,21 @@ fn column_message(
     directory: &Path,
 ) -> Element<MainShell> {
     let tab = browser.pane_tab(pane);
-    let status = tab
-        .expanded_directories
-        .get(directory)
-        .map(|expanded| &expanded.status);
-    let message = match status {
+    let expanded = tab.expanded_directories.get(directory);
+    let message = match expanded.map(|expanded| &expanded.status) {
         Some(ExpandedDirectoryStatus::AccessDenied) => tr!("No permission to view this folder"),
         Some(ExpandedDirectoryStatus::Loading) => tr!("Reading the folder..."),
         Some(ExpandedDirectoryStatus::Error) => tr!("Could not open this folder"),
         Some(ExpandedDirectoryStatus::Loaded | ExpandedDirectoryStatus::Refreshing) => {
-            empty_location(&tab.location).into_text()
+            match expanded.and_then(|expanded| expanded.listing_source.as_ref()) {
+                Some(listed) if listed.hidden_entries > 0 => {
+                    hidden_items_label(listed.hidden_entries)
+                }
+                _ => empty_location(&tab.location).into_text(),
+            }
         }
-        // 第一栏：这个标签的文件夹。读完了才说空。
-        None if tab.directory_collection_phase.is_discovering() => tr!("Reading the folder..."),
-        None => empty_location(&tab.location).into_text(),
+        // 第一栏就是这个标签的文件夹，为什么空着写在整块的正中，和别的视图一样。
+        None => return space(0, 0).into(),
     };
     let line = container(text(message.clone()).tone(Tone::Muted))
         .padding(16)

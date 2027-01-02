@@ -6,10 +6,12 @@ use std::rc::Rc;
 use tondo::{Color, FontWeight};
 use tondo_ui::{
     choice_row, column, container, dots, gathering, icon, icon_button, item, row, rule, segmented,
-    select, space, swap, text, tooltip, unfold, Align, Dot, Edges, Element, Icon, TextSize, Tone,
+    select, space, spotlight, swap, text, tooltip, unfold, Align, Dot, Edges, Element, Icon,
+    TextSize, Tone,
 };
 
 use super::app::WindowsApp;
+use super::settings::SettingPlace;
 use crate::model::Message;
 
 /// 组间距、最矮的行高（逻辑像素）。
@@ -74,14 +76,28 @@ pub(super) fn sheet(header: Item, groups: Vec<Item>) -> Item {
 /// 一组：可以没有小标题（页里头一组常常不用）。组按标题认，多了少了一组时撑开、收起。
 pub(super) fn group(title: Option<String>, entries: Vec<Item>) -> Item {
     match title {
-        Some(title) => under(vec![heading(title.clone())], entries).key(title),
+        Some(title) => named_group(title.clone(), under(vec![heading(title)], entries)),
         None => under(Vec::new(), entries),
     }
 }
 
 /// 小标题下面还有一段灰字说明这一组是什么的一组。说明跟着标题，和第一项之间不画线。
 pub(super) fn described_group(title: String, caption: String, entries: Vec<Item>) -> Item {
-    under(vec![heading(title.clone()), described(caption)], entries).key(title)
+    let group = under(vec![heading(title.clone()), described(caption)], entries);
+    named_group(title, group)
+}
+
+/// 一组、一行按名字认；设置里搜到、跳过来的正是它时亮一下。
+fn named_group(title: String, group: Item) -> Item {
+    lit_when_sought(SettingPlace::Group(title.clone()), group).key(title)
+}
+
+pub(super) fn named_row(title: String, line: impl Into<Item>) -> Item {
+    lit_when_sought(SettingPlace::Row(title.clone()), line).key(title)
+}
+
+fn lit_when_sought(place: SettingPlace, content: impl Into<Item>) -> Item {
+    spotlight(content, move |app: &WindowsApp| app.seeks(&place)).into()
 }
 
 /// 标题下面一项项往下排，项和项之间一条细线，和字一样缩进。项按名字认，多了少了一项时撑开、收起，说明那段也是。
@@ -172,14 +188,14 @@ pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item
         space(0, ROW_HEIGHT),
     ];
     let line = line.align(Align::Center).padding(row_edges(4.0));
-    Item::from(line.width(tondo_ui::fill())).key(title)
+    named_row(title, line.width(tondo_ui::fill()))
 }
 
 /// 控件比右边那一栏宽的一行（路径输入框、几个键）：名字在上，控件在下面占满。
 pub(super) fn wide_setting(title: String, note: Option<Note>, control: impl Into<Item>) -> Item {
     let control = container(control.into()).named(title.clone());
     let lines = column![label(title.clone(), note), control].gap(8.0);
-    Item::from(lines.padding(row_edges(8.0)).width(tondo_ui::fill())).key(title)
+    named_row(title, lines.padding(row_edges(8.0)).width(tondo_ui::fill()))
 }
 
 /// 控件按自己的宽贴在右边、名字占剩下的一行（几个键、几个图标按钮）：不受右边那一栏的宽限制。
@@ -195,7 +211,7 @@ pub(super) fn trailing_setting(
         space(0, ROW_HEIGHT)
     ];
     let line = line.align(Align::Center).padding(row_edges(4.0));
-    Item::from(line.width(tondo_ui::fill())).key(title)
+    named_row(title, line.width(tondo_ui::fill()))
 }
 
 /// 只有一句话的一行（在读、没有东西、出了什么问题）。
@@ -224,13 +240,13 @@ pub(super) fn link(
         .width(tondo_ui::fill()),
     )
     .on_press(action);
-    Item::from(line).key(title)
+    named_row(title, line)
 }
 
 /// 名字下面一行灰字、右边不放控件的一行（服务菜单这种只能看的）。
 pub(super) fn label_row(title: String, note: Option<Note>) -> Item {
     let line = container(label(title.clone(), note)).padding(row_edges(8.0));
-    Item::from(line.width(tondo_ui::fill())).key(title)
+    named_row(title, line.width(tondo_ui::fill()))
 }
 
 /// 输入框和后面的小东西（✓、选目录的按钮）隔开多远。

@@ -70,11 +70,7 @@ impl PreviewPage {
                     None => None,
                 };
                 Limit {
-                    title: match kind {
-                        PreviewSizeLimitKind::Image => tr!("Max Image Preview"),
-                        PreviewSizeLimitKind::Document => tr!("Max Document Preview"),
-                        PreviewSizeLimitKind::Sqlite => tr!("Max SQLite Preview"),
-                    },
+                    title: limit_title(*kind),
                     saved: bennu_localization::format_file_size_exact(saved),
                     draft: browser.preview_size_limit_inputs[index].clone(),
                     note,
@@ -211,6 +207,14 @@ pub(super) fn kind_title(kind: PreviewFileSizeKind) -> String {
         PreviewFileSizeKind::Archive => tr!("Archive Preview Extensions"),
         PreviewFileSizeKind::Document => tr!("Document Preview Extensions"),
         PreviewFileSizeKind::Sqlite => tr!("SQLite Preview Extensions"),
+    }
+}
+
+pub(super) fn limit_title(kind: PreviewSizeLimitKind) -> String {
+    match kind {
+        PreviewSizeLimitKind::Image => tr!("Max Image Preview"),
+        PreviewSizeLimitKind::Document => tr!("Max Document Preview"),
+        PreviewSizeLimitKind::Sqlite => tr!("Max SQLite Preview"),
     }
 }
 

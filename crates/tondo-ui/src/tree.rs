@@ -5,7 +5,7 @@ use tondo::Rect;
 
 use crate::element::Key;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{Anchor, Change, Farewell, Layer, LayoutCx, Shared, Widget};
+use crate::widget::{Anchor, Change, Farewell, Layer, LayoutCx, PointerReach, Shared, Widget};
 
 /// 节点的编号：位置加代数。节点删掉后位置会给新节点用，代数跟着加一，
 /// 旧编号（悬停、焦点、按住还记着的）就认不出新节点，不会指错。
@@ -726,14 +726,15 @@ impl<S: 'static> Tree<S> {
     fn hit_node(&self, id: NodeId, x: f64, y: f64, path: &mut Vec<NodeId>) -> bool {
         let node = self.node(id);
         let reached = node.bounds.contains(x, y) || self.slid_out_at(id, x, y);
-        if node.inert || !reached || self.widget(id).passes_pointer() {
+        let reach = self.widget(id).pointer_reach();
+        if node.inert || !reached || reach == PointerReach::Nothing {
             return false;
         }
         path.push(id);
-        for child in self.paint_order(id).rev() {
-            if self.hit_node(child, x, y, path) {
-                break;
-            }
+        let inside = (self.paint_order(id).rev()).any(|child| self.hit_node(child, x, y, path));
+        if !inside && reach == PointerReach::Content {
+            path.pop();
+            return false;
         }
         true
     }

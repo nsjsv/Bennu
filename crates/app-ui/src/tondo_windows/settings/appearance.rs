@@ -16,7 +16,7 @@ use crate::app::font_settings::{FontRole, InstalledFontList};
 use crate::app::FileBrowser;
 use crate::model::{Message, WindowControlKind, WindowControlSide, WindowControlsConfig};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{field_line, group, inset, setting, Choices, Note};
+use crate::tondo_windows::page::{field_line, group, inset, named_row, setting, Choices, Note};
 
 /// 配色缩略图多大（逻辑像素）：一个迷你窗口。
 const THUMBNAIL: (f32, f32) = (96.0, 64.0);
@@ -271,14 +271,16 @@ impl AppearancePage {
                             None,
                             self.mode.segmented(Message::ThemeModeSelected),
                         ),
-                        column![inset(text(tr!("Color scheme"))), schemes]
-                            .gap(12.0)
-                            .padding(tondo_ui::Edges {
-                                top: 12.0,
-                                bottom: 12.0,
-                                ..tondo_ui::Edges::ZERO
-                            })
-                            .into(),
+                        named_row(
+                            tr!("Color scheme"),
+                            column![inset(text(tr!("Color scheme"))), schemes]
+                                .gap(12.0)
+                                .padding(Edges {
+                                    top: 12.0,
+                                    bottom: 12.0,
+                                    ..Edges::ZERO
+                                }),
+                        ),
                         setting(
                             tr!("Accent color"),
                             None,

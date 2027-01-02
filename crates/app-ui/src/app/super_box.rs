@@ -14,6 +14,7 @@ use crate::super_box::{
     PipeSource, SendTarget, SuperBox,
 };
 use crate::terminal_panel::session::SessionId;
+use crate::tondo_windows::setting_names;
 use crate::ui_request::ClipboardTarget;
 use file_operations::QueuedFileOperation;
 
@@ -297,6 +298,15 @@ impl FileBrowser {
                 BoxTarget::Settings(category),
             )
         }));
+        entries.extend(setting_names().into_iter().map(|setting| {
+            BoxEntry::new(
+                EntryKind::Setting,
+                setting.place.name().to_owned(),
+                BoxTarget::Setting(setting.category, setting.place),
+            )
+            .with_keywords(&setting.also)
+            .with_detail(setting.category.label())
+        }));
         entries.extend(self.user_config.smart_folders.iter().map(|query| {
             BoxEntry::new(
                 EntryKind::SmartFolder,
@@ -488,6 +498,9 @@ impl FileBrowser {
                 self.open_settings(),
                 self.select_settings_category(category),
             ]),
+            BoxTarget::Setting(category, place) => {
+                Task::batch([self.open_settings(), self.seek_setting(category, place)])
+            }
             BoxTarget::Folder(path) => self.navigate_to(path, NavigationMode::RecordHistory),
             BoxTarget::SmartFolder(query) => self.open_smart_folder(&query),
         }

@@ -7,6 +7,7 @@ use tondo_ui::{
     Align, Edges, Element, TextSize,
 };
 
+use super::find;
 use super::snapshot::{Page, SettingsSnapshot};
 use crate::model::{Message, SettingsCategory, WindowControlSide};
 use crate::tondo_windows::app::{close_button, header_row, WindowsApp, CLOSE_INSET, HEADER_HEIGHT};
@@ -22,6 +23,18 @@ pub(in crate::tondo_windows) const MIN_SIZE: (u32, u32) = (640, 440);
 /// 右边空得太多。
 const RAIL_WIDTH: f32 = 184.0;
 const RAIL_INSET: f32 = 10.0;
+
+/// 分类栏从上到下的分类：按用途分几组，组和组只靠留白分开。
+pub(super) const RAIL: [&[SettingsCategory]; 5] = {
+    use SettingsCategory::*;
+    [
+        &[General, Appearance],
+        &[View, Preview, Tags, ContextMenu],
+        &[Shortcuts, Actions],
+        &[Search, Index, Transfer],
+        &[About],
+    ]
+};
 
 /// 设置的一页：顶上浮着分类名那一条（[`WindowsApp::settings_header`]）。
 pub(super) fn page(app: &WindowsApp, groups: Vec<Element<WindowsApp>>) -> Element<WindowsApp> {
@@ -43,8 +56,11 @@ impl SettingsSnapshot {
     }
 
     pub(in crate::tondo_windows) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        // 换了一页是新的一块：上一页滚到的位置不带到这一页。
-        let body = self.page.view(app).key(std::mem::discriminant(&self.page));
+        // 换了一页是新的一块：上一页滚到的位置不带到这一页。搜到的在同一页里也是：新的一块滚到那一行、亮一下。
+        let body = (self.page.view(app)).key((
+            std::mem::discriminant(&self.page),
+            self.sought.as_ref().map(|sought| sought.turn),
+        ));
         // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`）；切分类时原地淡过去，顶上的关闭按钮不动。
         let sheet = match &self.subpage {
             Some(_) => pages(1, body),
@@ -57,32 +73,32 @@ impl SettingsSnapshot {
         .into()
     }
 
-    /// 分类栏里：顶上是窗口的名字，下面是各个分类。
-    fn rail(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        use SettingsCategory::*;
-        let entries = |categories: &[SettingsCategory]| {
-            categories
-                .iter()
-                .map(|category| {
-                    let entry = nav_entry(category.label(), app.symbol(category.icon()), *category);
-                    match category {
-                        About => entry.aside(update_dot(self.unseen_release)),
-                        _ => entry,
-                    }
-                })
-                .collect::<Vec<_>>()
+    /// 各个分类。
+    fn categories(&self, app: &WindowsApp) -> Element<WindowsApp> {
+        let entry = |category: &SettingsCategory| {
+            let entry = nav_entry(category.label(), app.symbol(category.icon()), *category);
+            match category {
+                SettingsCategory::About => entry.aside(update_dot(self.unseen_release)),
+                _ => entry,
+            }
         };
-        let nav = nav(self.category)
-            // 按用途分几组，组和组只靠留白分开。
-            .section("", entries(&[General, Appearance]))
-            .section("", entries(&[View, Preview, Tags, ContextMenu]))
-            .section("", entries(&[Shortcuts, Actions]))
-            .section("", entries(&[Search, Index, Transfer]))
-            .section("", entries(&[About]))
-            .on_select(|app: &mut WindowsApp, category| {
-                app.send(Message::SettingsCategorySelected(category));
-            })
-            .width(tondo_ui::fill());
+        let mut nav = nav(self.category).width(tondo_ui::fill());
+        for together in RAIL {
+            nav = nav.section("", together.iter().map(entry));
+        }
+        nav.on_select(|app: &mut WindowsApp, category| {
+            app.send(Message::SettingsCategorySelected(category));
+        })
+        .into()
+    }
+
+    /// 分类栏里：顶上是窗口的名字，下面是搜索框，再下面是各个分类；打了字换成搜到的。
+    fn rail(&self, app: &WindowsApp) -> Element<WindowsApp> {
+        let searching = app.settings_search.searching();
+        let listed = match searching {
+            true => find::results(app, self),
+            false => self.categories(app),
+        };
         // 项离分类栏的边留一点，选中的那块不贴边。关闭放在左边时在这里（窗口的左上角），名字跟在它后面。
         let name = text(tr!("Settings")).size(TextSize::Heading);
         let title = match app.snapshot.close_side {
@@ -101,16 +117,25 @@ impl SettingsSnapshot {
                 .width(tondo_ui::fill())
                 .height(HEADER_HEIGHT),
         );
+        let field = container(find::field(app))
+            .padding(Edges {
+                bottom: 8.0,
+                ..Edges::symmetric(0.0, RAIL_INSET)
+            })
+            .width(tondo_ui::fill());
+        let listed = scroll(container(listed).padding(Edges {
+            left: RAIL_INSET,
+            bottom: RAIL_INSET,
+            ..Edges::ZERO
+        }))
+        .hiding_bar(RAIL_INSET)
+        .height(tondo_ui::fill());
         tondo_ui::column![
             title,
-            scroll(container(nav).padding(Edges {
-                left: RAIL_INSET,
-                bottom: RAIL_INSET,
-                ..Edges::ZERO
-            }))
-            .hiding_bar(RAIL_INSET)
-            .height(tondo_ui::fill()),
+            field,
+            swap(Element::from(listed).key(searching)).crossfading(),
         ]
+        .height(tondo_ui::fill())
         .into()
     }
 }

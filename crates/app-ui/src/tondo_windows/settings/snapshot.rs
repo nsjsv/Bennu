@@ -11,6 +11,7 @@ use super::context_menus::ContextMenusPage;
 use super::display::DisplayPage;
 use super::general::GeneralPage;
 use super::index::IndexPage;
+use super::names::SoughtSetting;
 use super::preview::PreviewPage;
 use super::search::SearchPage;
 use super::shortcuts::ShortcutsPage;
@@ -30,6 +31,8 @@ pub(crate) struct SettingsSnapshot {
     /// 开着二级页（日志、编辑一个动作）时它的名字：顶上一条换成返回和它。
     pub(super) subpage: Option<String>,
     pub(super) page: Page,
+    /// 搜到了、跳过去的那一处。
+    pub(in crate::tondo_windows) sought: Option<SoughtSetting>,
     /// 有新版本还没在「关于」里看过：分类栏的「关于」上一个小圆点。
     pub(super) unseen_release: bool,
     /// 开着的确认框问的是什么。
@@ -80,6 +83,7 @@ impl SettingsSnapshot {
             category,
             subpage,
             page,
+            sought: browser.sought_setting.clone(),
             unseen_release: browser.unseen_release().is_some(),
             confirming: Confirmation::of(browser),
         }

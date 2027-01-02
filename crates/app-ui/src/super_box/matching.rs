@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::actions::ActionId;
 use crate::model::SettingsCategory;
 use crate::shortcuts::ShortcutAction;
+use crate::tondo_windows::SettingPlace;
 
 use super::mode::fold;
 
@@ -39,6 +40,8 @@ pub(crate) enum BoxTarget {
     Builtin(ShortcutAction),
     Action(ActionId),
     Settings(SettingsCategory),
+    /// 设置里的一处。
+    Setting(SettingsCategory, SettingPlace),
     Folder(PathBuf),
     /// 智能文件夹：它存的 `f:` 写法。
     SmartFolder(String),

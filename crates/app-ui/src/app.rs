@@ -419,6 +419,8 @@ pub(crate) struct FileBrowser {
     /// 设置页文件条目预览中悬停展开的组锚点;None = 无展开。
     pub(crate) context_menu_preview_expansion: Option<FileAreaMenuItem>,
     pub(crate) settings_subpage: Option<SettingsSubpage>,
+    /// 搜到了、跳过去的那一处，换了一类就不算了。
+    pub(crate) sought_setting: Option<crate::tondo_windows::SoughtSetting>,
     pub(crate) search_service: SearchServiceState,
     pub(crate) search_history_interaction: crate::model::SearchHistoryInteraction,
     /// 搜索框不在任何一条栏里时，Ctrl+F 把它临时叫到顶部末尾；失焦或 Esc 收回（有搜索结果时

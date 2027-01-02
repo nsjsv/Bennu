@@ -384,7 +384,7 @@ impl FileBrowser {
     }
 
     /// 看得见的、写着大小或时间的那几项；这种看法不写就没有。
-    fn entries_showing_facts(
+    pub(super) fn entries_showing_facts(
         &self,
         pane: BrowserPaneView<'_>,
         viewport_override: Option<ColumnViewport>,

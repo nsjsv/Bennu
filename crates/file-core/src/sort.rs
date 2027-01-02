@@ -196,28 +196,50 @@ pub fn compare_entries(
     )
 }
 
-/// 按类型排时排在哪：文件夹、文件、链接、别的，文件再按后缀（小写，只看前 8 个字节）：同一种的挨在一起，没有后缀的在前。
-/// 列表、正在传进来的占位、搜索结果都走这一个。
+/// 说得出类型的后缀最长几个字节。
+const LONGEST_TYPE_SUFFIX: usize = 10;
+
+/// 名字的后缀说的是什么类型：小写，后面补零，没有就是空的。「报告.2026」「第1.5版」点后面那截不是类型：只认字母和数字、带着
+/// 字母的。「类型」一栏写的、照它排的都从这里来，写着一样的才总挨在一起。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TypeSuffix([u8; LONGEST_TYPE_SUFFIX]);
+
+impl TypeSuffix {
+    pub fn of(name: &OsStr) -> Self {
+        let mut lowered = [0; LONGEST_TYPE_SUFFIX];
+        let suffix = Path::new(name).extension().unwrap_or_default();
+        let suffix = suffix.as_encoded_bytes();
+        let says_type = suffix.iter().all(u8::is_ascii_alphanumeric)
+            && suffix.iter().any(u8::is_ascii_alphabetic);
+        if let Some(room) = lowered.get_mut(..suffix.len()).filter(|_| says_type) {
+            room.copy_from_slice(suffix);
+            room.make_ascii_lowercase();
+        }
+        Self(lowered)
+    }
+
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|byte| *byte == 0);
+        let written = &self.0[..end.unwrap_or(LONGEST_TYPE_SUFFIX)];
+        std::str::from_utf8(written).expect("只有字母和数字")
+    }
+}
+
+/// 按类型排时排在哪：文件夹、文件、链接、别的，文件再按后缀：同一种的挨在一起，没有后缀的在前。列表、正在传进来的占位、搜索
+/// 结果都走这一个。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TypeStanding {
     rank: u8,
-    suffix: [u8; 8],
+    suffix: Option<TypeSuffix>,
 }
 
 impl TypeStanding {
     pub fn of(kind: FileKind, name: &OsStr) -> Self {
-        let mut suffix = [0; 8];
-        let rank = match kind {
-            FileKind::Directory => 0,
-            FileKind::File => {
-                let bytes = Path::new(name).extension().unwrap_or_default();
-                for (place, byte) in suffix.iter_mut().zip(bytes.as_encoded_bytes()) {
-                    *place = byte.to_ascii_lowercase();
-                }
-                1
-            }
-            FileKind::Symlink => 2,
-            FileKind::Other => 3,
+        let (rank, suffix) = match kind {
+            FileKind::Directory => (0, None),
+            FileKind::File => (1, Some(TypeSuffix::of(name))),
+            FileKind::Symlink => (2, None),
+            FileKind::Other => (3, None),
         };
         Self { rank, suffix }
     }
@@ -443,6 +465,8 @@ mod tests {
             entry("c.PNG", FileKind::File),
             entry("readme", FileKind::File),
             entry("d.pdf", FileKind::File),
+            entry("report.2026", FileKind::File),
+            entry("a.verylongsuffix", FileKind::File),
             entry("z.app", FileKind::Directory),
             entry("l.pdf", FileKind::Symlink),
         ];
@@ -459,7 +483,17 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["z.app", "readme", "b.pdf", "d.pdf", "a.png", "c.PNG", "l.pdf"]
+            [
+                "z.app",
+                "a.verylongsuffix",
+                "readme",
+                "report.2026",
+                "b.pdf",
+                "d.pdf",
+                "a.png",
+                "c.PNG",
+                "l.pdf"
+            ]
         );
     }
 

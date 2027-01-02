@@ -85,6 +85,7 @@ mod widgets {
     pub mod scroll;
     pub mod scroll_across;
     pub mod scroll_bar;
+    pub(crate) mod scroll_rail;
     pub(crate) mod scroller;
     pub mod segmented;
     pub mod select;

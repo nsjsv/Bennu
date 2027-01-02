@@ -1,24 +1,17 @@
 //! 「类型」写成人看得懂的话：「PNG 图片」「Word 文档」「Rust 源码」。只看后缀、查一张表，不读文件：一屏几百行、滚动的每一帧
-//! 都要写。认不出的不猜，只说是文件（后缀名字里本来就有）。
+//! 都要写。表里没有的后缀照写（「BLEND 文件」），没有后缀的只说是文件。
 
-use std::path::Path;
+use std::ffi::OsStr;
 
 use bennu_localization::tr;
+use file_core::TypeSuffix;
 
-/// 表里最长的后缀。
-const LONGEST_SUFFIX: usize = 10;
-
-pub(crate) fn file_type_words(name: &str) -> String {
-    let mut lowered = [0; LONGEST_SUFFIX];
-    let suffix = Path::new(name)
-        .extension()
-        .and_then(|suffix| lowered.get_mut(..suffix.len()).zip(Some(suffix)))
-        .and_then(|(lowered, suffix)| {
-            lowered.copy_from_slice(suffix.as_encoded_bytes());
-            lowered.make_ascii_lowercase();
-            std::str::from_utf8(lowered).ok()
-        });
-    suffix.and_then(known_type).unwrap_or_else(|| tr!("File"))
+pub(crate) fn file_type_words(name: &OsStr) -> String {
+    let suffix = TypeSuffix::of(name);
+    match suffix.as_str() {
+        "" => tr!("File"),
+        suffix => known_type(suffix).unwrap_or_else(|| tr!("%1 File", suffix.to_ascii_uppercase())),
+    }
 }
 
 fn known_type(suffix: &str) -> Option<String> {
@@ -105,7 +98,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_type_reads_like_words_and_an_unknown_one_is_not_guessed() {
+    fn a_type_reads_like_words_and_only_a_suffix_that_names_one_counts() {
         for (name, expected) in [
             ("照片.JPG", "JPEG Image"),
             ("a.b.png", "PNG Image"),
@@ -113,13 +106,14 @@ mod tests {
             ("backup.tar.zst", "ZST Archive"),
             ("main.rs", "Rust Source"),
             ("index.ts", "TypeScript Source"),
+            ("场景.blend", "BLEND File"),
             ("report.2026", "File"),
             ("没有后缀", "File"),
             (".bashrc", "File"),
             ("a.后缀特别特别特别长", "File"),
             ("a.", "File"),
         ] {
-            assert_eq!(file_type_words(name), expected, "{name}");
+            assert_eq!(file_type_words(OsStr::new(name)), expected, "{name}");
         }
     }
 }

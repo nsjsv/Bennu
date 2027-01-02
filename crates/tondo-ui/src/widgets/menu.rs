@@ -284,6 +284,15 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 self.active = None;
                 self.open = None;
             }
+            // 选项是打开以后才来的（先写着「正在读」）：和一打开就在一样，滚到选着的那项、高亮它。
+            let chosen = |panel: &MenuPanel<S>| {
+                let mut marks = panel.items.iter().map(|item| item.mark);
+                marks.any(|mark| mark == Some(Mark::Check))
+            };
+            if !chosen(self) && chosen(&incoming) {
+                self.active = incoming.active;
+                self.fresh = true;
+            }
         }
         self.dots
             .follow(incoming.items.iter().flat_map(|item| &item.dots));

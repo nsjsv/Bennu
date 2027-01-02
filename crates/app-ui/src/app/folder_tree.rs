@@ -139,7 +139,7 @@ fn list_folders(request: ListingRequest) -> Task<Message> {
 
 /// 列一层的文件夹（指向文件夹的链接也算），按文件区按名字排的顺序。只看目录项的类型，不逐个
 /// stat（链接除外），几万个文件的文件夹也快。
-fn read_folders(directory: &Path, include_hidden: bool) -> Option<Vec<FolderNode>> {
+pub(super) fn read_folders(directory: &Path, include_hidden: bool) -> Option<Vec<FolderNode>> {
     let mut folders = Vec::new();
     for entry in std::fs::read_dir(directory).ok()?.flatten() {
         let name = entry.file_name();

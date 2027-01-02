@@ -18,6 +18,7 @@ mod column_resize;
 mod config_persistence;
 mod context_menu_settings;
 pub(crate) mod convert;
+pub(crate) mod crumb_folders;
 mod desktop_activation;
 mod directory_expansion_loading;
 mod directory_metadata_demand;
@@ -305,6 +306,8 @@ pub(crate) struct FileBrowser {
     selection_traits: selection::SelectionTraitsCache,
     /// 文件夹树面板显示着时才有。
     pub(crate) folder_tree: Option<crate::folder_tree::FolderTree>,
+    /// 地址栏里点开的箭头列着什么。
+    crumb_folders: Option<crumb_folders::CrumbFolders>,
     pub(crate) renaming: Option<PathBuf>,
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,

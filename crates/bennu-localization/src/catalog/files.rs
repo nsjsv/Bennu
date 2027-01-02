@@ -249,6 +249,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Create Symbolic Link", "创建符号链接"),
     ("Send to Phone", "发送到手机"),
     ("Empty Trash", "清空回收站"),
+    ("Folders in “%1”", "“%1”里的文件夹"),
+    ("Could not read this folder", "这个文件夹读不了"),
     ("“%1” moved to Trash", "“%1”已移到回收站"),
     ("%1 items moved to Trash", "%1 项已移到回收站"),
     ("“%1” moved to “%2”", "“%1”已移到“%2”"),

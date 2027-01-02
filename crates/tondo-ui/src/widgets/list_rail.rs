@@ -20,6 +20,9 @@ const ITEM_HEIGHT: f32 = 20.0;
 const ITEM_PADDING: f32 = 5.0;
 const TRAILING: f32 = 6.0;
 
+/// 第几项说成什么（[`List::scroll_says`]）。
+pub(super) type SaysAt<S> = Rc<dyn Fn(&S, usize) -> Option<String>>;
+
 #[derive(Default)]
 pub(super) struct Rail {
     /// 栏上各格：第几组、短名，按组的顺序；空的是没有栏。
@@ -53,6 +56,22 @@ impl<S: 'static> List<S> {
         );
         self.rail.labels = labels;
         self
+    }
+
+    /// 拖着滚动条时滑块旁边浮出来一小块，写 `says` 给的：和滑块一样高的是第几项，拖到谁那里了。右边列着组名
+    /// （[`Self::group_rail`]）时它已经说了，不再写。
+    pub fn scroll_says(mut self, says: impl Fn(&S, usize) -> Option<String> + 'static) -> Self {
+        self.says = Some(Rc::new(says));
+        self
+    }
+
+    /// 正拖着滚动条时旁边写什么；内容从控件里 `origin`（物理像素，沿着滚的方向）开始。
+    pub(super) fn says_beside_thumb(&self, app: &S, origin: f64) -> Option<Rc<str>> {
+        let says = self.says.as_ref().filter(|_| !self.rail.shown())?;
+        let beside = (self.scroller.held_at()? - origin) / f64::from(self.scroller.scale());
+        let line = self.lines.lines_between(beside, beside + 1.0);
+        let item = self.lines.items_in(&line).next()?;
+        says(app, item).map(Rc::from)
     }
 
     /// 栏：亮着的是 `active` 那一组。

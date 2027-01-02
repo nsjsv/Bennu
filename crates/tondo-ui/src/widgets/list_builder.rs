@@ -160,6 +160,7 @@ pub(super) fn collection<S: 'static>(
         has_focus: false,
         cell_pixels: 0.0,
         rail: rail::Rail::default(),
+        says: None,
         under: 0.0,
         slid: 0,
     }

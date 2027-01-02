@@ -7,19 +7,18 @@
 //!
 //! 侧栏里的平时藏着（[`Scroller::hide_at_rest`]），别处内容放不下就一直显示。
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::{
-    Axis, Color, Inertia, Key, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams,
-};
+use tondo::{Axis, Color, Inertia, Key, PointerButton, Rect, ScrollDelta, Spring, SpringParams};
 
 use super::jelly::BOUNCE;
 use super::press::{quantize, GLIDE};
+use super::scroll_rail::{thumb_color, Rail, Thumb};
 use crate::element::Element;
-use crate::glow::Spot;
-use crate::theme::{Palette, Theme};
-use crate::units::{Constraints, Extent};
-use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
+use crate::theme::Palette;
+use crate::units::Constraints;
+use crate::widget::{Animation, Change, Event, EventCx, LayoutCx, Status};
 
 /// 横着滚的控件，有 `slid` 宽（物理像素）滚过去的内容滑到了左边浮着的面板底下：内容一共露在哪
 /// （[`Widget::clip_area`]）。
@@ -58,9 +57,6 @@ const TRACK_INSET: f32 = 4.0;
 const THUMB_WIDTH: f32 = 6.0;
 /// 指针移到滚动条那一条上时滑块加宽多少，好拖。
 const THUMB_GROWTH: f32 = 4.0;
-/// 悬停底铺的那条滑槽比留给滚动条的那一条横着各窄多少、两头各缩进多少（逻辑像素）：变粗的滑块（10）在 14 宽的那一条
-/// 里，两边各空一点，看得出是垫在滑槽里。
-const TROUGH_INSET: (f32, f32) = (1.0, 2.0);
 const THUMB_MIN_LENGTH: f32 = 36.0;
 /// 翻一页翻看得见的长度的这么多：留一截上一屏的，读着接得上。
 const PAGE_SHARE: f64 = 0.9;
@@ -95,6 +91,8 @@ pub(crate) struct Scroller {
     hiding: Option<HidingBar>,
     /// 人挪的（滚轮、触控板、拖滑块、按键、拖到边上自动滚），不是直接设到哪（[`Self::hold`]）；看过就清掉。
     moved: bool,
+    /// 拖着的时候滑块旁边写什么（[`Self::say`]）。
+    says: Option<Rc<str>>,
     /// 正滚去、停在末尾的时候内容变高了（[`Self::follow`]）：下次排版量出新的末尾，接着滚到那里。
     to_end: bool,
 }
@@ -117,6 +115,7 @@ impl Scroller {
             placed: (0, 0, 0, u8::MAX),
             hiding: None,
             moved: false,
+            says: None,
             to_end: false,
         }
     }
@@ -310,13 +309,20 @@ impl Scroller {
     /// 滚动条那一条和里面的滑块（`thumb` 相对那一条，没有就是内容放得下）。
     fn rail<S: 'static>(&self, thumb: Option<Rect>) -> Element<S> {
         let (_, hover, held, _) = self.placed;
-        Element::with_children(
-            Rail {
-                axis: self.axis,
-                thumb,
-            },
-            vec![Thumb { hover, held }.into()],
-        )
+        let room = thumb.map_or((0, 0), |thumb| {
+            let (at, length) = self.span(thumb);
+            (at, self.span(self.gutter).1 - at - length)
+        });
+        let slider = Thumb {
+            axis: self.axis,
+            hover,
+            held,
+            says: self.says.clone(),
+            room,
+            shaped: None,
+        };
+        let axis = self.axis;
+        Element::with_children(Rail { axis, thumb }, vec![slider.into()])
     }
 
     /// 滚动条放在 `gutter` 这一条里（物理像素，相对控件左上角）。自己画滑块的（菜单的行是自己画的，没有子控件）
@@ -387,6 +393,20 @@ impl Scroller {
             0.0
         } else {
             (self.offset.value() / max).clamp(0.0, 1.0)
+        }
+    }
+
+    /// 正拖着滑块时，滑块中间在控件里多高（横着滚的是多靠右；物理像素）。
+    pub(crate) fn held_at(&self) -> Option<f64> {
+        let thumb = self.thumb().filter(|_| self.grabbing())?;
+        let (at, length) = self.span(thumb);
+        Some(f64::from(at) + f64::from(length) / 2.0)
+    }
+
+    /// 正拖着滑块，旁边写 `says`。说不出来的（拖到组名那一行）、松了手的还照原来那样写着，淡完了才拿走。
+    pub(crate) fn say(&mut self, says: Option<Rc<str>>) {
+        if says.is_some() || (!self.grabbing() && self.placed.2 <= 0) {
+            self.says = says;
         }
     }
 
@@ -675,108 +695,4 @@ impl HidingBar {
             self.shown.set_target(0.0);
         }
     }
-}
-
-/// 滚动条那一条：盖住留给滚动条的整条（物理像素的位置、大小由滚动区排版时定），指针在上面时窗口那一块悬停底铺成
-/// 一条圆头的滑槽，和别的能点的控件一样从别处飞过来。自己不画，滑块是它的子控件：滚的时候只重画滑块走过的地方。
-pub(crate) struct Rail {
-    axis: Axis,
-    /// 滑块在这一条里的位置（物理像素，相对这一条）；内容放得下就没有滑块，也不要悬停底。
-    thumb: Option<Rect>,
-}
-
-impl<S: 'static> Widget<S> for Rail {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: Rail = newer(newer_widget);
-        let change = Change::layout_if(&self.thumb, &incoming.thumb);
-        self.axis = incoming.axis;
-        self.thumb = incoming.thumb;
-        change
-    }
-
-    /// 只摆滑块，自己不画（滑槽是窗口那一块悬停底）。
-    fn paints(&self) -> bool {
-        false
-    }
-
-    /// 不跟着内容滚：滚动区挪像素时不挪它这一条（[`Scroller::beside_gutter`]）。
-    fn pinned(&self) -> bool {
-        true
-    }
-
-    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let thumb = self.thumb.unwrap_or_default();
-        let child = cx.children()[0];
-        cx.measure(
-            child,
-            Constraints::tight(thumb.width as f32, thumb.height as f32),
-        );
-        cx.place(child, thumb.x as f32, thumb.y as f32);
-        constraints.min
-    }
-
-    fn hover_spot(&self, bounds: Rect, scale: f32, _theme: &Theme) -> Option<Spot> {
-        self.thumb?;
-        let px = |logical: f32| (logical * scale).round() as i32;
-        let (across, along) = (px(TROUGH_INSET.0), px(TROUGH_INSET.1));
-        let trough = match self.axis {
-            Axis::Vertical => Rect::new(
-                bounds.x + across,
-                bounds.y + along,
-                bounds.width - 2 * across,
-                bounds.height - 2 * along,
-            ),
-            Axis::Horizontal => Rect::new(
-                bounds.x + along,
-                bounds.y + across,
-                bounds.width - 2 * along,
-                bounds.height - 2 * across,
-            ),
-        };
-        let radius = trough.width.min(trough.height) as f32 / 2.0 / scale;
-        Some(Spot::filling(trough, radius, scale))
-    }
-}
-
-/// 滚动条的滑块：按悬停、按住的深浅画一个胶囊。
-pub(crate) struct Thumb {
-    hover: i32,
-    held: i32,
-}
-
-impl<S: 'static> Widget<S> for Thumb {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: Thumb = newer(newer_widget);
-        let change = Change::paint_if(
-            &(self.hover.clamp(0, 4096), self.held),
-            &(incoming.hover.clamp(0, 4096), incoming.held),
-        );
-        self.hover = incoming.hover;
-        self.held = incoming.held;
-        change
-    }
-
-    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        constraints.min
-    }
-
-    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let color = thumb_color(
-            &cx.theme.palette,
-            self.hover as f32 / 4096.0,
-            self.held as f32 / 4096.0,
-        );
-        let radius = cx.bounds.width.min(cx.bounds.height) as f32 / 2.0;
-        painter.fill_rounded_rect(cx.bounds, radius, color);
-    }
-}
-
-crate::into_element!(Thumb);
-
-/// 滑块的颜色：平常是分隔线那么淡，指针到了那一条上（`hover` 到 1）深一档，按住拖（`held` 到 1）再往字的颜色靠一半。
-fn thumb_color(palette: &Palette, hover: f32, held: f32) -> Color {
-    palette
-        .outline
-        .mix(palette.muted, hover.clamp(0.0, 1.0))
-        .mix(palette.text, 0.5 * held.clamp(0.0, 1.0))
 }

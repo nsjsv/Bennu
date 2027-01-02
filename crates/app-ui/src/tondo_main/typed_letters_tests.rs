@@ -53,3 +53,26 @@ fn typing_over_the_files_says_what_was_typed_and_where_it_landed() {
     window.settle();
     assert!(says(&mut window, "xz") && says(&mut window, "下载"));
 }
+
+/// 窗口底下正浮着一句话时（撤销、出错了），打字那一小块让到它上面；同一个字母连打只写一个。
+#[test]
+fn the_typed_letters_make_way_for_the_sentence_below() {
+    for view_mode in EVERY_VIEW {
+        let mut window = window(view_mode);
+        window.change(|shell| shell.browser.show_global_error("没有权限"));
+        window.type_letters("rr");
+        window.settle();
+        let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+        let place = |words: &str| {
+            let said = |node: &tondo::accesskit::Node| {
+                let words_of = node.label().or(node.value());
+                words_of.is_some_and(|said| said == words)
+            };
+            let (_, node) = (tree.nodes.iter())
+                .find(|(_, node)| said(node))
+                .unwrap_or_else(|| panic!("{view_mode:?} 没写 {words}"));
+            node.bounds().expect("画在窗口里")
+        };
+        assert!(place("R").y1 < place("没有权限").y0, "{view_mode:?}");
+    }
+}

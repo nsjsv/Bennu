@@ -471,6 +471,9 @@ pub(crate) enum Message {
     /// 任一窗口里松开左键：结束进行中的拖拽（被控件捕获时只结束标签拖拽）。
     AddressEditingRequested(BrowserPaneId),
     BreadcrumbSegmentPressed(BrowserPaneId, PathBuf),
+    /// 点开了地址栏里这个文件夹后面的箭头；里面的文件夹读到了，读不了是 `None`。
+    CrumbFoldersOpened(PathBuf),
+    CrumbFoldersRead(PathBuf, Option<Vec<crate::folder_tree::FolderNode>>),
     AddressDraftChanged(BrowserPaneId, String),
     AddressEditingSubmitted(BrowserPaneId),
     AddressSuggestionSelected(BrowserPaneId, PathBuf),

@@ -508,6 +508,11 @@ impl FileBrowser {
             }
             Message::MainWindowPressed => self.handle_main_window_pressed(),
             Message::AddressEditingRequested(pane_id) => self.begin_address_editing(pane_id),
+            Message::CrumbFoldersOpened(parent) => self.open_crumb_folders(parent),
+            Message::CrumbFoldersRead(parent, folders) => {
+                self.accept_crumb_folders(parent, folders);
+                Task::none()
+            }
             Message::BreadcrumbSegmentPressed(pane_id, target) => {
                 self.activate_breadcrumb_target(pane_id, target)
             }

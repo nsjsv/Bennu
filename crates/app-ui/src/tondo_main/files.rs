@@ -23,10 +23,11 @@ use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
 use super::entry_line::{column_value, marked_icon, name_with_marks, placeholder_line, NAME_GAP};
 use super::menu::with_file_menu;
 use super::search_rows;
-use super::view::room_under_rail;
+use super::view::{room_under_rail, says_below};
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
+use crate::app::gallery::FILM_HEIGHT;
 use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
 use crate::formatting::{empty_location, EmptyLocation};
@@ -50,6 +51,8 @@ const ROW_ICON: f32 = 20.0;
 pub(super) const WAITING_HINT_DELAY: Duration = Duration::from_millis(500);
 /// 改名框最宽多宽，再长就折行：最长的文件名（255 字节）也只折七行上下。
 const RENAME_WIDTH: f32 = 320.0;
+/// 窗口底下浮着一句话时，打字那一小块从窗口底边让上去多高。
+const NOTICE_ROOM: f32 = 60.0;
 
 /// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。换了地方时旧的淡掉，走进去的从右边挪过来、走出来的从
 /// 左边；新的马上就在底下，点得到。搜索的结果淡入。
@@ -80,13 +83,30 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         None => shown,
     };
     let typed = (pane == shell.browser.active_pane_id()).then(|| typed_over_files(&shell.browser));
-    let shown = with_typed_letters(shown.into(), typed.flatten());
+    let shown = with_typed_letters(shown.into(), typed.flatten(), over_others(shell, tab));
     let notice = tab.location.administrator_directory();
     let notice = notice.map(|directory| administrator_notice(shell, directory));
     column![unfold(notice), shown]
         .width(fill())
         .height(fill())
         .into()
+}
+
+/// 垫在打字那一小块下面：画廊底下有一条小的，窗口底下可能正浮着一句话，让到它们上面去。
+fn over_others(shell: &MainShell, tab: &BrowserTab) -> Element<MainShell> {
+    let film = match tab.view_mode() {
+        BrowserViewMode::Gallery => FILM_HEIGHT,
+        BrowserViewMode::Columns
+        | BrowserViewMode::List
+        | BrowserViewMode::Icons
+        | BrowserViewMode::Compact
+        | BrowserViewMode::Tiles
+        | BrowserViewMode::Content => 0.0,
+    };
+    let notice = says_below(shell)
+        .then(|| (NOTICE_ROOM - shell.browser.bottom_drawer_height() - film).max(0.0))
+        .map(|height| space(0, height).into());
+    column![unfold(notice), space(0, film)].into()
 }
 
 /// 这个标签看着的地方一项都没有时写什么；读完了才算空，正在传进来的也算东西。

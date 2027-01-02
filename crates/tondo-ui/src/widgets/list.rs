@@ -224,8 +224,9 @@ pub struct List<S: 'static> {
     shortcut_keys: Option<ShortcutKeys<S>>,
     /// 上次排版的格宽（物理像素）。
     cell_pixels: f64,
-    /// 分组的索引栏（[`rail`]）。
+    /// 分组的索引栏（[`rail`]）；拖着滚动条时旁边写什么。
     rail: rail::Rail,
+    says: Option<rail::SaysAt<S>>,
     /// 横着滚过去的能滑到左边多远（逻辑像素，[`List::slides_under`]）；上次排版滑过去了多宽（物理像素）。
     under: f32,
     slid: i32,
@@ -348,6 +349,7 @@ impl<S: 'static> Widget<S> for List<S> {
         }
         self.groups = incoming.groups;
         self.rail.labels = incoming.rail.labels;
+        self.says = incoming.says;
         self.inert_items = incoming.inert_items;
         self.inert = incoming.inert;
         self.count = incoming.count;
@@ -627,6 +629,8 @@ impl<S: 'static> Widget<S> for List<S> {
         let thumb = *tail.next().expect("一直有竖着的滑块");
         let vertical = Rect::from_edges(right - gutter, self.pinned, right, bottom - below as i32);
         let along = self.course.turn_rect(vertical);
+        self.scroller
+            .say(self.says_beside_thumb(cx.app(), origin.1));
         self.scroller.place_thumb(cx, thumb, along);
         if let Rows::Table(table) = &mut self.rows {
             let thumb = *tail.next().expect("详细列表有横着的滑块");

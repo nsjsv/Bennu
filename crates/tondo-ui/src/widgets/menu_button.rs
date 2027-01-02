@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use tondo::accesskit::{Action, HasPopup, Node, Role};
 use tondo::{Key, PointerButton, PointerShape, PopupSide, Rect};
 
 use super::content::Content;
@@ -15,14 +16,17 @@ use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Anchor, Change, Children, Event, EventCx, LayoutCx, Leaving, Status, Widget,
+    newer, AccessCx, Anchor, Change, Children, Event, EventCx, LayoutCx, Leaving, Pressed, Status,
+    Widget,
 };
 
 type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
+type OpenAction<S> = Rc<dyn Fn(&mut S)>;
 
 pub struct MenuButton<S: 'static> {
     content: Content<S>,
     items: Items<S>,
+    on_open: Option<OpenAction<S>>,
     kind: Kind,
     open: Option<Opened>,
     /// 第几次打开：每次是新的一块菜单（重新淡入）。
@@ -61,6 +65,7 @@ pub fn menu_button<S: 'static>(
     MenuButton {
         content: Content::new(content),
         items: Rc::new(items),
+        on_open: None,
         kind: Kind::Menu,
         open: None,
         opened: 0,
@@ -68,6 +73,12 @@ pub fn menu_button<S: 'static>(
 }
 
 impl<S: 'static> MenuButton<S> {
+    /// 菜单正要打开：里面列的要现读的，这时去读，读到了 `items` 再给出来。
+    pub fn on_open(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_open = Some(Rc::new(action));
+        self
+    }
+
     fn panel(&self, app: &S) -> Option<Element<S>> {
         let anchor = Anchor {
             area: None,
@@ -83,7 +94,18 @@ impl<S: 'static> MenuButton<S> {
         Some(panel.key(self.opened))
     }
 
+    /// 按了它：没开着就打开，开着就收起。
+    fn toggle(&mut self, opened: Opened, cx: &mut EventCx<'_, S>) {
+        match self.open.take() {
+            Some(_) => cx.invalidate(Change::LAYOUT),
+            None => self.open(opened, cx),
+        }
+    }
+
     fn open(&mut self, opened: Opened, cx: &mut EventCx<'_, S>) {
+        if let Some(action) = self.on_open.clone() {
+            cx.update(|app| action(app));
+        }
         self.opened += 1;
         self.open = Some(opened);
         cx.invalidate(Change::LAYOUT);
@@ -91,10 +113,20 @@ impl<S: 'static> MenuButton<S> {
 }
 
 impl<S: 'static> Widget<S> for MenuButton<S> {
+    /// 名字是里面的字；只有图标的，外面包着的悬停提示给（[`Widget::accessible_name`]）。
+    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
+        let mut node = Node::new(Role::Button);
+        node.set_has_popup(HasPopup::Menu);
+        node.set_expanded(self.open.is_some());
+        node.add_action(Action::Click);
+        Some(node)
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: MenuButton<S> = newer(newer_widget);
         self.content = incoming.content;
         self.items = incoming.items;
+        self.on_open = incoming.on_open;
         self.kind = incoming.kind;
         Change::NONE
     }
@@ -147,13 +179,11 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
                 y,
                 button: PointerButton::Primary,
             } => {
-                match self.open {
-                    Some(_) => {
-                        self.open = None;
-                        cx.invalidate(Change::LAYOUT);
-                    }
-                    None => self.open(Opened::At(x, y), cx),
-                }
+                self.toggle(Opened::At(x, y), cx);
+                Status::Handled
+            }
+            Event::Activate(Pressed::Itself) => {
+                self.toggle(Opened::ByKeys, cx);
                 Status::Handled
             }
             Event::Key(input)

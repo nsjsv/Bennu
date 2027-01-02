@@ -13,6 +13,7 @@ use super::files::{
 use super::MainShell;
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
+use crate::list_cell_text::place_in_order;
 use crate::model::{BrowserPaneId, ListSelection, Message};
 use crate::transfer_placeholder_view::{ItemKeys, ListRowLayout};
 
@@ -72,6 +73,17 @@ pub(super) fn of_entries(
         let entry = pointed.entry_shown_at(pane_shown(shell, pane), item)?;
         Some(entry.path().to_path_buf())
     });
+    // 搜到的照搜索给的先后，说不出拖到哪了。
+    let list = match location.search() {
+        Some(_) => list,
+        None => {
+            let (beside, field) = (Rc::clone(items), browser.root_sort(location).field);
+            list.scroll_says(move |shell: &MainShell, item| {
+                let entry = beside.entry_shown_at(pane_shown(shell, pane), item)?;
+                place_in_order(entry, field)
+            })
+        }
+    };
     match rows_take_files(location) {
         true => {
             let (folders, nested) = (Rc::clone(items), Rc::clone(items));

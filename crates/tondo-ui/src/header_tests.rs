@@ -8,7 +8,7 @@ use std::rc::Rc;
 use tondo::{InputEvent, Key, KeyInput, Modifiers, Painter, Rect};
 
 use super::harness::Harness;
-use crate::widgets::scroller::Thumb;
+use crate::widgets::scroll_rail::Thumb;
 use crate::{
     button, column, container, fill, row, scroll, text, Align, App, Button, Change, Constraints,
     Element, Extent, Frame, LayoutCx, PaintCx, Tone, Widget, WindowId, MAIN_WINDOW,

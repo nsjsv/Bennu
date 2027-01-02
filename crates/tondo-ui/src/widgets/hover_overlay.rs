@@ -345,7 +345,7 @@ impl<S: 'static> Widget<S> for OverlayHost<S> {
         let palette = &cx.theme.palette;
         let paper = glass::developing(palette.popover, palette.bar_tint, self.share(), cx.scale);
         cx.lay_glass(painter, cx.bounds, radius, paper);
-        cast_shadow(painter, cx, radius, SHADOW, self.share());
+        cast_shadow(painter, cx, cx.bounds, radius, (SHADOW, self.share()));
         painter.faded(cx.bounds, self.share(), |painter| {
             cx.paint_glow(painter, CORNER);
         });

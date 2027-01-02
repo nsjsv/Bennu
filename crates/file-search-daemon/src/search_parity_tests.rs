@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -503,11 +503,14 @@ fn in_order(left: &SearchHit, right: &SearchHit, order: SearchOrder) -> Ordering
         SearchSortField::Location => folder(left).cmp(&folder(right)).then(by_name),
         SearchSortField::Size => left.size.cmp(&right.size).then(by_name),
         SearchSortField::Kind => {
-            // 没有后缀的和以点结尾的一样算，长的只看前 8 个字节。
+            // 说不出类型的后缀（太长、没有字母、带别的符号）和没有一样算。
             let suffix = |hit: &SearchHit| {
                 let suffix = hit.path.extension().filter(|_| is_file(hit));
-                let suffix = suffix.unwrap_or_default().as_bytes().iter().take(8);
-                suffix.map(u8::to_ascii_lowercase).collect::<Vec<_>>()
+                let suffix = suffix.and_then(OsStr::to_str).unwrap_or_default();
+                let says_type = suffix.len() <= 10
+                    && suffix.chars().all(|letter| letter.is_ascii_alphanumeric())
+                    && suffix.chars().any(|letter| letter.is_ascii_alphabetic());
+                says_type.then(|| suffix.to_ascii_lowercase())
             };
             (is_file(left), suffix(left))
                 .cmp(&(is_file(right), suffix(right)))

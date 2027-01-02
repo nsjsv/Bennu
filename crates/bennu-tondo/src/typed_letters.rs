@@ -6,8 +6,8 @@ use bennu_theme::measured_text::format_middle_ellipsized_text;
 use file_core::type_ahead::{LandedOn, TypeAheadBuffer};
 use tondo::FontWeight;
 use tondo_ui::{
-    come_and_go, container, fill, fluid, layers, row, see_through, space, text, Align, Corner,
-    Edges, Element, Text, Tone,
+    column, come_and_go, container, fill, fluid, layers, row, see_through, space, text, Align,
+    Corner, Edges, Element, Text, Tone,
 };
 
 /// 名字没打的那一截最多写几个字。
@@ -18,12 +18,15 @@ const REST_OPACITY: f32 = 0.55;
 const SPELLING_GAP: f32 = 10.0;
 const BOTTOM: f32 = 18.0;
 
-/// `files` 上面压着那一小块 `letters`（[`typed_letters`]），没在打字时没有。指针穿过它。
+/// `files` 上面压着那一小块 `letters`（[`typed_letters`]），没在打字时没有。指针穿过它。`held_up` 垫在它下面，把它从
+/// 底边顶上去，让开那里别的东西。
 pub fn with_typed_letters<S: 'static>(
     files: Element<S>,
     letters: Option<Element<S>>,
+    held_up: impl Into<Element<S>>,
 ) -> Element<S> {
-    let letters = container(come_and_go(letters))
+    let letters = column![come_and_go(letters), held_up.into()].align(Align::Center);
+    let letters = container(letters)
         .padding(Edges {
             bottom: BOTTOM,
             ..Edges::ZERO
@@ -54,7 +57,8 @@ pub fn typed_letters<S: 'static>(
         letters.opacity(REST_OPACITY)
     };
     let rest = |name: &str| faint(format_middle_ellipsized_text(name, REST_MAX_CHARS));
-    let typing = !typed.typed().is_empty();
+    let sought = typed.sought();
+    let typing = !sought.is_empty();
     let landed = chosen
         .filter(|_| typing)
         .and_then(|name| Some((name, typed.landed_on(name)?)));
@@ -64,14 +68,14 @@ pub fn typed_letters<S: 'static>(
             row![strong(&name[..end]), rest(&name[end..])].into()
         }
         Some((name, LandedOn::Spelling(end))) => row![
-            strong(typed.typed()),
+            strong(sought),
             space(SPELLING_GAP, 0),
             strong(&name[..end]),
             rest(&name[end..]),
         ]
         .into(),
         None if typing => row![
-            strong(typed.typed()),
+            strong(sought),
             space(SPELLING_GAP, 0),
             faint(tr!("Nothing starts with this")),
         ]

@@ -73,7 +73,8 @@ impl FileBrowser {
                 match self.tag_names_changes.remove(&task_id) {
                     Some(names) => self.operation_history.record_tag_names(end, names),
                     None if self.operation_history.record(end) => self.offer_undo(),
-                    None => {}
+                    // 后来的这件没做成：前一句还挂着，看着像是说它成了。
+                    None => self.undo_offer = None,
                 }
                 Task::none()
             }

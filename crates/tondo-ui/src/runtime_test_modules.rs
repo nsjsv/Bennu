@@ -148,6 +148,8 @@ mod ring_tests;
 mod scroll_across_tests;
 #[path = "scroll_bar_tests.rs"]
 mod scroll_bar_tests;
+#[path = "scroll_says_tests.rs"]
+mod scroll_says_tests;
 #[path = "scroll_tests.rs"]
 mod scroll_tests;
 #[path = "select_tests.rs"]

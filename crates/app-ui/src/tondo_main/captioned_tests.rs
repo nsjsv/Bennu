@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
+use tondo::Application;
 use tondo_ui::MAIN_WINDOW;
 
 use super::*;
@@ -28,7 +29,7 @@ fn unread() -> EntryMetadata {
     }
 }
 
-/// 名字下面写是什么、多大、什么时候改的；还没读到的先不写，文件夹没有大小。
+/// 名字下面写是什么、多大、什么时候改的；还没读到的先不写，文件夹没数出来有几项以前也不写。
 #[test]
 fn the_line_below_a_name_says_only_what_is_known() {
     let window = Window::showing(BrowserViewMode::Content, Vec::new());
@@ -49,7 +50,7 @@ fn the_line_below_a_name_says_only_what_is_known() {
     assert!(photo.starts_with("PNG Image · 2"), "{photo}");
     assert_eq!(photo.matches(" · ").count(), 2);
     let folder = line(&entry("folder", FileKind::Directory, read(4096)));
-    assert_eq!(folder.matches(" · ").count(), 1, "文件夹不写大小：{folder}");
+    assert_eq!(folder.matches(" · ").count(), 1, "还没数：{folder}");
     let plain = entry("report.2026", FileKind::File, unread());
     assert_eq!(line(&plain), tr!("File"), "不认得的后缀不当类型写");
 }
@@ -86,4 +87,32 @@ fn tiles_sit_side_by_side_and_content_takes_the_whole_width() {
     let content = names(BrowserViewMode::Content);
     assert_eq!(content[0].x, content[1].x);
     assert!(content[1].y > content[0].bottom());
+}
+
+/// 平铺、内容里的文件夹也写有几项：看得见的就去数。
+#[test]
+fn a_folder_says_how_many_items_it_holds() {
+    for view_mode in [BrowserViewMode::Tiles, BrowserViewMode::Content] {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a"), "").unwrap();
+        std::fs::write(folder.path().join("b"), "").unwrap();
+        let listed = DirectoryEntry::new(
+            folder.path().to_path_buf(),
+            FileKind::Directory,
+            read(4096),
+            false,
+        );
+        let mut window = Window::showing(view_mode, vec![listed]);
+        window.work_until(|browser| browser.folder_size_text(folder.path()).is_some());
+        window.settle();
+        let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+        let said = format!("Folder · {}", crate::formatting::item_count_label(2));
+        assert!(
+            (tree.nodes.iter()).any(|(_, node)| node
+                .label()
+                .or(node.value())
+                .is_some_and(|words| words.starts_with(&said))),
+            "{view_mode:?}"
+        );
+    }
 }

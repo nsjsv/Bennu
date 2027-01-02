@@ -3,6 +3,7 @@
 pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Folder", "文件夹"),
     // 列表「类型」一栏。
+    ("%1 File", "%1 文件"),
     ("%1 Image", "%1 图片"),
     ("%1 Video", "%1 视频"),
     ("%1 Audio", "%1 音频"),
@@ -82,6 +83,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Today %H:%M", "今天 %H:%M"),
     ("Yesterday %H:%M", "昨天 %H:%M"),
     ("%b %-d, %H:%M", "%-m月%-d日 %H:%M"),
+    ("%b %-d", "%-m月%-d日"),
+    ("%b %Y", "%Y年%-m月"),
     ("%b %-d, %Y", "%Y年%-m月%-d日"),
     ("Yesterday", "昨天"),
     ("1 item", "1 个项目"),

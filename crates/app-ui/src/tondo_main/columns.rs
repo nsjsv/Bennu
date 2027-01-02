@@ -27,8 +27,10 @@ use super::{entry_marks, MainShell};
 use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
+use crate::list_cell_text::place_in_order;
 use crate::model::{
-    BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus, FileDropTarget, Message,
+    BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ExpandedDirectoryStatus,
+    FileDropTarget, Message,
 };
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
@@ -241,6 +243,13 @@ fn entry_list(
     let (pointed_entries, pointed) = (entries.clone(), Rc::clone(items));
     let list = follows_hover(list, browser, pane, move |_: &MainShell, item| {
         pointed.path(&pointed_entries, item).map(Path::to_path_buf)
+    });
+    let here = BrowserLocation::Directory(directory.to_path_buf());
+    let (beside_entries, beside) = (entries.clone(), Rc::clone(items));
+    let field = browser.root_sort(&here).field;
+    let list = list.scroll_says(move |_: &MainShell, item| match beside.get(item) {
+        PlacedItem::Entry(entry) => place_in_order(&beside_entries[entry], field),
+        PlacedItem::Placeholder(_) => None,
     });
     // 分栏只看真实文件夹，栏里的文件夹都接放进来的文件。
     let (folder_entries, folders) = (entries.clone(), Rc::clone(items));

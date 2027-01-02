@@ -2,25 +2,29 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::measured_text::format_middle_ellipsized_text;
 use desktop_linux::NetworkNeighborhood;
 use file_core::tag_levels;
 use file_search::{SearchScope, TagFilter, TagFilters};
 use tondo_ui::{
-    container, fill, gestures, icon, item, row, scroll_across, squeeze, suggestions, swap, text,
-    text_input, tooltip, with_pointer, Align, Corner, Edges, Element, PointerShape, Tone,
+    choice_button, container, fill, gestures, icon, item, menu_item, row, scroll_across, squeeze,
+    suggestions, swap, text, text_input, tooltip, with_pointer, Align, Corner, Edges, Element,
+    MenuItem, PointerShape, Tone,
 };
 
 use super::files::dropped_into;
 use super::tag_bar::tag_mark;
 use super::MainShell;
 use crate::app::admin_folders::AdminFolderMessage;
+use crate::app::crumb_folders::ListedFolders;
 use crate::app::network_neighborhood::{neighborhood_label, NetworkNeighborhoodMessage};
 use crate::app::tags::TagMessage;
+use crate::folder_tree::FolderNode;
 use crate::model::search::TagsView;
 use crate::model::{BrowserLocation, BrowserPaneId, FileDropTarget, Message};
 use crate::search_filter_labels::tags_label;
@@ -29,6 +33,11 @@ const HEIGHT: f32 = 32.0;
 const ICON: f32 = 16.0;
 /// 有名字的段最窄缩到多宽（逻辑像素，连左右的空）。
 const CRUMB_FLOOR: f32 = 58.0;
+/// 段和段之间的箭头多大。
+const ARROW: f32 = 14.0;
+/// 点开箭头最多列多少个文件夹，名字最多写几个字。
+const MOST_FOLDERS: usize = 300;
+const FOLDER_MAX_CHARS: usize = 48;
 
 /// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。打的时候下面列出能补全的
 /// 路径：上下键挑、Tab 补上，点一条直接去。
@@ -100,7 +109,7 @@ impl Crumbs {
 
     fn chevron(&mut self, shell: &MainShell) {
         let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
-            .size(14.0)
+            .size(ARROW)
             .tone(Tone::Faint);
         self.push(chevron, None);
     }
@@ -117,12 +126,11 @@ impl Crumbs {
 
     /// 路径的各段。主目录画成小房子，不缩。文件拖到哪段上就放进哪个文件夹。
     fn directory(&mut self, shell: &MainShell, pane: BrowserPaneId, directory: &Path) {
-        for (index, segment) in breadcrumb_segments(directory, &shell.browser.home_dir)
-            .into_iter()
-            .enumerate()
-        {
-            if index > 0 {
-                self.chevron(shell);
+        let mut before: Option<PathBuf> = None;
+        for segment in breadcrumb_segments(directory, &shell.browser.home_dir) {
+            if let Some(parent) = before.replace(segment.target.clone()) {
+                let arrow = folders_beside(shell, pane, parent, segment.target.clone());
+                self.push(arrow, None);
             }
             let at_home = matches!(segment.kind, BreadcrumbSegmentKind::Home);
             let (target, opened) = (segment.target.clone(), segment.target.clone());
@@ -234,6 +242,60 @@ impl Crumbs {
     }
 }
 
+/// 路径里两段中间的箭头：点开列着左边那段（`parent`）里的文件夹，打着勾的是右边那段 `here`，点一个就去。
+fn folders_beside(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    parent: PathBuf,
+    here: PathBuf,
+) -> Element<MainShell> {
+    let arrow = icon(shell.pictures.symbol(IconSymbol::ChevronRight));
+    let arrow = container(arrow.size(ARROW).tone(Tone::Faint)).padding(Edges::symmetric(8.0, 1.0));
+    let name = match parent.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => parent.to_string_lossy().into_owned(),
+    };
+    let opened = parent.clone();
+    let listed = move |shell: &MainShell| match shell.browser.crumb_folders(&parent) {
+        ListedFolders::Reading => vec![menu_item(tr!("Reading the folder..."))],
+        ListedFolders::Unreadable => vec![menu_item(tr!("Could not read this folder"))],
+        ListedFolders::Folders(folders) => folders_listed(pane, &parent, folders, &here),
+    };
+    let arrow = choice_button(arrow, listed).on_open(move |shell: &mut MainShell| {
+        shell.dispatch(Message::CrumbFoldersOpened(opened.clone()));
+    });
+    tooltip(arrow, tr!("Folders in “%1”", name)).into()
+}
+
+/// 太多时只列 `here` 前后的 [`MOST_FOLDERS`] 个，末尾一行去 `parent` 里看全的。
+fn folders_listed(
+    pane: BrowserPaneId,
+    parent: &Path,
+    folders: &[FolderNode],
+    here: &Path,
+) -> Vec<MenuItem<MainShell>> {
+    let at = folders.iter().position(|folder| folder.path == here);
+    let last_start = folders.len().saturating_sub(MOST_FOLDERS);
+    let start = at
+        .map_or(0, |at| at.saturating_sub(MOST_FOLDERS / 2))
+        .min(last_start);
+    let shown = &folders[start..folders.len().min(start + MOST_FOLDERS)];
+    let go = |path: PathBuf| {
+        move |shell: &mut MainShell| {
+            shell.dispatch(Message::BreadcrumbSegmentPressed(pane, path.clone()));
+        }
+    };
+    let rows = shown.iter().map(|folder| {
+        let name = format_middle_ellipsized_text(&folder.name, FOLDER_MAX_CHARS);
+        menu_item(name)
+            .checked(folder.path == here)
+            .on_press(go(folder.path.clone()))
+    });
+    let left = folders.len() - shown.len();
+    let more = (left > 0).then(|| menu_item(tr!("and %1 more", left)).on_press(go(parent.into())));
+    rows.chain(more).collect()
+}
+
 fn padded(content: impl Into<Element<MainShell>>) -> Element<MainShell> {
     container(content)
         .padding(Edges::symmetric(6.0, 8.0))
@@ -318,3 +380,7 @@ fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     // 点空白处是去改字，指针和输入框里一样。
     with_pointer(PointerShape::Text, line).into()
 }
+
+#[cfg(test)]
+#[path = "address_tests.rs"]
+mod tests;

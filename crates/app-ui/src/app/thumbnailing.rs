@@ -120,6 +120,7 @@ impl FileBrowser {
         self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
         Task::batch([
             self.pump_thumbnail_queue(),
+            self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_shown_entry_metadata(pane_id, None),
             self.load_more_search_results_near_end(pane_id),
         ])

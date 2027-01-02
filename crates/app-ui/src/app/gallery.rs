@@ -22,7 +22,7 @@ pub(crate) const CAPTION_HEIGHT: f32 = 60.0;
 pub(crate) const PICTURE_PADDING: f32 = 12.0;
 
 /// 小图那一条连滚动条多高。
-const FILM_HEIGHT: f32 = FILM_ICON + 2.0 * FILM_PADDING + 14.0;
+pub(crate) const FILM_HEIGHT: f32 = FILM_ICON + 2.0 * FILM_PADDING + 14.0;
 /// 估大图多大时最小的边：窗口再小也有个能算的尺寸。
 const LEAST_EDGE: f32 = 160.0;
 

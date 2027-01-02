@@ -1,6 +1,6 @@
 //! 排布用的控件：横排、竖排、叠放、折行、瀑布流、容器、留白。
 
-use tondo::Painter;
+use tondo::{Painter, Rect};
 
 use crate::element::Element;
 use crate::theme::{Corner, Tone};
@@ -417,17 +417,17 @@ pub(super) fn shadow_reach(sigma: f32) -> f32 {
     sigma * (3.0 + SHADOW_DROP) + 1.0
 }
 
-/// 自己的范围（圆角 `radius`，物理像素）底下散开 `sigma`（逻辑像素）的影子，`strength` 那么浓（0–1）。
+/// `area`（圆角 `radius`，物理像素）底下散开 `sigma`（逻辑像素）的影子，`strength` 那么浓（0–1）。
 pub(super) fn cast_shadow(
     painter: &mut Painter,
     cx: &PaintCx<'_>,
+    area: Rect,
     radius: f32,
-    sigma: f32,
-    strength: f32,
+    (sigma, strength): (f32, f32),
 ) {
     let offset = cx.px(sigma * SHADOW_DROP).round() as i32;
     let color = cx.theme.palette.shadow.faded(strength);
-    painter.draw_shadow(cx.bounds, offset, radius, cx.px(sigma), color);
+    painter.draw_shadow(area, offset, radius, cx.px(sigma), color);
 }
 
 impl<S: 'static> Widget<S> for ContainerWidget {
@@ -526,7 +526,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let radius = cx.corner(self.props.corner);
         if let Some(sigma) = self.props.shadow {
-            cast_shadow(painter, cx, radius, sigma, 1.0);
+            cast_shadow(painter, cx, cx.bounds, radius, (sigma, 1.0));
         }
         if let Some(tone) = self.props.background {
             match tone {

@@ -144,6 +144,7 @@ pub use scan::{
 pub use sort::{
     compare_entries, compare_names, sort_by_standing, sort_discovered_entry_indices, sort_entries,
     sort_entry_indices, sort_is_ready, SortDirection, SortField, SortStanding, TypeStanding,
+    TypeSuffix,
 };
 pub use tags::{
     apply_tag_edits, change_file_tags, read_tags, renamed_tags, replay_file_tags, tag_in_scope,

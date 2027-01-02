@@ -9,7 +9,7 @@ use super::FileBrowser;
 use crate::commands::load_list_directory_summary_command;
 use crate::formatting::{format_file_size, item_count_label};
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
+    BrowserPaneId, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
     ListDirectorySummaryLoadRequest, Message, PathBatch, RecursiveTotalSize, SelectionEditEffect,
 };
 use crate::thumbnail_cache::ColumnViewport;
@@ -216,19 +216,20 @@ impl FileBrowser {
             return format_file_size(metadata.len);
         }
 
-        let Some(summary) = self
-            .list_directory_summary_cache
-            .summary_for_path(entry.path())
-        else {
-            return "-".to_owned();
-        };
+        self.folder_size_text(entry.path())
+            .unwrap_or_else(|| "-".to_owned())
+    }
 
+    /// 文件夹里有几项（设成按总大小写时是一共多大）；还没数出来的没有。
+    pub(crate) fn folder_size_text(&self, folder: &Path) -> Option<String> {
+        let summary = self.list_directory_summary_cache.summary_for_path(folder)?;
         match self.user_config.list_directory_size_display_mode {
-            ListDirectorySizeDisplayMode::ItemCount => item_count_label(summary.direct_child_count),
+            ListDirectorySizeDisplayMode::ItemCount => {
+                Some(item_count_label(summary.direct_child_count))
+            }
             ListDirectorySizeDisplayMode::RecursiveTotalSize => summary
                 .recursive_total_size
-                .map(RecursiveTotalSize::display_text)
-                .unwrap_or_else(|| "-".to_owned()),
+                .map(RecursiveTotalSize::display_text),
         }
     }
 
@@ -241,50 +242,25 @@ impl FileBrowser {
             return Vec::new();
         }
 
-        let window_height = self.main_window_height;
         let Some(pane) = self.pane_view(pane_id) else {
             return Vec::new();
         };
-        if pane.view_mode != BrowserViewMode::List
-            || !pane.location.counts_folder_items()
-            || pane.directory_collection_phase.is_discovering()
+        if !pane.location.counts_folder_items() || pane.directory_collection_phase.is_discovering()
         {
             return Vec::new();
         }
 
-        let list_density = self.user_config.list_view_density;
-        let row_height = crate::list_view::list_row_height(list_density);
-        let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
-        let range = viewport_override
-            .or(pane.list_viewport)
-            .map(|viewport| {
-                layout.range_for_viewport(
-                    crate::list_view::LIST_HEADER_HEIGHT,
-                    viewport.offset_y,
-                    viewport.height,
-                    crate::list_view::LIST_OVERSCAN_ROWS,
-                )
-            })
-            .unwrap_or_else(|| {
-                layout.initial_range(crate::list_view::list_initial_rows(
-                    window_height,
-                    list_density,
-                ))
-            });
-
-        layout
-            .entries_in(pane, range.start..range.end)
-            .filter_map(|(_, visible_entry)| {
-                (visible_entry.entry.kind() == FileKind::Directory).then(|| RenderedListDirectory {
-                    path: visible_entry.entry.path().to_path_buf(),
-                    loaded_child_count: pane
-                        .expanded_directories
-                        .get(visible_entry.entry.path())
-                        .filter(|expanded| {
-                            matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
-                        })
-                        .map(|expanded| expanded.entries.len()),
-                })
+        let shown = self.entries_showing_facts(pane, viewport_override);
+        shown
+            .into_iter()
+            .filter(|entry| entry.kind() == FileKind::Directory)
+            .map(|folder| RenderedListDirectory {
+                path: folder.path().to_path_buf(),
+                loaded_child_count: pane
+                    .expanded_directories
+                    .get(folder.path())
+                    .filter(|expanded| matches!(expanded.status, ExpandedDirectoryStatus::Loaded))
+                    .map(|expanded| expanded.entries.len()),
             })
             .collect()
     }
@@ -293,7 +269,7 @@ impl FileBrowser {
         let Some(pane) = self.pane_view(pane_id) else {
             return Vec::new();
         };
-        if pane.view_mode != BrowserViewMode::List || !pane.location.counts_folder_items() {
+        if !pane.view_mode.writes_facts() || !pane.location.counts_folder_items() {
             return Vec::new();
         }
 
@@ -326,6 +302,7 @@ fn collect_list_directory_paths(
 #[cfg(test)]
 mod tests {
     use crate::app::finished_operation::FinishedOperation;
+    use crate::model::BrowserViewMode;
     use std::path::PathBuf;
 
     use file_core::{EntryMetadata, FileKind, SortDirection, SortField};

@@ -386,6 +386,12 @@ fn notice_below(shell: &MainShell) -> Element<MainShell> {
     toast(sentence, false).action(label, |_| {}).into()
 }
 
+/// 窗口底下现在浮着一句没有。
+pub(super) fn says_below(shell: &MainShell) -> bool {
+    let browser = &shell.browser;
+    browser.current_error_notification().is_some() || browser.undo_offer().is_some()
+}
+
 /// 升起来的一句 `sentence`，旁边写着 `label`。
 fn risen(
     (sentence, label): &(String, String),

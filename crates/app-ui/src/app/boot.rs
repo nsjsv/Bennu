@@ -193,6 +193,7 @@ impl FileBrowser {
             quick_actions: quick_actions_panel::QuickActionsPanel::default(),
             selection_traits: selection::SelectionTraitsCache::default(),
             folder_tree: None,
+            crumb_folders: None,
             renaming: None,
             clipboard_batch: None,
             transfer_conflict: None,

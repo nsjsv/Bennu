@@ -136,6 +136,14 @@ impl BrowserViewMode {
             Self::Content => tr!("Content View"),
         }
     }
+
+    /// 每一项旁边写不写大小、时间、有几项这些。
+    pub(crate) fn writes_facts(self) -> bool {
+        match self {
+            Self::List | Self::Tiles | Self::Content => true,
+            Self::Columns | Self::Icons | Self::Gallery | Self::Compact => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

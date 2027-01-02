@@ -60,6 +60,19 @@ fn the_offer_always_speaks_of_what_undo_would_take_back() {
     assert_eq!(sentence(&browser), None);
 }
 
+/// 后一件没做成，前一件的那句马上收掉：还挂着会以为说的是刚才这件。
+#[test]
+fn a_later_failure_takes_down_the_offer_of_the_one_before() {
+    let mut browser = looking_at("/work");
+    ends(&mut browser, moved("/work/a.txt", "/docs/a.txt"));
+    let refused = FileOperationCompletion::Failed {
+        error: "没有权限".to_owned(),
+        partial_outcome: FileOperationOutcome::NoHistory,
+    };
+    drop(browser.accept_finished_task(2, refused));
+    assert_eq!(sentence(&browser), None);
+}
+
 /// 挪到开着的文件夹里的，看得见它落在那，不用说。
 #[test]
 fn a_move_that_lands_in_sight_is_not_announced() {

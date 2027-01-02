@@ -327,7 +327,7 @@ fn rows_repainted_under_an_overlay_keep_the_overlay_on_top() {
 fn thumb(harness: &Harness<Feed>) -> tondo::Rect {
     harness
         .runtime
-        .bounds_of::<crate::widgets::scroller::Thumb>(MAIN_WINDOW)[0]
+        .bounds_of::<crate::widgets::scroll_rail::Thumb>(MAIN_WINDOW)[0]
 }
 
 fn feed() -> Harness<Feed> {
@@ -551,13 +551,13 @@ fn a_hiding_scrollbar_shows_only_while_it_is_used() {
     let row = harness.bounds_at(100.0, 20.0);
     let bar = harness
         .runtime
-        .bounds_of::<crate::widgets::scroller::Thumb>(MAIN_WINDOW)[0];
+        .bounds_of::<crate::widgets::scroll_rail::Thumb>(MAIN_WINDOW)[0];
     assert_eq!(row.right(), WIDTH as i32 - 10);
     assert!(bar.x > row.right() && bar.right() < WIDTH as i32, "{bar:?}");
     let opacity = |harness: &Harness<Side>| {
         harness
             .runtime
-            .opacities_of::<crate::widgets::scroller::Rail>(MAIN_WINDOW)[0]
+            .opacities_of::<crate::widgets::scroll_rail::Rail>(MAIN_WINDOW)[0]
     };
     assert_eq!(opacity(&harness), 0.0);
 

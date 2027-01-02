@@ -53,33 +53,36 @@ impl TypeAheadBuffer {
         }
         self.typed.extend(typed.to_lowercase());
         self.deadline = Some(now + RESET_AFTER);
-        self.query()
+        let sought = self.sought();
+        if sought.len() < self.typed.len() {
+            TypeAheadQuery::Cycle(sought.chars().next().expect("刚打了一个"))
+        } else {
+            TypeAheadQuery::Prefix(sought.to_owned())
+        }
     }
 
-    /// 打着的这几个字要找什么；还没打的不能问。
-    fn query(&self) -> TypeAheadQuery {
-        let mut characters = self.typed.chars();
-        let first = characters.next().expect("打了字才问");
-        if self.typed.chars().count() > 1 && characters.all(|character| character == first) {
-            TypeAheadQuery::Cycle(first)
-        } else {
-            TypeAheadQuery::Prefix(self.typed.clone())
+    /// 要找的名字开头是什么，给界面写：同一个字母连打找的是它一个；没在打字时是空的。
+    pub fn sought(&self) -> &str {
+        let mut letters = self.typed.chars();
+        match letters.next() {
+            Some(first) if letters.all(|letter| letter == first) => &self.typed[..first.len_utf8()],
+            Some(_) | None => &self.typed,
         }
     }
 
     /// 正打着的字有没有落在 `name` 上，给人看对上的是哪几个字。找不到时还停在原来那一项，那就没有。
     pub fn landed_on(&self, name: &str) -> Option<LandedOn> {
-        let query = self.query();
-        let needle = query.needle();
+        let needle = self.sought();
         let mut lowered = String::new();
         let end = name.char_indices().find_map(|(at, letter)| {
             lowered.extend(letter.to_lowercase());
             (lowered.len() >= needle.len()).then_some(at + letter.len_utf8())
         });
-        match end.filter(|_| lowered.starts_with(&*needle)) {
+        match end.filter(|_| lowered.starts_with(needle)) {
             Some(end) => Some(LandedOn::Letters(end)),
-            None => spelled_at_start(name, &needle)
-                .map(|run| LandedOn::Spelling(run.start + run.length)),
+            None => {
+                spelled_at_start(name, needle).map(|run| LandedOn::Spelling(run.start + run.length))
+            }
         }
     }
 

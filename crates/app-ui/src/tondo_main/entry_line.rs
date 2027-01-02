@@ -91,7 +91,7 @@ pub(super) fn column_value(
     entry_part(pane, entry.path(), EntryPart::Column(kind as usize), value)
 }
 
-/// 文件多大、什么时候改的，中间隔个点。文件夹没有大小；还没读到的先不写。
+/// 文件多大、什么时候改的，中间隔个点；文件夹写有几项。还没读到、还没数出来的先不写。
 pub(super) fn facts(
     browser: &FileBrowser,
     entry: &DirectoryEntry,
@@ -101,10 +101,10 @@ pub(super) fn facts(
     let metadata = entry.metadata();
     let read = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     let is_folder = entry.followed_kind() == FileKind::Directory;
-    let written = columns
-        .iter()
-        .filter(|kind| read && !(is_folder && **kind == ListColumnKind::Size))
-        .map(|kind| column_text(browser, entry, &metadata, *kind));
+    let written = columns.iter().filter_map(|kind| match kind {
+        ListColumnKind::Size if is_folder => browser.folder_size_text(entry.path()),
+        kind => read.then(|| column_text(browser, entry, &metadata, *kind)),
+    });
     let facts: Vec<String> = first.into_iter().chain(written).collect();
     facts.join(" · ")
 }

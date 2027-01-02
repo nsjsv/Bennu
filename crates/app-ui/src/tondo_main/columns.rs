@@ -18,7 +18,7 @@ use super::entry_items::selection_shown;
 use super::entry_line::marked_icon;
 use super::files::{
     blank_double_clicked, bound_to_shortcut, chosen, dropped_into, drops_into_folders,
-    files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press, pane_focused,
+    files_take_keys, follows_hover, no_entries, noted, opens_on_middle_press, pane_focused,
     placeholder_icon, sized_name, tag_dots, WAITING_HINT_DELAY,
 };
 use super::menu::with_file_menu;
@@ -256,7 +256,7 @@ fn entry_list(
     // 分栏只看真实文件夹，栏里的文件夹都接放进来的文件。
     let (folder_entries, folders) = (entries.clone(), Rc::clone(items));
     drops_into_folders(list, pane, move |_: &MainShell, item| {
-        folder(&folder_entries[folders.entry(item)])
+        folder_entries[folders.entry(item)].clone()
     })
 }
 

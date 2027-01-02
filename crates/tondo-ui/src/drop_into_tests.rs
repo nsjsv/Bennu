@@ -1,5 +1,5 @@
 //! 文件能放进某几项的列表：拖着文件停在文件夹那一行上它亮起来、放下交给它；停在文件那一行上交给外面（放进
-//! 列表列的那个文件夹）；自己拖出来的文件夹不能放进它自己。
+//! 列表列的那个文件夹）；自己拖出来的文件夹放不进它自己，也不落到外面去。
 
 use tondo::{DragOrigin, InputEvent, Rect, Transfer, TransferKinds};
 
@@ -31,9 +31,9 @@ impl App for Folder {
         .drop_into(
             |_: &Folder, item, origin| {
                 let own = origin == DragOrigin::ThisApp && item == DRAGGED;
-                match FOLDERS.contains(&item) && !own {
-                    true => FILES,
-                    false => TransferKinds::NONE,
+                match own {
+                    true => Some(TransferKinds::NONE),
+                    false => FOLDERS.contains(&item).then_some(FILES),
                 }
             },
             |app: &mut Folder, item, _, origin| app.dropped.push((Some(item), origin)),
@@ -97,20 +97,22 @@ fn a_folder_row_takes_the_drop_and_other_rows_leave_it_to_the_folder_shown() {
     harness.settle();
     dropped(&mut harness, 1, DragOrigin::OtherApp);
     dropped(&mut harness, 0, DragOrigin::OtherApp);
-    // 自己拖着的那个文件夹不接，放在它上面等于放进列表列的这个文件夹。
-    harness.send(InputEvent::DragEntered {
-        x: 40.0,
-        y: middle(DRAGGED),
-        offered: FILES,
-        origin: DragOrigin::ThisApp,
-    });
+    // 自己拖着的那个文件夹放不进，外面的也不接。
+    let accepted = harness
+        .request(InputEvent::DragEntered {
+            x: 40.0,
+            y: middle(DRAGGED),
+            offered: FILES,
+            origin: DragOrigin::ThisApp,
+        })
+        .accept_drop;
+    assert_eq!(accepted, None);
     dropped(&mut harness, DRAGGED, DragOrigin::ThisApp);
     assert_eq!(
         harness.runtime.app().dropped,
         [
             (None, DragOrigin::OtherApp),
             (Some(0), DragOrigin::OtherApp),
-            (None, DragOrigin::ThisApp),
         ]
     );
 }
@@ -237,10 +239,7 @@ impl App for Long {
             text(format!("第 {index} 项")).into()
         })
         .drop_into(
-            |_: &Long, item, _| match item >= FAR_FOLDERS {
-                true => FILES,
-                false => TransferKinds::NONE,
-            },
+            |_: &Long, item, _| (item >= FAR_FOLDERS).then_some(FILES),
             |app: &mut Long, item, _, _| app.dropped.push(Some(item)),
         );
         drop_area(
@@ -444,31 +443,41 @@ fn an_empty_favorites_group_shows_up_only_while_something_it_takes_is_dragged_in
     assert_eq!(harness.runtime.app().inserted, [0]);
 }
 
-/// 0 是展开着的文件夹，1、2 是它里面的文件，3 是外面的文件。
+/// 0 是展开着的文件夹，1、2 是它里面的文件，3 是外面的文件。自己拖着的原来就在 0 里。
 struct Unfolded {
-    dropped: Vec<usize>,
+    /// 放进了哪一项，`None` 是放进列表列的这个文件夹。
+    dropped: Vec<Option<usize>>,
 }
 
 impl App for Unfolded {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        list(4, ROW as f32, |_: &Unfolded, index| {
+        let rows = list(4, ROW as f32, |_: &Unfolded, index| {
             text(format!("第 {index} 项")).into()
         })
         .drop_into(
-            |_: &Unfolded, item, _| match item {
-                0 => FILES,
-                _ => TransferKinds::NONE,
+            |_: &Unfolded, item, origin| {
+                let takes = match origin {
+                    DragOrigin::OtherApp => FILES,
+                    DragOrigin::ThisApp => TransferKinds::NONE,
+                };
+                (item == 0).then_some(takes)
             },
-            |app: &mut Unfolded, item, _, _| app.dropped.push(item),
+            |app: &mut Unfolded, item, _, _| app.dropped.push(Some(item)),
         )
         .drop_counts_as(|_, item| match item {
             1 | 2 => 0,
             _ => item,
-        })
+        });
+        drop_area(
+            rows,
+            |_, _| FILES,
+            |app: &mut Unfolded, _, _| app.dropped.push(None),
+        )
         .into()
     }
 }
 
+/// 放在里面的文件上就是放进那个文件夹；它放不进时哪也不去，不落到外面那一层。
 #[test]
 fn a_file_inside_an_open_folder_stands_for_the_folder() {
     let app = Unfolded {
@@ -476,8 +485,13 @@ fn a_file_inside_an_open_folder_stands_for_the_folder() {
     };
     let mut harness = Harness::new(app, WIDTH, HEIGHT);
     harness.settle();
-    for row in [2, 3] {
-        dropped_at(&mut harness, middle(row), DragOrigin::OtherApp);
+    for origin in [DragOrigin::OtherApp, DragOrigin::ThisApp] {
+        for row in [0, 2, 3] {
+            dropped_at(&mut harness, middle(row), origin);
+        }
     }
-    assert_eq!(harness.runtime.app().dropped, [0]);
+    assert_eq!(
+        harness.runtime.app().dropped,
+        [Some(0), Some(0), None, None]
+    );
 }

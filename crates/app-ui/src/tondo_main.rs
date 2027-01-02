@@ -26,6 +26,8 @@ mod dock_actions;
 mod dock_folders;
 mod dock_info;
 mod dock_tasks;
+#[cfg(test)]
+mod drag_back_tests;
 mod entry_items;
 mod entry_line;
 mod entry_marks;

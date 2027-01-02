@@ -374,30 +374,35 @@ pub(super) fn opens_on_middle_press(
     })
 }
 
-/// 文件能放进窗格 `pane` 列表里的文件夹：拖着停在 `folder_of` 说是文件夹的那一项上它亮起来，放下就放进那个
-/// 文件夹，停半秒打开它接着往里拖；停在别的项上照旧放进列表列的那个文件夹。自己拖着的放不进它们自己、它们里面、
-/// 它们原来就在的那个文件夹。
+/// 文件能放进窗格 `pane` 列表里的文件夹：拖着停在是文件夹的那一项上它亮起来，放下就放进那个文件夹，停半秒打开它
+/// 接着往里拖；停在别的项上照旧放进列表列的那个文件夹。自己拖着的放不进它们自己、它们里面、它们原来就在的那个文件夹
+/// （当文件夹用的压缩包也算），在那上面松手哪也不去。`entry_of` 是第几项的条目。
 pub(super) fn drops_into_folders(
     list: List<MainShell>,
     pane: BrowserPaneId,
-    folder_of: impl Fn(&MainShell, usize) -> Option<PathBuf> + 'static,
+    entry_of: impl Fn(&MainShell, usize) -> DirectoryEntry + 'static,
 ) -> List<MainShell> {
-    let folder_of = Rc::new(folder_of);
-    let (dropped_into, rested_on) = (Rc::clone(&folder_of), Rc::clone(&folder_of));
+    let entry_of = Rc::new(entry_of);
+    let (dropped_into, rested_on) = (Rc::clone(&entry_of), Rc::clone(&entry_of));
     list.drop_into(
         move |shell: &MainShell, item, origin| {
-            folder_of(shell, item).map_or(TransferKinds::NONE, |folder| {
-                folder_takes(shell, folder, origin)
-            })
+            let entry = entry_of(shell, item);
+            let goes_back = entry.expands_as_directory()
+                && origin == DragOrigin::ThisApp
+                && !shell.browser.own_drag_fits_into(entry.path());
+            match goes_back {
+                true => Some(TransferKinds::NONE),
+                false => folder(&entry).map(|into| FileDropTarget::Directory(into).takes(origin)),
+            }
         },
         move |shell: &mut MainShell, item, content, origin| {
-            let folder = dropped_into(shell, item).expect("放下的是接了的那一项");
+            let folder = folder(&dropped_into(shell, item)).expect("放下的是接了的那一项");
             let target = FileDropTarget::Directory(folder);
             shell.dispatch(Message::Dropped(target, content, origin));
         },
     )
     .on_drag_rest(move |shell: &mut MainShell, item| {
-        let folder = rested_on(shell, item).expect("停住的是接了的那一项");
+        let folder = folder(&rested_on(shell, item)).expect("停住的是接了的那一项");
         shell.dispatch(Message::DragRestedOnFolder(pane, folder));
     })
 }
@@ -438,7 +443,7 @@ pub(super) fn folder_takes(
 }
 
 /// 条目是文件夹（链到文件夹的也算）时是它的路径。
-pub(super) fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
+fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
     (entry.followed_kind() == FileKind::Directory).then(|| entry.path().to_path_buf())
 }
 

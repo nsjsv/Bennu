@@ -8,8 +8,7 @@ use bennu_tondo::entry_parts::arrow_tag;
 use tondo_ui::{List, Selection};
 
 use super::files::{
-    chosen, drops_into_folders, folder, follows_hover, opening, opens_on_middle_press,
-    rows_take_files,
+    chosen, drops_into_folders, follows_hover, opening, opens_on_middle_press, rows_take_files,
 };
 use super::over_files::covered_below;
 use super::MainShell;
@@ -91,7 +90,7 @@ pub(super) fn of_entries(
         true => {
             let (folders, nested) = (Rc::clone(items), Rc::clone(items));
             drops_into_folders(list, pane, move |shell: &MainShell, item| {
-                folder(folders.item_entry(pane_shown(shell, pane), item))
+                folders.item_entry(pane_shown(shell, pane), item).clone()
             })
             .drop_counts_as(move |shell: &MainShell, item| {
                 nested.item_a_drop_lands_on(pane_shown(shell, pane), item)

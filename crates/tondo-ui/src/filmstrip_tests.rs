@@ -39,7 +39,7 @@ impl App for Film {
         .selection(self.selection.clone())
         .on_select(|app: &mut Film, selection| app.selection = selection)
         .drop_into(
-            |_, _, _| TransferKinds::FILES,
+            |_, _, _| Some(TransferKinds::FILES),
             |app: &mut Film, at, _, _| app.dropped.push(at),
         )
         .focused(true)

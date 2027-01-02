@@ -94,7 +94,7 @@ pub(super) fn folders(shell: &MainShell) -> Element<MainShell> {
     })
     .drop_into(
         move |shell: &MainShell, index, origin: DragOrigin| {
-            folder_takes(shell, takes[index].path.clone(), origin)
+            Some(folder_takes(shell, takes[index].path.clone(), origin))
         },
         move |shell: &mut MainShell, index, content, origin| {
             let target = FileDropTarget::Directory(dropped[index].path.clone());

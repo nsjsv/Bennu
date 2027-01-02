@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use file_core::DirectoryEntry;
+use file_core::{DirectoryEntry, FileKind};
 use tondo_ui::{Branch, Fold, Unfolded};
 
 use super::{ListRowLayout, ListRowSegment, ListRowSlot, PieceRows};
@@ -89,11 +89,11 @@ impl ListRowLayout {
             .map(|row| self.row_item(row))
     }
 
-    /// 拖着东西停在第 `item` 项上算停在哪一项：文件夹是它自己，展开的文件夹里的文件是那个文件夹；最外面的文件
-    /// 是它自己（它不接，放进窗格列的那个文件夹）。
+    /// 拖着东西停在第 `item` 项上算停在哪一项：文件夹是它自己，展开的文件夹里的别的（压缩包也是）是那个文件夹；
+    /// 最外面的是它自己（它不接，放进窗格列的那个文件夹）。
     pub(crate) fn item_a_drop_lands_on(&self, pane: BrowserPaneView<'_>, item: usize) -> usize {
         let entry = self.item_entry(pane, item);
-        if self.item_branch(pane, item).depth == 0 || entry.expands_as_directory() {
+        if self.item_branch(pane, item).depth == 0 || entry.followed_kind() == FileKind::Directory {
             return item;
         }
         let folder = entry.path().parent().expect("展开的文件夹里的都有上级");

@@ -1,6 +1,7 @@
 //! 文件能放进某几项的列表（文件夹那几行、那几格）：拖着文件停在能放进去的一项上，悬停那块换成强调色的样子
-//! 滑过去；放下了交给应用。停在别的项、空白、列头上不接，交给外面（放进列表列的那个文件夹）。在一项上停半秒
-//! 那一项打开（[`List::on_drag_rest`]），接着往里拖；拖到上下边上自己滚，够得着滚在外面的文件夹。
+//! 滑过去；放下了交给应用。停在别的项、空白、列头上不接，交给外面（放进列表列的那个文件夹）；停在放不进的文件夹上
+//! （原来就在那里的）谁也不接，不落到外面去。在一项上停半秒那一项打开（[`List::on_drag_rest`]），接着往里拖；拖到
+//! 上下边上自己滚，够得着滚在外面的文件夹。
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use crate::widget::{Change, Event, EventCx, Status};
 /// 拖着文件在能放进去的一项上停多久打开它。
 const REST: Duration = Duration::from_millis(500);
 
-type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> TransferKinds>;
+type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> Option<TransferKinds>>;
 type DropAction<S> = Rc<dyn Fn(&mut S, usize, Dropped, DragOrigin)>;
 pub(super) type RestAction<S> = Rc<dyn Fn(&mut S, usize)>;
 pub(super) type LandingItem<S> = Rc<dyn Fn(&S, usize) -> usize>;
@@ -37,13 +38,23 @@ pub(super) struct DropInto<S> {
     on_drop: DropAction<S>,
 }
 
+/// 拖着停在列表的哪儿。
+enum Landing {
+    /// 列表里不管放东西的地方：外面的接。
+    Outside,
+    /// 一个放不进的文件夹上：谁也不接，放下了哪也不去。
+    Refused,
+    /// 第几格，它收哪几种。
+    On(usize, TransferKinds),
+}
+
 impl<S: 'static> List<S> {
     /// 东西能放进哪几项（文件夹）：`takes` 说这一项收哪几种，拖着的里面有要的，停在上面它就亮起来，放下了交给
-    /// `on_drop`（第几项、内容或者没收成的原因、谁拖来的）。`takes` 也知道谁拖来的：自己拖出来的文件夹不能放进
-    /// 它自己。
+    /// `on_drop`（第几项、内容或者没收成的原因、谁拖来的）。不是放东西的地方（文件）答 `None`，外面的接；是、可是
+    /// 放不进（自己拖出来的文件夹放进它自己）答 [`TransferKinds::NONE`]，谁也不接。
     pub fn drop_into(
         mut self,
-        takes: impl Fn(&S, usize, DragOrigin) -> TransferKinds + 'static,
+        takes: impl Fn(&S, usize, DragOrigin) -> Option<TransferKinds> + 'static,
         on_drop: impl Fn(&mut S, usize, Dropped, DragOrigin) + 'static,
     ) -> Self {
         self.drop_into = Some(Rc::new(DropInto {
@@ -88,7 +99,10 @@ impl<S: 'static> List<S> {
                     self.drag_scrolled_at = Some(cx.now());
                 }
                 let landing = self.drop_target(&drop_into, cx, (x, y), offered, origin);
-                let target = landing.map(|(item, _)| item);
+                let target = match landing {
+                    Landing::On(slot, _) => Some(slot),
+                    Landing::Outside | Landing::Refused => None,
+                };
                 self.rest_on(target, cx);
                 self.wake_for_drag(cx);
                 // 停在原地又问了一遍，是内容在底下挪了（排完版框架重问）：亮的那块直接到位，滑过去会一路落在后面。
@@ -98,11 +112,12 @@ impl<S: 'static> List<S> {
                 }
                 cx.invalidate(Change::ANIMATE);
                 match landing {
-                    Some((_, takes)) => {
+                    Landing::On(_, takes) => {
                         cx.accept_drop(takes);
                         Status::Handled
                     }
-                    None => Status::Ignored,
+                    Landing::Refused => Status::Handled,
+                    Landing::Outside => Status::Ignored,
                 }
             }
             Event::DragLeft => {
@@ -119,13 +134,14 @@ impl<S: 'static> List<S> {
                     self.drop_target(&drop_into, cx, (x, y), TransferKinds::ANYTHING, origin);
                 self.leave_drag(cx);
                 match landing {
-                    Some((item, _)) => {
-                        let item = self.item(item);
+                    Landing::On(slot, _) => {
+                        let item = self.item(slot);
                         let (on_drop, dropped) = (Rc::clone(&drop_into.on_drop), transfer.clone());
                         cx.update(move |app| on_drop(app, item, dropped, origin));
                         Status::Handled
                     }
-                    None => Status::Ignored,
+                    Landing::Refused => Status::Handled,
+                    Landing::Outside => Status::Ignored,
                 }
             }
             _ => Status::Ignored,
@@ -211,8 +227,8 @@ impl<S: 'static> List<S> {
         }
     }
 
-    /// 窗口里 `at` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算；在展开的
-    /// 文件夹那层底上、没停在哪一项上的，算那个文件夹。
+    /// 窗口里 `at` 是放到哪：整格都算，列头底下、只给人看的不算。停在展开的文件夹里面（里面的一项上、那层底上）的
+    /// 问那个文件夹，它不接也不轮到外面：在它里面松手，不会落到它外面去。
     fn drop_target(
         &self,
         drop_into: &DropInto<S>,
@@ -220,22 +236,28 @@ impl<S: 'static> List<S> {
         at: (f64, f64),
         offered: TransferKinds,
         origin: DragOrigin,
-    ) -> Option<(usize, TransferKinds)> {
+    ) -> Landing {
         if self.above_items(cx, at) {
-            return None;
+            return Landing::Outside;
         }
         let at = self.to_content(cx, at);
-        let slot = match self.item_under(at).filter(|&slot| !self.is_inert(slot)) {
-            Some(slot) => match &self.drop_landing {
-                Some(landing) => self.weave.slot(landing(cx.app(), self.item(slot))),
-                None => slot,
-            },
-            None => {
-                let band = self.lines.band_at(at.1 / f64::from(cx.scale()))?;
-                band.strand.folder
+        let (slot, inside) = match self.item_under(at).filter(|&slot| !self.is_inert(slot)) {
+            Some(under) => {
+                let slot = match &self.drop_landing {
+                    Some(landing) => self.weave.slot(landing(cx.app(), self.item(under))),
+                    None => under,
+                };
+                (slot, slot != under)
             }
+            None => match self.lines.band_at(at.1 / f64::from(cx.scale())) {
+                Some(band) => (band.strand.folder, true),
+                None => return Landing::Outside,
+            },
         };
-        let takes = (drop_into.takes)(cx.app(), self.item(slot), origin);
-        takes.any_of(offered).then_some((slot, takes))
+        match (drop_into.takes)(cx.app(), self.item(slot), origin) {
+            Some(takes) if takes.any_of(offered) => Landing::On(slot, takes),
+            None if !inside => Landing::Outside,
+            Some(_) | None => Landing::Refused,
+        }
     }
 }

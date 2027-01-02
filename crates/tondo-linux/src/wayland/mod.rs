@@ -6,6 +6,7 @@ mod awake;
 mod export;
 mod icon;
 mod input;
+mod key_repeat;
 mod output;
 mod parent;
 mod popups;

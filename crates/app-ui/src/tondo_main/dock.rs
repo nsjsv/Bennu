@@ -3,6 +3,7 @@
 //! 线上左右拖改宽。右键（面板里没有自己菜单的地方）开关各面板、锁定。
 
 use bennu_preview::tondo_panel::no_preview;
+use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
     container, context_menu, dock, fill, menu_item, row, space, split, Axis, DockDrop, Element,
     MenuItem, Tone,
@@ -115,11 +116,11 @@ fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
 fn docked_preview(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     if browser.preview_spot() == Some(PreviewSpot::Gallery) {
-        return no_preview(tr!("Shown in the gallery"));
+        return no_preview(shell, IconSymbol::Gallery, tr!("Shown in the gallery"));
     }
     match browser.main_window_shows_preview() {
         true => bennu_preview::tondo_panel::docked_preview(shell),
-        false => no_preview(tr!("Select an item to preview")),
+        false => no_preview(shell, IconSymbol::Eye, tr!("Select an item to preview")),
     }
 }
 

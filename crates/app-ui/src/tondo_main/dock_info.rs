@@ -1,10 +1,11 @@
 //! 停靠栏里的信息面板：选中一项是名字和一列「标签 值」，多选是个数和大小，没选是当前文件夹；字都是状态机算好的
 //! 那一份（`InfoPanelState::rows`）。值能拖着选、复制。右键在栏的菜单后面多一段「显示哪些信息」。
 
+use bennu_theme::icons::IconSymbol;
 use tondo::FontWeight;
 use tondo_ui::{
-    container, context_menu, fill, paragraph, row, scroll, separator, text, Element, MenuItem,
-    TextSize, Tone,
+    blank, container, context_menu, fill, paragraph, row, scroll, separator, swap, text, Element,
+    MenuItem, TextSize, Tone,
 };
 
 use super::dock::dock_menu;
@@ -25,10 +26,11 @@ const ROW_GAP: f32 = 8.0;
 
 pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
     let rows = shell.browser.info_panel.rows();
-    let body: Element<MainShell> = match rows.title() {
-        None => text(tr!("Select an item to see its details"))
-            .tone(Tone::Muted)
-            .into(),
+    let shown = match rows.title() {
+        None => {
+            let symbol = shell.pictures.symbol(IconSymbol::Info);
+            blank(symbol, tr!("Select an item to see its details"), Vec::new()).key(false)
+        }
         Some(name) => {
             let title = format_middle_ellipsized_text(name, TITLE_MAX_CHARS);
             let mut lines = vec![text(title).weight(FontWeight::Semibold).into()];
@@ -51,11 +53,14 @@ pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
                 )
                 .key(value.key)
             }));
-            tondo_ui::column(lines).gap(6.0).width(fill()).into()
+            let lines = tondo_ui::column(lines).gap(6.0).width(fill());
+            let lines = container(lines)
+                .padding(PANEL_CONTENT_PADDING)
+                .width(fill());
+            Element::from(scroll(lines)).key(true)
         }
     };
-    let content = container(body).padding(PANEL_CONTENT_PADDING).width(fill());
-    context_menu(scroll(content), info_menu).into()
+    context_menu(swap(shown).crossfading(), info_menu).into()
 }
 
 fn info_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {

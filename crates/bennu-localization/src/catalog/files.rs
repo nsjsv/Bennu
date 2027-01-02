@@ -204,7 +204,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("File name", "文件名"),
     ("Link", "链接"),
     ("Broken Link", "损坏的链接"),
-    ("Trash is empty", "回收站为空"),
+    ("Trash is empty", "回收站是空的"),
     ("Could not load", "无法加载"),
     ("Could not load folder", "无法加载文件夹"),
     ("Collapse folder", "收起文件夹"),

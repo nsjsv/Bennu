@@ -27,6 +27,7 @@ mod widgets {
     pub(crate) mod appear;
     pub(crate) mod arrow;
     pub mod between;
+    pub mod blank;
     pub mod button;
     pub(crate) mod caret_breath;
     pub mod carry;
@@ -151,6 +152,7 @@ pub use widget::{
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::between::{between, Between};
+pub use widgets::blank::{blank, blank_line};
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::carry::{carry_area, see_through};
 pub use widgets::checkerboard::{checkerboard, Checkerboard};

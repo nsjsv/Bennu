@@ -8,8 +8,8 @@ use std::time::Duration;
 use bennu_theme::icons::IconSymbol;
 use file_core::ChosenIcon;
 use tondo_ui::{
-    button, column, container, delayed, fill, grid, paragraph, progress_ring, row, select, space,
-    swap, text, Align, Edges, Element, Length, Selection, TextSize, Tone,
+    blank, button, column, container, delayed, fill, grid, paragraph, progress_ring, row, select,
+    space, swap, text, Align, Edges, Element, Length, Selection, TextSize, Tone,
 };
 
 use super::app::{close_button, header_row, InputField, SideWindow, WindowsApp, CLOSE_INSET};
@@ -46,9 +46,12 @@ pub(super) fn view(picker: &IconPicker, app: &WindowsApp) -> Element<WindowsApp>
             .gap(4.0),
         )
         .key("列不出"),
-        PickableIcons::Listed(_) if picker.shown.order.is_empty() => {
-            centered(text(tr!("No icons found")).tone(Tone::Muted)).key("没有")
-        }
+        PickableIcons::Listed(_) if picker.shown.order.is_empty() => blank(
+            app.symbol(IconSymbol::Search),
+            tr!("No icons found"),
+            Vec::new(),
+        )
+        .key("没有"),
         PickableIcons::Listed(catalog) => icons(picker, catalog).key("图标"),
     };
     let content = container(swap(shown).crossfading())

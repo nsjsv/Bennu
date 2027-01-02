@@ -16,9 +16,9 @@ use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo::Image;
 use tondo_ui::{
-    awaited, awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text,
-    Align, Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, Text,
-    TextSize, Tone,
+    awaited, awaiting, blank, blank_line, column, container, details, fill, grid, icon, paragraph,
+    row, swap, text, Align, Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection,
+    SortOrder, Text, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -80,10 +80,11 @@ fn content(
     let (kind, shown) = match session.listing() {
         // 稍等才出现：瞬间读完就不闪。
         DirectoryListing::Pending => {
-            let reading = notice(vec![match searching {
+            let reading = container(blank_line(match searching {
                 true => tr!("Searching..."),
                 false => tr!("Reading the folder..."),
-            }]);
+            }));
+            let reading = reading.center().width(fill()).height(fill());
             return awaiting(reading, WAITING_DELAY).into();
         }
         DirectoryListing::Failed(details) => {
@@ -91,10 +92,18 @@ fn content(
                 true => tr!("Search failed"),
                 false => tr!("Could not open this folder"),
             };
-            (Shown::Failed, notice(vec![failed, details.clone()]))
+            let symbol = shell.pictures.symbol(IconSymbol::TriangleAlert);
+            let details = blank_line(details.clone());
+            (Shown::Failed, blank(symbol, failed, vec![details]))
         }
         DirectoryListing::Ready(_) if session.rows().is_empty() => {
-            (Shown::Empty, notice(vec![session.empty_message()]))
+            let symbol = shell.pictures.symbol(match session.location() {
+                PickerLocation::Directory(_) => IconSymbol::FolderOpen,
+                PickerLocation::Trash => IconSymbol::Trash,
+                PickerLocation::Search(_) => IconSymbol::Search,
+            });
+            let why = session.empty_message();
+            (Shown::Empty, blank(symbol, why, Vec::new()))
         }
         DirectoryListing::Ready(_) => {
             let list = match session.view_mode() {
@@ -120,19 +129,6 @@ fn content(
         kinds.map(|kind| (kind, Some(outer)))
     });
     swap(shown.key((kind, place))).nested(outer).into()
-}
-
-/// 一行或几行灰字，放在文件区正中。
-fn notice(lines: Vec<String>) -> Element<PortalShell> {
-    let lines = lines
-        .into_iter()
-        .map(|line| text(line).tone(Tone::Muted).into())
-        .collect();
-    container(tondo_ui::column(lines).gap(12.0).align(Align::Center))
-        .center()
-        .width(fill())
-        .height(fill())
-        .into()
 }
 
 fn session_of(shell: &PortalShell, portal: window::Id) -> Option<&PickerSession> {

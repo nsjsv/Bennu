@@ -13,10 +13,10 @@ use file_core::{DirectoryEntry, FileKind, SortDirection};
 use file_operations::IncomingMember;
 use tondo::{DragOrigin, Image, KeyInput, TransferKinds};
 use tondo_ui::{
-    awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
-    list, menu_item, progress_ring, row, see_through, share_line, space, swap, tag_strip, text,
-    unfold, Align, Column, Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection,
-    SortOrder, TextSize, Tone,
+    awaiting, blank, blank_line, button, column, container, details, drop_area, fill, folded_input,
+    in_place, layers, list, menu_item, progress_ring, row, see_through, share_line, space, swap,
+    tag_strip, text, unfold, Align, Column, Corner, DropArea, Element, List, MenuItem,
+    ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{grouped_with_rail, of_entries, pane_shown, unfolding};
@@ -111,7 +111,10 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     }
     if let Some(failure) = &tab.read_failure {
         let nothing = no_entries(pane).on_focus(pane_focused(pane));
-        let why = notice(read_failure_lines(&failure.reason));
+        let mut lines = read_failure_lines(&failure.reason).into_iter();
+        let why = lines.next().expect("总说得出为什么进不去");
+        let lock = shell.pictures.symbol(IconSymbol::Lock);
+        let why = blank(lock, why, lines.map(blank_line).collect());
         return noted(nothing.into(), see_through(why));
     }
     let place = tab.seen_places.list(&tab.location);
@@ -157,7 +160,20 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     };
     let note: Element<MainShell> = match emptiness(browser, tab) {
         Some(EmptyLocation::Waiting(hint)) => waiting_note(hint),
-        Some(EmptyLocation::Message(message)) => empty_note(message, searching),
+        Some(EmptyLocation::Nothing(symbol, why)) => {
+            let listed = tab.listing_source.as_ref();
+            match listed.map_or(0, |listed| listed.hidden_entries) {
+                0 => {
+                    let steps = searching.map(next_steps).unwrap_or_default();
+                    nothing_note(shell, symbol, why, steps)
+                }
+                hidden => {
+                    let why = tr!("%1 hidden items here", hidden);
+                    let show = step(tr!("Show Hidden Files"), Message::ShowHiddenFilesToggled);
+                    nothing_note(shell, IconSymbol::Ghost, why, vec![show])
+                }
+            }
+        }
         None => space(0, 0).into(),
     };
     let shown = match tab.view_mode() == BrowserViewMode::Gallery {
@@ -179,19 +195,25 @@ fn waiting_note(hint: String) -> Element<MainShell> {
     see_through(centered(waiting)).key(hint)
 }
 
-/// 一项都没有时正中写的：为什么空着；没搜到的给两个下一步。
-fn empty_note(message: String, search: Option<&SearchWorkspaceState>) -> Element<MainShell> {
-    let line = text(message.clone()).tone(Tone::Muted);
-    let steps = search.map(next_steps).unwrap_or_default();
+/// 一项都没有时正中写的：为什么空着，能做的事。没有能做的，点到的是底下的文件区。
+fn nothing_note(
+    shell: &MainShell,
+    symbol: IconSymbol,
+    why: String,
+    steps: Vec<Element<MainShell>>,
+) -> Element<MainShell> {
+    let symbol = shell.pictures.symbol(symbol);
     let note = match steps.is_empty() {
-        true => see_through(centered(line)),
-        false => centered(
-            column![line, row(steps).gap(8.0)]
-                .gap(14.0)
-                .align(Align::Center),
-        ),
+        true => see_through(blank(symbol, why.clone(), Vec::new())),
+        false => blank(symbol, why.clone(), vec![row(steps).gap(8.0).into()]),
     };
-    note.key(message)
+    note.key(why)
+}
+
+fn step(label: String, message: Message) -> Element<MainShell> {
+    button(label)
+        .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+        .into()
 }
 
 /// 没搜到时能做的：范围比主目录小的换成整个主目录，筛过的去掉筛选。
@@ -202,11 +224,6 @@ fn next_steps(search: &SearchWorkspaceState) -> Vec<Element<MainShell>> {
     let within_home = match search.root.selected_scope() {
         SearchDirectoryScope::CurrentFolder | SearchDirectoryScope::LastLocation => true,
         SearchDirectoryScope::Home | SearchDirectoryScope::AllIndexedLocations => false,
-    };
-    let step = |label: String, message: Message| {
-        button(label)
-            .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
-            .into()
     };
     let wider = within_home.then(|| {
         let home = SearchFilterPick::Scope(SearchDirectoryScope::Home);
@@ -262,15 +279,6 @@ fn administrator_notice(shell: &MainShell, directory: &Path) -> Element<MainShel
     .corner(Corner::Control)
     .width(fill())
     .into()
-}
-
-/// 文件区正中几行灰字（为什么空着、为什么进不去）。
-fn notice(lines: Vec<String>) -> Element<MainShell> {
-    let lines = lines
-        .into_iter()
-        .map(|line| text(line).tone(Tone::Muted).into())
-        .collect();
-    centered(column(lines).gap(12.0).align(Align::Center))
 }
 
 /// 放在文件区正中。

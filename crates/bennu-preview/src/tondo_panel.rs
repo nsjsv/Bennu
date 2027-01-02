@@ -12,7 +12,7 @@ use file_core::FileKind;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::{
-    awaiting, button, column, container, fill, fitted, gestures, hover_overlay, icon, image,
+    awaiting, blank, button, column, container, fill, fitted, gestures, hover_overlay, image,
     paragraph, progress_ring, scroll, shortcuts, space, swap, text, toast, unfold, Align, Edges,
     Element, KeyAction, Swap, TextSize, Tone, Wheel,
 };
@@ -77,7 +77,6 @@ pub trait PreviewHost: Sized + 'static {
 }
 
 const ICON_EDGE: f32 = 64.0;
-const ALERT_EDGE: f32 = 32.0;
 const SPINNER_EDGE: f32 = 28.0;
 /// 说明折行的最大宽度：太宽的一行读起来累。
 const MAX_TEXT_WIDTH: f32 = 420.0;
@@ -268,7 +267,7 @@ fn content_of<H: PreviewHost>(
             });
             (
                 ("tool", path.clone()),
-                centered(trouble(host, tool_required_explanation(*tool), copy)),
+                trouble(host, tool_required_explanation(*tool), copy),
             )
         }
         PreviewState::ImageError { path, error } => {
@@ -280,19 +279,19 @@ fn content_of<H: PreviewHost>(
                 .into();
             (
                 ("image-error", path.clone()),
-                centered(trouble(host, error.clone(), Some(retry))),
+                trouble(host, error.clone(), Some(retry)),
             )
         }
         PreviewState::Error(error) => (
             ("error", shown_path(engine)),
-            centered(trouble(host, error.clone(), None)),
+            trouble(host, error.clone(), None),
         ),
     })
 }
 
 /// 停靠栏里没有可预览的：写一句 `hint`，和预览内容之间同样淡入淡出。
-pub fn no_preview<H: PreviewHost>(hint: String) -> Element<H> {
-    let hint = centered(text(hint).tone(Tone::Muted).into());
+pub fn no_preview<H: PreviewHost>(host: &H, symbol: IconSymbol, hint: String) -> Element<H> {
+    let hint = blank(host.symbol(symbol), hint, Vec::new());
     swap(hint.key("no-preview")).fading_in().into()
 }
 
@@ -548,17 +547,10 @@ fn name_lines<H: PreviewHost>(host: &H, path: &Path, kind: FileKind) -> Vec<Elem
     ]
 }
 
-/// 出了问题、缺了东西：警示图标、灰的说明，有能做的事时下面一个按钮。
+/// 出了问题、缺了东西：警示图标、说明，有能做的事时下面一个按钮。
 fn trouble<H: PreviewHost>(host: &H, message: String, action: Option<Element<H>>) -> Element<H> {
-    let mut lines = vec![
-        icon(host.symbol(IconSymbol::TriangleAlert))
-            .size(ALERT_EDGE)
-            .tone(Tone::Muted)
-            .into(),
-        caption(message),
-    ];
-    lines.extend(action);
-    column(lines).gap(12.0).align(Align::Center).into()
+    let symbol = host.symbol(IconSymbol::TriangleAlert);
+    blank(symbol, message, action.into_iter().collect())
 }
 
 fn caption<H: PreviewHost>(line: String) -> Element<H> {

@@ -17,7 +17,7 @@ impl PickerSession {
     pub(crate) fn empty_message(&self) -> String {
         match self.location() {
             PickerLocation::Trash => tr!("Trash is empty"),
-            PickerLocation::Directory(_) => tr!("No items"),
+            PickerLocation::Directory(_) => tr!("This folder is empty"),
             PickerLocation::Search(_) => tr!("No search results"),
         }
     }

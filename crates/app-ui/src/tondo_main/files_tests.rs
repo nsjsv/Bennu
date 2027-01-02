@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use desktop_linux::{FileAccess, FileClipboardOperation};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use tondo::accesskit::Role;
 use tondo::{
     Application, Axis, Canvas, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta,
 };
@@ -578,6 +579,32 @@ fn a_called_out_search_box_hands_the_keys_back_to_the_files_when_it_is_put_away(
     assert!(!window.runtime.app().search_focused);
     window.key(Key::Down);
     assert_eq!(window.chosen().as_deref(), Some("a.txt"));
+}
+
+/// 里面只有隐藏的：不说空，说有几个，旁边一按就显示出来。哪种看法都一样。
+#[test]
+fn a_folder_of_hidden_files_offers_to_show_them() {
+    let root = tempfile::tempdir().expect("临时目录");
+    for name in [".a", ".b"] {
+        std::fs::write(root.path().join(name), "").expect("写文件");
+    }
+    let in_blank = EVERY_VIEW
+        .into_iter()
+        .filter(|view| *view != BrowserViewMode::Columns);
+    for view_mode in in_blank {
+        let mut window = Window::showing(view_mode, Vec::new());
+        window.open_folder(root.path().into());
+        window.work_until(|browser| !browser.tab().directory_collection_phase.is_discovering());
+        window.settle();
+        let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+        let mut offers = tree.nodes.iter().filter(|(_, node)| {
+            node.role() == Role::Button && node.label() == Some("Show Hidden Files")
+        });
+        let (_, show) = offers.next().unwrap_or_else(|| panic!("{view_mode:?}"));
+        let show = show.bounds().expect("画着");
+        window.press((show.x0 + 5.0, show.y0 + 5.0), PointerButton::Primary);
+        window.work_until(|browser| browser.tab().entries.len() == 2);
+    }
 }
 
 /// 没搜到时给的下一步只有还没做的：已经在搜整个主目录、没筛过的不给。还在搜的时候都不给。

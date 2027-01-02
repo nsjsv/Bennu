@@ -3,8 +3,8 @@
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkNeighbor, NetworkNeighborhood, NetworkTarget};
 use tondo_ui::{
-    button, column, container, fill, icon, item, progress_ring, scroll, text, wrap, Align, Element,
-    Tone,
+    blank, blank_line, button, column, container, fill, icon, item, progress_ring, scroll, text,
+    wrap, Align, Element, Tone,
 };
 
 use super::MainShell;
@@ -26,15 +26,13 @@ pub(super) fn neighborhood(shell: &MainShell, place: &NetworkNeighborhood) -> El
             }),
         ]),
         Some(NeighborhoodListing::Listed(neighbors)) if neighbors.is_empty() => {
-            let mut lines = vec![muted(
-                empty_location(&BrowserLocation::Network(place.clone())).into_text(),
-            )];
-            if place.is_whole_network() {
-                lines.push(muted(tr!(
+            let why = empty_location(&BrowserLocation::Network(place.clone())).into_text();
+            let also = place.is_whole_network().then(|| {
+                blank_line(tr!(
                     "You can also type smb://computer into a folder's address bar."
-                )));
-            }
-            centered(lines)
+                ))
+            });
+            blank(network(shell), why, also.into_iter().collect())
         }
         Some(NeighborhoodListing::Listed(neighbors)) => scroll(
             container(wrap(neighbors.iter().map(|each| tile(shell, each)).collect()).gap(4.0))
@@ -44,14 +42,15 @@ pub(super) fn neighborhood(shell: &MainShell, place: &NetworkNeighborhood) -> El
         .into(),
         Some(NeighborhoodListing::Failed(reason)) => {
             let retry = NetworkTarget::Neighborhood(place.clone());
-            centered(vec![
-                muted(reason.clone()),
-                button(tr!("Connect"))
-                    .on_press(move |shell: &mut MainShell| shell.dispatch(opened(retry.clone())))
-                    .into(),
-            ])
+            let connect = button(tr!("Connect"))
+                .on_press(move |shell: &mut MainShell| shell.dispatch(opened(retry.clone())));
+            blank(network(shell), reason.clone(), vec![connect.into()])
         }
     }
+}
+
+fn network(shell: &MainShell) -> tondo_ui::Icon {
+    shell.pictures.symbol(IconSymbol::Network)
 }
 
 fn tile(shell: &MainShell, neighbor: &NetworkNeighbor) -> Element<MainShell> {

@@ -2,6 +2,8 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 
+use bennu_theme::icons::IconSymbol;
+
 use crate::model::BrowserLocation;
 
 // 文件大小只有 bennu_localization 一份实现；re-export 维持 crate::formatting::*
@@ -19,8 +21,8 @@ pub(crate) fn item_count_label(count: usize) -> String {
 
 /// 一个位置一项都没有时显示什么。
 pub(crate) enum EmptyLocation {
-    /// 一句话说明为什么空着。
-    Message(String),
+    /// 一句话说明为什么空着，和配它的图标。
+    Nothing(IconSymbol, String),
     /// 结果还没到（在搜）：内容区正中画等待提示，和预览加载同一个样子。
     Waiting(String),
 }
@@ -29,7 +31,7 @@ impl EmptyLocation {
     /// 只能写一行字的地方（分栏、局域网）：搜索按列表显示，走不到这里时在等。
     pub(crate) fn into_text(self) -> String {
         match self {
-            Self::Message(text) | Self::Waiting(text) => text,
+            Self::Nothing(_, text) | Self::Waiting(text) => text,
         }
     }
 }
@@ -37,30 +39,34 @@ impl EmptyLocation {
 /// 列表、大图、多栏三种视图的空内容提示。搜索结果为空时说清是在搜、搜错了、还没输入，
 /// 还是真的没搜到。
 pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
-    let message = match location {
-        BrowserLocation::Directory(_) | BrowserLocation::Administrator(_) => tr!("No items"),
-        BrowserLocation::Trash => tr!("Trash is empty"),
-        BrowserLocation::Network(place) if place.is_whole_network() => {
-            tr!("No computers found")
+    let (symbol, why) = match location {
+        BrowserLocation::Directory(_) | BrowserLocation::Administrator(_) => {
+            (IconSymbol::FolderOpen, tr!("This folder is empty"))
         }
-        BrowserLocation::Network(_) => tr!("No shared folders"),
+        BrowserLocation::Trash => (IconSymbol::Trash, tr!("Trash is empty")),
+        BrowserLocation::Network(place) if place.is_whole_network() => {
+            (IconSymbol::Network, tr!("No computers found"))
+        }
+        BrowserLocation::Network(_) => (IconSymbol::Network, tr!("No shared folders")),
         BrowserLocation::Search(search) => {
             if let Some(failure) = &search.window.failure {
-                failure.clone()
+                (IconSymbol::TriangleAlert, failure.clone())
             } else if search.awaits_results() {
                 return EmptyLocation::Waiting(tr!("Searching..."));
             } else {
                 let on_tags = search.tags_view().is_some();
                 match search.run.active_query {
-                    None if on_tags => tr!("Pick a tag to see what has it"),
-                    None => tr!("Type to search"),
-                    Some(_) if on_tags && !search.is_filtered() => tr!("Nothing has this tag"),
-                    Some(_) => tr!("No search results"),
+                    None if on_tags => (IconSymbol::Tag, tr!("Pick a tag to see what has it")),
+                    None => (IconSymbol::Search, tr!("Type to search")),
+                    Some(_) if on_tags && !search.is_filtered() => {
+                        (IconSymbol::Tag, tr!("Nothing has this tag"))
+                    }
+                    Some(_) => (IconSymbol::Search, tr!("No search results")),
                 }
             }
         }
     };
-    EmptyLocation::Message(message)
+    EmptyLocation::Nothing(symbol, why)
 }
 
 pub(crate) use bennu_preview::formatting::{format_system_time, short_time};

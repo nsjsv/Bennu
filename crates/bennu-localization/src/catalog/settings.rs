@@ -317,7 +317,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Lock or Unlock Right Panels", "锁定 / 解锁右侧面板"),
     ("Lock Panels", "锁定面板"),
     ("Show Hovered Items", "显示鼠标悬停的项目"),
-    ("Select an item to see its details", "选中一项查看它的信息"),
+    ("Select an item to see its details", "选一项看它的信息"),
     ("Pages", "页数"),
     ("Items", "项数"),
     ("Files total", "文件合计"),
